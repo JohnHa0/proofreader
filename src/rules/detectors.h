@@ -1,8 +1,9 @@
 #pragma once
-// R01–R10 检测器声明（implement.md §P2.2）
+// R01–R12 检测器声明（implement.md §P2.2 / §P2.4）
 // 所有 span 均为块内 Unicode 码点半开区间 [startCp, endCp)。
 #include "proofreader/api/types.h"
 #include "common/unicode.h"
+#include "consistency/consistency.h"
 #include "rules/hunspellEngine.h"
 #include "rules/termDictionary.h"
 #include <memory>
@@ -112,7 +113,39 @@ private:
     std::unordered_set<std::string> userWords_; // 小写存储
 };
 
-// 构造全部内置检测器（R01–R06，无外部依赖）。
+// R07 附件引用一致性（T4，文档级：正文引用 vs 附件清单）
+class R07Attachment : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "attachment-reference"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R08 公文结构要素（T4，文档级：标题/文号/主送/落款/日期）
+class R08OfficialStructure : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "official-structure"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R11 数字与单位一致性（T4，文档级：可比性护栏 + 口径归一）
+class R11NumericUnit : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "numeric-unit-consistency"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R12 名称使用一致性（T4，文档级：前缀名对提示，合法简称不算错）
+class R12NameConsistency : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "name-consistency"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// 构造全部内置检测器（R01–R08、R11–R12，无外部依赖）。
 std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors();
 
 // R09/R10 需要外部资源（词典/Hunspell），由调用方构造后单独注册。

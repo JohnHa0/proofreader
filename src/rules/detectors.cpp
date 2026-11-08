@@ -11,6 +11,10 @@ std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors() {
     v.push_back(std::make_unique<R04SpaceWidth>());
     v.push_back(std::make_unique<R05DateExpression>());
     v.push_back(std::make_unique<R06HeadingNumber>());
+    v.push_back(std::make_unique<R07Attachment>());
+    v.push_back(std::make_unique<R08OfficialStructure>());
+    v.push_back(std::make_unique<R11NumericUnit>());
+    v.push_back(std::make_unique<R12NameConsistency>());
     return v;
 }
 

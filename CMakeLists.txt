@@ -84,6 +84,11 @@ add_library(proofreader-core STATIC
   src/rules/r04SpaceWidth.cpp
   src/rules/r05DateExpression.cpp
   src/rules/r06HeadingNumber.cpp
+  src/rules/r07Attachment.cpp
+  src/rules/r08Structure.cpp
+  src/rules/r11NumericUnit.cpp
+  src/rules/r12NameConsistency.cpp
+  src/consistency/consistency.cpp
   src/rules/termDictionary.cpp
   src/rules/r09Terminology.cpp
   src/rules/hunspellEngine.cpp
@@ -167,4 +172,12 @@ if(PROOF_BUILD_TESTS)
   target_compile_definitions(proofreader-tests-rules PRIVATE ${PROOF_RULES_TEST_DEFS})
   target_link_libraries(proofreader-tests-rules PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.rules COMMAND proofreader-tests-rules)
+
+  # 一致性引擎测试（P2.4/T4）
+  add_executable(proofreader-tests-consistency tests/unit/test_consistency.cpp)
+  target_compile_definitions(proofreader-tests-consistency PRIVATE
+    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    PROOF_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(proofreader-tests-consistency PRIVATE proofreader-core Qt5::Test)
+  add_test(NAME unit.consistency COMMAND proofreader-tests-consistency)
 endif()

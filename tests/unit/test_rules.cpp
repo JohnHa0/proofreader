@@ -80,8 +80,8 @@ private slots:
     // ---------- 规则包 ----------
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
-        // T3 后内置规则包共 8 条（R01–R06 + TERM.PROPER_NAME + SPELL.ENGLISH）
-        QCOMPARE(pack.rules.size(), static_cast<size_t>(8));
+        // T4 后内置规则包共 12 条（R01–R06、TERM、SPELL、R07/R08/R11/R12）
+        QCOMPARE(pack.rules.size(), static_cast<size_t>(12));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         for (const auto& r : pack.rules) {
             QCOMPARE(r.autofixSafe, false);
@@ -386,7 +386,7 @@ private slots:
             QJsonDocument::fromJson(builtInRulesJson()).object();
         QVERIFY(root.contains("package_version"));
         const auto rules = root["rules"].toArray();
-        QCOMPARE(rules.size(), 8);
+        QCOMPARE(rules.size(), 12);
         static const char* kRequired[] = {"rule_id", "version", "category",
                                           "severity", "document_types", "scope",
                                           "detector", "source_type", "enabled"};

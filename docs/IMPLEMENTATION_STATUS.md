@@ -2,8 +2,8 @@
 
 - Stage: P2
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: 1786a4d (T2/P2)
-- Date: 2026-11-08
+- Commit: T4/P2（本次，见 git log）
+- Date: 2026-11-07
 - State: PASS
 
 ## Completed
@@ -87,9 +87,30 @@
       en_US 词典实际取自 /usr/share/hunspell（conda 环境 share/hunspell 为空目录，
       CMake/CLI 自动回退），R10 用例真实执行（0 skipped）。
 
+### T4 / P2.4（本次）
+- [x] P2.15 一致性基础 `src/consistency/consistency.{h,cpp}`：UTF-16→码点偏移映射
+      `buildUtf16ToCpMap`（正确处理代理对），实体/机构名抽取 `extractOrgMentions`
+      （PCRE leftmost-longest）、日期抽取 `extractDateMentions`（全日期优先，含日时
+      抑制年-月）。
+- [x] R07 附件引用 `r07Attachment.cpp`：修复 `cnNumToInt` 根因——CJK char 字面量被
+      g++ 折叠为错误多字符常量（`QChar('二')`=0xBA8C），改用显式 `QChar(0xXXXX)`
+      码点构造键；支持"十/十X/X十/X十X"。
+- [x] R08 公文结构 `r08Structure.cpp`：主送机关判定改为手动码点检查
+      `isMainRecipientLine()`（Qt5.15 PCRE 不支持 `\u` 转义，原正则无效致误报）；
+      缺失要素合并为单条 issue（避免 IssueAggregator 按 sourceId+span+original 去重
+      折叠）；文号正则保留，docType 限定 {通知,请示,报告,函}。
+- [x] R11 数值单位一致 `r11NumericUnit.cpp`：单位量纲归一化（如 万/万元 归一到万元）
+      后比较，全部用例通过。
+- [x] R12 名称一致 `r12NameConsistency.cpp`：前缀名判定（shorter.size()>=4 且 longer
+      以 shorter 开头），blockId 守卫 + 首次出现位置比较，报告后出现块中的提及。
+- [x] 内置规则扩至 12 条：`builtin_rules.json` 新增 ATTACH.REFERENCE、STRUCT.OFFICIAL、
+      NUMERIC.UNIT_CONSISTENCY、NAME.CONSISTENCY；`detectors.cpp` 注册 R07/R08/R11/R12。
+- [x] P2.16 单测 unit.consistency 20 槽位全部通过（0 skipped），含代理对 UTF-16 映射
+      （改用显式 QChar 代理对构造，QChar(0x1D11E) 会截断为单个错误码元）。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (3/3 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位，0 skipped)
+- Result: PASS (4/4 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位、unit.consistency 20 槽位，0 skipped)
 - CLI 冒烟: check 对 tests/fixtures 全部 .docx/.txt 输出合法 JSON（exit 0，0 issues/warnings）；
   broken_archive.docx → exit 1 + “读取失败: ZIP 归档损坏或无法读取”；
   构造样本“研究，，决定。…2026年13月1日…” → 2 issues（PUNCT.DUPLICATE、DATE.EXPRESSION）码点定位正确。
@@ -111,6 +132,5 @@
   （en_US.aff/dic 已存在），CMake 测试定义与 CLI 解析均已含回退路径；R10 用例真实执行。
 
 ## Next Actions
-1. T4/P2.4：一致性检查 R07/R08/R11/R12（实体/数字/日期抽取 + 可比主体守卫）
-2. T5/P3：Qt GUI 五区工作区 + ReviewService
-3. T6/P4：报告导出与 DOCX 安全副本写回事务
+1. T5/P3：Qt GUI 五区工作区 + ReviewService
+2. T6/P4：报告导出与 DOCX 安全副本写回事务

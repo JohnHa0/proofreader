@@ -175,6 +175,91 @@
       "effective_to": null,
       "autofix_safe": false,
       "enabled": true
+    },
+    {
+      "rule_id": "ATTACH.REFERENCE",
+      "version": "1.0.0",
+      "category": "consistency",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "attachment-reference",
+      "source_type": "product-rule",
+      "source_title": "附件引用一致性（内置启发式；GB/T 9704-2012 方向，未核验具体条款，仅提示、不自动修改）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "STRUCT.OFFICIAL",
+      "version": "1.0.0",
+      "category": "structure",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title"
+      ],
+      "detector": "official-structure",
+      "source_type": "product-rule",
+      "source_title": "公文结构要素（通知/请示/报告/函四类文种；GB/T 9704-2012 方向，未核验具体条款，仅提示、不自动修改）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "NUMERIC.UNIT_CONSISTENCY",
+      "version": "1.0.0",
+      "category": "consistency",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "table"
+      ],
+      "detector": "numeric-unit-consistency",
+      "source_type": "product-rule",
+      "source_title": "数字与单位一致性（内置启发式；GB/T 15834-2011 方向，未核验具体条款，仅提示、不自动修改）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "NAME.CONSISTENCY",
+      "version": "1.0.0",
+      "category": "consistency",
+      "severity": "suggestion",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title"
+      ],
+      "detector": "name-consistency",
+      "source_type": "product-rule",
+      "source_title": "名称使用一致性（内置启发式，未引用国标；仅提示、不自动修改）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
     }
   ]
 }
