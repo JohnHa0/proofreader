@@ -1,0 +1,9 @@
+build/
+models/
+*.deb
+*.tar.gz
+*.onnx
+__pycache__/
+*.pyc
+.claude/
+claude-lmstudio-qwen-upgrade-v3/
