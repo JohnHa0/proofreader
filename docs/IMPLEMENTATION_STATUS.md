@@ -1,8 +1,8 @@
 # Implementation Status
 
-- Stage: P2
+- Stage: P3
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T4/P2（本次，见 git log）
+- Commit: T5/P3（本次，见 git log）
 - Date: 2026-11-07
 - State: PASS
 
@@ -108,9 +108,42 @@
 - [x] P2.16 单测 unit.consistency 20 槽位全部通过（0 skipped），含代理对 UTF-16 映射
       （改用显式 QChar 代理对构造，QChar(0x1D11E) 会截断为单个错误码元）。
 
+### T5 / P3（本次）
+- [x] P3.1 ReviewService `src/service/reviewService.{h,cpp}`：QThread 工作线程承载读取+规则校审，
+      主线程只收信号。`startReview(path, full)` 建线程、move worker、跨线程 queued 信号
+      （reviewFinished(ReviewResult)/reviewFailed(QString)/reviewCancelled）；
+      终态信号 → `thread_->quit()`，`QThread::finished` → 删除 worker/thread 并复位 running_。
+      `cancel()` 置原子 `cancelFlag_`；worker 在起始/引擎准备后/校审中经 `CheckObserver` 检查，
+      尽快返回（结果不完整）。`qRegisterMetaType<ReviewResult>` 支持跨线程按值传递。
+- [x] P3.1b 规则引擎可观察化 `src/rules/ruleEngine.{h,cpp}`：`check(...)` 增可选
+      `CheckObserver{onProgress, shouldCancel}`，每 (规则,块) 上报进度并响应取消
+      （空 observer 保持既有行为不变，T2 调用零改动）。
+- [x] P3.2 五区工作区 GUI `src/gui/mainWindow.{h,cpp}` + `src/gui/main.cpp`：
+      左=文档树/来源、中=原文(高亮)、右上=问题列表、右下=详情(建议/说明/来源/证据)、
+      底=状态栏(模式/进度/耗时)。快速校审(规则)默认启用；全面校审走 NullCscBackend
+      （available()==false → 诚实禁用+tooltip，绝不伪造模型结果）。
+      操作：筛选/排序、点击定位并高亮 `[startCp,endCp)`、接受/忽略/加入用户词典、
+      取消。写回/导出为占位（T6）。
+- [x] P3.3 用户词典：加入去重（同词幂等）、空词拒绝；写入仅用户目录临时路径（测试用），
+      从不写系统文件。
+- [x] P3.4 单测 `tests/unit/test_service.cpp` 6 函数全过（0 skipped）：
+      reviewSimpleDocx（simple.docx blocks=3 issues=1，校验 span 合法 + 正确定位
+      `sliceCp(block,startCp,endCp)==issue.original`）；longDocCompletes（≥1万字文档，
+      工作线程完成不冻结主线程，elapsed≈1.5s）；cancellationHonored（立即 cancel →
+      reviewCancelled，isRunning()=false）；userDictAddAndDedup（去重/空词拒绝）。
+- [x] P3.5 GUI 离屏冒烟：`QT_QPA_PLATFORM=offscreen` 启动 proofreader-gui，事件循环运行至
+      超时（无崩溃、无异常，仅 offscreen 插件良性提示）。
+- Note（QSignalSpy 经验）：`QSignalSpy::wait(timeout)` 仅对“等待窗口内新发生”的发射返回 true；
+      跨线程按值信号常在首个 wait 前已入队 → wait 恒 false 致测试卡到 QtTest 300s 上限。
+      正确做法：轮询 `spy.count()>0`，并用有界 `QTest::qWait(50)` 驱动主线程事件循环投递信号，
+      外层用 `QElapsedTimer` 限时。另：`QElapsedTimer::elapsed()` 非 const，timer 不可声明 const。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (4/4 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位、unit.consistency 20 槽位，0 skipped)
+- Result: PASS (5/5 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位、unit.consistency 20 槽位、unit.service 6 函数，0 skipped)
+- GUI 冒烟(T5): `QT_QPA_PLATFORM=offscreen proofreader-gui` 事件循环运行至超时（无崩溃）；
+  服务层实测：simple.docx blocks=3 issues=1 (23ms)；≥1万字文档工作线程完成 (≈1461ms) 不冻结主线程；
+  立即 cancel → reviewCancelled；用户词典去重/空词拒绝通过。
 - CLI 冒烟: check 对 tests/fixtures 全部 .docx/.txt 输出合法 JSON（exit 0，0 issues/warnings）；
   broken_archive.docx → exit 1 + “读取失败: ZIP 归档损坏或无法读取”；
   构造样本“研究，，决定。…2026年13月1日…” → 2 issues（PUNCT.DUPLICATE、DATE.EXPRESSION）码点定位正确。
@@ -132,5 +165,5 @@
   （en_US.aff/dic 已存在），CMake 测试定义与 CLI 解析均已含回退路径；R10 用例真实执行。
 
 ## Next Actions
-1. T5/P3：Qt GUI 五区工作区 + ReviewService
-2. T6/P4：报告导出与 DOCX 安全副本写回事务
+1. T6/P4：报告导出（HTML 完善 + 问题清单）与 DOCX 安全副本写回事务（绝不改动原文件，只产新副本）
+2. T7：规则 MVP 验收（x86_64 全量回归 + 误报抽验）

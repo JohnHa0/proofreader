@@ -94,6 +94,7 @@ add_library(proofreader-core STATIC
   src/rules/hunspellEngine.cpp
   src/rules/r10EnglishTypo.cpp
   src/export/reportHtml.cpp
+  src/service/reviewService.cpp
 )
 target_include_directories(proofreader-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -137,7 +138,7 @@ add_custom_command(TARGET proofreader-cli POST_BUILD
           $<TARGET_FILE_DIR:proofreader-cli>/terminology.json)
 
 if(PROOF_BUILD_GUI)
-  add_executable(proofreader-gui src/gui/main.cpp)
+  add_executable(proofreader-gui src/gui/main.cpp src/gui/mainWindow.cpp)
   target_link_libraries(proofreader-gui PRIVATE proofreader-core Qt5::Widgets)
 endif()
 
@@ -180,4 +181,20 @@ if(PROOF_BUILD_TESTS)
     PROOF_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(proofreader-tests-consistency PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.consistency COMMAND proofreader-tests-consistency)
+
+  # 服务层测试（P3/T5）：ReviewService 工作线程 + 用户词典
+  add_executable(proofreader-tests-service tests/unit/test_service.cpp)
+  set(PROOF_SERVICE_TEST_DEFS
+    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  if(PROOF_HAVE_HUNSPELL)
+    set(_hsp_svc_dir "${HUNSPELL_PREFIX}/share/hunspell")
+    if(NOT EXISTS "${_hsp_svc_dir}/en_US.aff" AND EXISTS "/usr/share/hunspell/en_US.aff")
+      set(_hsp_svc_dir "/usr/share/hunspell")
+    endif()
+    set(PROOF_SERVICE_TEST_DEFS ${PROOF_SERVICE_TEST_DEFS}
+      PROOF_TEST_HUNSPELL_DIR="${_hsp_svc_dir}")
+  endif()
+  target_compile_definitions(proofreader-tests-service PRIVATE ${PROOF_SERVICE_TEST_DEFS})
+  target_link_libraries(proofreader-tests-service PRIVATE proofreader-core Qt5::Test)
+  add_test(NAME unit.service COMMAND proofreader-tests-service)
 endif()

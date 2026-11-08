@@ -1,0 +1,106 @@
+#pragma once
+// ReviewService（implement.md §P3.1 / T5）：把工作线程校审与 GUI 解耦。
+// 工作对象 ReviewWorker 运行在独立 QThread，绝不触碰 QWidget；
+// 结果/进度/取消均经信号-槽（跨线程 QueuedConnection）传回主线程。
+// 完全离线；不修改原始文档。
+#include "proofreader/api/types.h"
+
+#include <QObject>
+#include <QString>
+#include <QThread>
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace proofreader {
+
+// 校审产物（可跨线程按值传递，全为可拷贝类型）。
+struct ReviewResult {
+    bool ok = false;
+    std::string error;      // 失败原因（ok=false 时）
+    std::string file;
+    std::string kind;       // docx / txt
+    std::string partHint;   // word/document.xml 或 document
+    std::vector<TextBlock> blocks;
+    std::vector<Issue> issues;
+    std::vector<std::string> warnings;
+    std::vector<std::pair<std::string, std::string>> rules;  // (rule_id, version)
+    int64_t elapsedMs = 0;
+    bool cancelled = false; // 是否被用户取消（结果不完整）
+};
+
+// 审阅决定（用户对待处理问题的处置，随会话保存在内存，不落盘）。
+struct ReviewDecision {
+    enum class Action { Accepted, Ignored, AddedToDict };
+    std::string issueId;
+    Action action = Action::Ignored;
+};
+
+// 工作线程对象：只做解析与规则校审，不含任何 GUI 依赖。
+class ReviewWorker : public QObject {
+    Q_OBJECT
+public:
+    ReviewWorker(const QString& path, bool fullMode, const QString& userDictPath,
+                 std::atomic<bool>* cancelFlag, QObject* parent = nullptr)
+        : QObject(parent), path_(path), fullMode_(fullMode),
+          userDictPath_(userDictPath), cancelFlag_(cancelFlag) {}
+
+public slots:
+    void run();
+
+signals:
+    void progress(int percent, const QString& stage);
+    void finished(ReviewResult result);
+    void failed(const QString& error);
+    void cancelled();
+
+private:
+    bool cancelled_() const { return cancelFlag_ && cancelFlag_->load(); }
+    QString path_;
+    bool fullMode_ = false;
+    QString userDictPath_;
+    std::atomic<bool>* cancelFlag_ = nullptr;
+};
+
+class ReviewService : public QObject {
+    Q_OBJECT
+public:
+    explicit ReviewService(QObject* parent = nullptr);
+    ~ReviewService() override;
+
+    // 启动一次校审（快速=规则；全面=规则+模型，无模型时模型部分降级为说明）。
+    void startReview(const QString& path, bool fullMode);
+    // 请求取消当前校审（尽快生效，结果标记 cancelled）。
+    void cancel();
+    bool isRunning() const { return running_; }
+
+    // 用户词典（加入词典）：默认位于用户目录，可显式覆盖（便于测试），不动系统文件。
+    void setUserDictPath(const QString& path);
+    QString userDictPath() const { return userDictPath_; }
+    // 追加一个词到用户词典（去重、建目录）；成功返回 true。
+    bool addToUserDict(const QString& term);
+
+signals:
+    void progress(int percent, const QString& stage);
+    void reviewFinished(ReviewResult result);
+    void reviewFailed(const QString& error);
+    void reviewCancelled();
+    void dictUpdated(const QString& path);
+
+private:
+    QString defaultUserDictPath() const;
+
+    QThread* thread_ = nullptr;
+    ReviewWorker* worker_ = nullptr;
+    std::atomic<bool> cancelFlag_{false};
+    bool running_ = false;
+    QString userDictPath_;  // 空 = 使用默认用户目录路径
+};
+
+}  // namespace proofreader
+
+// 跨线程按值传递信号参数（reviewFinished(ReviewResult)）需要注册元类型；
+// Q_DECLARE_METATYPE 必须位于全局作用域并使用限定名。
+Q_DECLARE_METATYPE(proofreader::ReviewResult)

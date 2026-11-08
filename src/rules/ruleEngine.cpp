@@ -72,14 +72,23 @@ void RuleEngine::loadRules(const RulePack& pack) {
 
 std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
                                      const std::string& docType,
-                                     const std::string& partHint) const {
+                                     const std::string& partHint,
+                                     const CheckObserver& obs) const {
     std::vector<Issue> all;
+    const int blockTotal = static_cast<int>(blocks.size());
+    int ruleIdx = 0;
+    const int ruleTotal = static_cast<int>(rules_.size());
     for (const auto& rule : rules_) {
-        if (!rule.enabled) continue;
+        if (!rule.enabled) { ++ruleIdx; continue; }
         auto dit = detectors_.find(rule.detector);
-        if (dit == detectors_.end()) continue;
+        if (dit == detectors_.end()) { ++ruleIdx; continue; }
         const IRuleChecker& det = *dit->second;
+        int blockIdx = 0;
         for (const auto& block : blocks) {
+            if (obs.shouldCancel && obs.shouldCancel()) return {};  // 请求取消：尽快返回
+            if (obs.onProgress)
+                obs.onProgress(ruleIdx, ruleTotal, blockIdx, blockTotal);
+            ++blockIdx;
             if (!rule.appliesToDocType(docType)) break;  // 文种不匹配：整规则跳过
             if (!rule.appliesToScope(block.role)) continue;
             for (Issue issue : det.check(block, blocks)) {
@@ -103,6 +112,7 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
                 all.push_back(std::move(issue));
             }
         }
+        ++ruleIdx;
     }
     return IssueAggregator::aggregate(std::move(all));
 }

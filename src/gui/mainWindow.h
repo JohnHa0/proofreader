@@ -1,0 +1,97 @@
+#pragma once
+// 五区审阅工作区（implement.md §P3.1 / T5）：
+//  (1) 工具栏  (2) 只读预览  (3) 可筛选问题列表  (4) 问题卡片  (5) 状态栏。
+// 全部经 ReviewService（工作线程）校审；worker 不触碰 QWidget；完全离线。
+#include "service/reviewService.h"
+
+#include <QMainWindow>
+#include <map>
+#include <vector>
+
+class QAction;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QProgressBar;
+class QPushButton;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace proofreader {
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+
+private slots:
+    void onOpen();
+    void onQuickReview();
+    void onCancel();
+    void onExportReport();
+    void onExportCopy();
+    void onIssueSelectionChanged();
+    void onFilterChanged();
+    void onAccept();
+    void onIgnore();
+    void onAddToDict();
+    void onProgress(int percent, const QString& stage);
+    void onReviewFinished(const ReviewResult& result);
+    void onReviewFailed(const QString& error);
+    void onReviewCancelled();
+
+private:
+    void buildUi();
+    void setBusy(bool busy);
+    void populatePreview(const std::vector<TextBlock>& blocks);
+    void populateIssues(const std::vector<Issue>& issues);
+    void applyFilters();
+    void showIssueCard(const Issue& iss);
+    void clearCard();
+    void highlightIssue(int issueIndex);
+    void recordDecision(const Issue& iss, ReviewDecision::Action action);
+    int currentIndex() const;
+    static QString roleLabel(const std::string& role);
+
+    ReviewService service_;
+
+    QAction* actOpen_ = nullptr;
+    QAction* actQuick_ = nullptr;
+    QAction* actFull_ = nullptr;
+    QAction* actCancel_ = nullptr;
+    QAction* actExportReport_ = nullptr;
+    QAction* actExportCopy_ = nullptr;
+
+    QPlainTextEdit* previewEdit_ = nullptr;
+    QTreeWidget* issueTree_ = nullptr;
+    QComboBox* sevFilter_ = nullptr;
+    QComboBox* catFilter_ = nullptr;
+
+    QLineEdit* originalEdit_ = nullptr;
+    QLineEdit* suggestionEdit_ = nullptr;
+    QLabel* explainLabel_ = nullptr;
+    QLabel* sourceLabel_ = nullptr;
+    QPushButton* acceptBtn_ = nullptr;
+    QPushButton* ignoreBtn_ = nullptr;
+    QPushButton* addDictBtn_ = nullptr;
+
+    QLabel* statusArch_ = nullptr;
+    QLabel* statusMode_ = nullptr;
+    QLabel* statusModel_ = nullptr;
+    QLabel* statusElapsed_ = nullptr;
+    QProgressBar* progressBar_ = nullptr;
+
+    QString filePath_;
+    bool lastFullMode_ = false;
+    std::vector<TextBlock> blocks_;
+    std::vector<Issue> issues_;
+    std::vector<ReviewDecision> decisions_;
+    // 预览采用单个只读 QPlainTextEdit，记录每个块正文在预览文本中的起始 UTF-16
+    // 偏移，以便将 issue 的码点区间 [startCp, endCp) 换算为 QTextCursor 位置并高亮。
+    std::vector<int> blockTextStartU16_;  // 与 blocks_ 并行
+    std::map<std::string, int> blockIndexById_;
+    int currentIndex_ = -1;
+};
+
+}  // namespace proofreader
