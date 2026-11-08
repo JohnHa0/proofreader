@@ -224,3 +224,71 @@ if(PROOF_BUILD_TESTS)
   target_link_libraries(proofreader-tests-inference PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.inference COMMAND proofreader-tests-inference)
 endif()
+
+# =============================================================================
+# P6 打包：install 规则 + CPack（.deb + .tar.gz 便携包）
+# 复用系统 Qt（PROOF_BUNDLE_QT=OFF），不混装不同 ABI 的 Qt 插件。
+# =============================================================================
+include(GNUInstallDirs)
+
+# 可执行文件
+install(TARGETS proofreader-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(PROOF_BUILD_GUI)
+  install(TARGETS proofreader-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
+# 规则包 / 专名词典（用户可用 --rules / --terminology 覆盖）
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/rules/builtin_rules.json
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader/rules)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/terminology.json
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader/dictionaries)
+
+# 便携包启动脚本 + 运行库扫描工具（implement.md P6.3：tar.gz 含启动脚本与扫描工具）
+install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/proofreader-launch.sh
+        DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/scan_deps.sh
+        DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME proofreader-scan-deps.sh)
+
+# 许可与打包文档（发布包须带第三方许可清单 + 离线使用手册）
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSES.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/PACKAGING.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
+
+# --- CPack -------------------------------------------------------------------
+set(CPACK_PACKAGE_NAME "proofreader")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_VENDOR "proofreader")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "离线公文 DOCX/TXT 校审工具（规则版）")
+set(CPACK_PACKAGE_DESCRIPTION
+    "轻量级离线公文校审：DOCX/TXT 读取、内置规则包、字符级定位、JSON/HTML 报告、副本写回。")
+set(CPACK_PACKAGE_CONTACT "noreply@anthropic.com")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://example.invalid/proofreader")
+
+# 主机架构（deb 用 amd64/arm64；便携包用 x86_64/aarch64）
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  set(_DEB_ARCH "arm64")
+  set(_PORTABLE_ARCH "aarch64")
+else()
+  set(_DEB_ARCH "amd64")
+  set(_PORTABLE_ARCH "x86_64")
+endif()
+
+# 便携包（.tar.gz）：proofreader_<ver>_<arch>_portable.tar.gz
+set(CPACK_PACKAGE_FILE_NAME "proofreader_${PROJECT_VERSION}_${_PORTABLE_ARCH}_portable")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+
+# .deb：proofreader_<ver>_<debarch>.deb，声明明确系统依赖（复用系统 Qt）
+set(CPACK_DEBIAN_PACKAGE_NAME "proofreader")
+set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${_DEB_ARCH}")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS
+    "libc6,libqt5core5,libqt5xml5,libzip5,libhunspell-1.7-0")
+if(PROOF_BUILD_GUI)
+  list(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS "libqt5widgets5")
+endif()
+
+set(CPACK_GENERATOR "TGZ;DEB")
+# DEB 基名: proofreader_<ver>_<debarch>  →  proofreader_0.1.0_amd64.deb
+set(CPACK_DEBIAN_FILE_NAME "proofreader_${PROJECT_VERSION}_${_DEB_ARCH}")
+set(CPACK_TGZ_FILE_NAME TGZ)
+include(CPack)

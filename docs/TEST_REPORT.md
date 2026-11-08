@@ -2,7 +2,7 @@
 
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39（见 docs/system-profile-x86_64.txt）
 - Qt 5.15.15 / g++ 13.4.0（conda 环境 `proofreader`）
-- 最后更新：2026-11-08（T9/P5 推理纯函数）
+- 最后更新：2026-11-08（T10/P6 打包与离线校验）
 - 构建参数：保守（无 -march=native/AVX2/DotProd/I8MM）
 - 原则：**未运行的测试不得记为通过；无 ARM 设备的项一律记 BLOCKED，不伪造数值。**
 
@@ -162,6 +162,31 @@ SHA256）。推理本体——ORT 模型执行、线程数调优、FP32/INT8 精
   - **CLI 选项校验**：`-o` 无短形式，`check ... -o` 与 `apply ... -o` 均报 `Unknown option 'o'`；
     正确写法为 `--output <path>`（README 已同步更正）。
 - 离屏 GUI 启动：exit=124（被 timeout 12s 杀掉 = 事件循环正常运行），无崩溃。
+
+## 5.5 打包与离线校验（T10/P6，x86_64 本机实测）
+
+- 构建：`scripts/build_native.sh --release --with-gui --without-onnx`（conda 激活时自动注入
+  `-DCMAKE_PREFIX_PATH=$CONDA_PREFIX`）→ `scripts/package_native.sh`（`cpack -G "TGZ;DEB"`）。
+- 真实产物（2026-11-08）：
+  | 产物 | 大小 | SHA256（见 dist/SHA256SUMS） |
+  |------|------|------|
+  | `dist/proofreader_0.1.0_x86_64_portable.tar.gz` | 635,262 B | `7f544306…716490` |
+  | `dist/proofreader_0.1.0_amd64.deb` | 636,270 B | `57a0bff4…3716490` |
+- 体积门禁：两包均 **< 150 MB**（实际 ≈621 KB）。
+- `file` 校验：便携包内 CLI = `ELF 64-bit LSB pie executable, x86-64, dynamically linked,
+  interpreter /lib64/ld-linux-x86-64.so.2`；deb = `Debian binary package (format 2.0), data compression gz`。
+- `ldd` 校验：全部依赖解析成功，**无 `not found`**（Qt5Core/Xml、libzip、hunspell、icu、zstd、bz2、
+  glib/gthread、pcre2、crypto、iconv、stdc++、libc）。
+- `dpkg-deb --info`：`Architecture: amd64`、`Depends: libc6,libqt5core5,libqt5xml5,libzip5,
+  libhunspell-1.7-0, libqt5widgets5`、`Installed-Size: 1629`（KB）。
+- 包内容（`tar -tzf` / `dpkg-deb --contents`）：`bin/{proofreader-cli,proofreader-gui,
+  proofreader-launch.sh,proofreader-scan-deps.sh}` + `share/proofreader/{LICENSES.md,PACKAGING.md,
+  dictionaries/terminology.json,rules/builtin_rules.json}`。
+- **离线校验 `scripts/verify_offline.sh`：PASS=6 FAIL=0，RESULT: OK**（file 架构 / ldd 无 not found /
+  `--version` 可运行 / 内置规则包+专名词典存在 / **apply 仅产新副本、源 SHA256 不变**）。
+- `scripts/bench.sh`（驱动 `check`，`--generate 3000` 合成 docx，3 次取最优）：wall≈0.090s、
+  峰值 RSS≈21MB、issues=0（x86_64）。
+- **ARM64 产物 BLOCKED**：无 aarch64/飞腾 D2000/麒麟真机，不交叉伪造，无 arm64 deb/tar.gz 产物。
 
 ## 6. BLOCKED（不伪造数值）
 

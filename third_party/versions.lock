@@ -1,0 +1,45 @@
+# proofreader — 第三方依赖版本锁（x86_64 本机实测，2026-11-08）
+#
+# 说明:
+#   * 本文件记录 x86_64 (Ubuntu 24.04.5) 开发机上 proofreader-cli 实际链接到的
+#     运行时库版本与 SHA256，用于离线复现与供应链核验。
+#   * SHA256 为对应 .so 文件的完整哈希（小写 hex）。库来源均为 conda-forge
+#     (miniconda3 envs/proofreader)，除 libc/glibc 来自系统 (Ubuntu)。
+#   * 便携包 (.tar.gz) 复用系统/环境中的这些库（PROOF_BUNDLE_QT=OFF），
+#     不将 Qt 等库拷贝进包内；部署机需自备兼容版本（见 docs/PACKAGING.md）。
+#   * ARM64 (飞腾 D2000 / 麒麟) 的库版本与哈希无真机，一律 BLOCKED，不在此伪造。
+#
+# 格式:  <组件> | <版本> | <许可证> | <来源> | <库文件> | <SHA256>
+# ============================================================================
+
+# ---- 应用直接依赖 -----------------------------------------------------------
+qt        | 5.15.15 | LGPL-3.0 (或 GPLv2+/GPLv3+ 静态链接条款) | conda-forge:qt 5.15.15 h57362cc_0 | lib/libQt5Core.so.5        | c8c1868ea0716c25fd705a4bd082306ab34782f136472a66d04219c4f40601aa
+qt-xml    | 5.15.15 | LGPL-3.0 (或 GPLv2+/GPLv3+ 静态链接条款) | conda-forge:qt 5.15.15 h57362cc_0 | lib/libQt5Xml.so.5         | 5665adc7c3a74aa5b211674cab13682fd61431a8dc7618ce40355092fcd713bc
+libzip    | 1.12.1  | BSD-3-Clause (含 zlib 例外)               | conda-forge:libzip 1.12.1 h6008cf6_0 | lib/libzip.so.5 | dfd62e589713cc4c9d59e49feb4f8b48cc268dbeb4207ac71c7b034ff938c5c3
+hunspell  | 1.7.6   | MPL-2.0                                  | conda-forge:hunspell 1.7.6 hf4ed1be_0 | lib/libhunspell-1.7.so.0 | 07c6cbdc553c268265c4a4b13d14b22601cdfcece5fea51c13df34f9547a85a2
+
+# ---- 传递 / 运行时依赖 ------------------------------------------------------
+icu       | 78.3    | ICU License (unicode.org/legal)          | conda-forge:icu 78.3 py310h44b86e0_2 | lib/libicuuc.so.78   | b1b20f42ec765c7dc4c75e05cc62cd750d7e92c32f2e0416c450338dac46458b
+icu-i18n  | 78.3    | ICU License (unicode.org/legal)          | conda-forge:icu 78.3 py310h44b86e0_2 | lib/libicui18n.so.78 | 8c7db0a706c34345f36b9ad9310ec4a8fbe2476b8d72bc47b5b5a99fa5ec3d87
+icu-data  | 78.3    | ICU License (unicode.org/legal)          | conda-forge:icu 78.3 py310h44b86e0_2 | lib/libicudata.so.78 | 6d963e31d9aa02a078854d6352f78625241fa489cdd6a4d308f1cb0d0eafc273
+zlib      | (libz)  | zlib License (zlib.net)                  | conda-forge (zlib) | lib/libz.so.1        | 3c6fd8e248a60e45081bcc77031204a7cb64a88ff2e27fc786ef12ae7e91fca
+zstd      | 1.5.7   | BSD-3-Clause (含双许可 zlib)              | conda-forge:zstd 1.5.7 hb78ec9c_7 | lib/libzstd.so.1     | b0e2bad8c117a3ad7d344d7924272d12b8e363956efb91b5074e43d4e201a08d
+bzip2     | 1.0.8   | bzip2 专有许可 (bzip2 LICENSE)            | conda-forge:bzip2 1.0.8 hda65f42_10 | lib/libbz2.so.1.0 | 89167cfb36a81306dcf8f439436f46dda12f0bbf4877b9f87abfd079bf765c46
+openssl   | 3.6.5   | Apache-2.0                               | conda-forge:openssl 3.6.5 h781a0a9_0 | lib/libcrypto.so.3   | 39194391afe95ccd098fe35c8075d326667194efbb07330a27e3cc3e250d2dfb
+pcre2     | 10.47   | BSD-3-Clause (PCRE2)                     | conda-forge:pcre2 10.47 h8b3dc9c_1 | lib/libpcre2-8.so.0  | ec679b9035a342dcd8e56c4050a16f9784b3542b0e507687a2ff785008483fff
+libiconv  | 1.18    | LGPL-3.0                                 | conda-forge:libiconv 1.18 h0cb94f2_3 | lib/libiconv.so.2    | 59b942b8a8dfabcfec7d65ff2be1de2e59902765837768ca37468cef5dca9571
+glib      | 2.90.0  | LGPL-2.1-or-later                        | conda-forge:glib 2.90.0 h5e3c387_0 | lib/libglib-2.0.so.0 | 972aedf95c19739b3bcf3c8922ae9b3d63fc727af0ad7f98dd4991565d212396
+gthread   | 2.90.0  | LGPL-2.1-or-later                        | conda-forge:glib 2.90.0 h5e3c387_0 | lib/libgthread-2.0.so.0 | b621a5fee6ca57eac05754f65f8161d6fded3306cb46ed4397eac31ee85cbe2f
+libstdcxx | 16.2.0  | GPL-3.0 (with runtime library exception) | conda-forge:libstdcxx 16.2.0 h934c35e_7 | lib/libstdc++.so.6 | 10f0d3c46c070acd4abea2ccf2500ff0ec77e9b90154b82ea2720dba05510cb9
+glibc     | 2.39    | LGPL-2.1 (with GCC exception)            | 系统 Ubuntu 24.04.5 (libc6 2.39-0ubuntu8.9) | /lib/x86_64-linux-gnu/libc.so.6 | (系统库，随发行版提供)
+
+# ============================================================================
+
+# ---- 随包资源（应用自带，离线可复现）--------------------------------------
+builtin_rules.json | package_version 1.1.0 | 内部规则包（本仓库） | resources/rules/builtin_rules.json | ae3fe09dd94c52951687356fc6f2e53401bc2e741d8755643415d80b2c8fcd10
+terminology.json   | 专名词典（本仓库）         | resources/dictionaries/terminology.json | 7066885ed38ecd362e98f0392a9c17f512e26ef4d696b362cb63f8e3306c846d
+
+# ============================================================================
+# BLOCKED（无 ARM64 真机，不交叉伪造）:
+#   * 飞腾 D2000 / 银河麒麟 aarch64 上上述库的版本与 SHA256 —— 待真机 probe。
+#   * ONNX Runtime (libonnxruntime.so) —— 未启用 (PROOF_WITH_ONNX=OFF)，无权重 (B3)。

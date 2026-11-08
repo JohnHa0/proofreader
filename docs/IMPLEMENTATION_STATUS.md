@@ -1,8 +1,8 @@
 # Implementation Status
 
-- Stage: P0–P5（规则版 MVP + 模型接口/脚手架 + 推理纯函数）
+- Stage: P0–P6（规则版 MVP + 模型接口/脚手架 + 推理纯函数 + 打包）
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T9/P5 推理纯函数（句子分窗 + 缓存键；本次，见 git log）
+- Commit: T10/P6 打包（x86_64 实包 + ldd/file 校验；本次，见 git log）
 - Date: 2026-11-08
 - State: PASS
 
@@ -256,9 +256,48 @@
       （intra_op 1/2/4/6/8）、FP32/INT8·长短句实测指标、ARM·x86 相同模型等价性——均无 ORT/无权重/
       无 ARM 设备，不伪造任何推理结果或指标；`OnnxCscBackend` 仍为骨架（`available()==false`）。
 
+### T10 / P6 打包（本次）
+- [x] `scripts/build_native.sh`：参数解析（--release/--build-dir/--with-gui/--without-onnx/
+      --without-hunspell/--no-tests/--jobs）；conda 激活时自动注入 `-DCMAKE_PREFIX_PATH=$CONDA_PREFIX`
+      便于定位 Qt5/libzip；失败诊断提示（见 docs/PACKAGING.md）。
+- [x] `scripts/package_native.sh`：从 CMakeLists 读取 VERSION → `build_native.sh` 构建 →
+      `cpack -G "TGZ;DEB"` 产出便携包 + deb → 生成 `dist/SHA256SUMS`（对实际产物文件）→ 打印体积门禁。
+- [x] `scripts/verify_offline.sh`：5 类离线校验（file 架构、ldd 无 not found、--version 可运行、
+      内置规则包 + 专名词典存在、apply 仅产新副本不覆盖原件）。实测 **PASS=6 FAIL=0，RESULT: OK**。
+- [x] `scripts/bench.sh`：驱动 `proofreader-cli check`（CLI `bench` 为占位），`--generate N` 生成 N 字
+      合成 docx，`/usr/bin/time -f "%e %M"` 逐次测 wall/RSS，保留最优迭代，可选 JSON 输出。
+      实测 3000 字合成文档（x86_64）：wall≈0.090s、峰值 RSS≈21MB、issues=0（3 次取最优）。
+- [x] `scripts/proofreader-launch.sh` / `scripts/scan_deps.sh`（安装为 proofreader-scan-deps.sh）：
+      便携包启动器与依赖扫描（file 架构 + ldd 标记 not found）。
+- [x] CMake `GNUInstallDirs` + `install()`：CLI（+GUI）→ bindir；`builtin_rules.json`→
+      datadir/proofreader/rules；`terminology.json`→datadir/proofreader/dictionaries；
+      launch/scan 脚本 → bindir；`LICENSES.md` + `docs/PACKAGING.md` → datadir/proofreader。
+      CPack：`NAME proofreader` `VERSION 0.1.0`，架构探测（aarch64/arm64→arm64/aarch64，else
+      amd64/x86_64），`CPACK_DEBIAN_FILE_NAME proofreader_${VERSION}_${DEB_ARCH}`，
+      `CPACK_DEBIAN_PACKAGE_DEPENDS libc6,libqt5core5,libqt5xml5,libzip5,libhunspell-1.7-0[,libqt5widgets5]`，
+      `GENERATOR TGZ;DEB`，`CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF`。
+- [x] `third_party/versions.lock`：全量第三方组件 版本 | 许可证 | 来源 | 库文件 | **真实 SHA256**
+      （Qt 5.15.15/libzip 1.12.1/hunspell 1.7.6/icu 78.3/zlib/zstd 1.5.7/bzip2/openssl 3.6.5/
+      pcre2 10.47/libiconv/glib 2.90/libstdcxx/glibc 2.39 系统），资源哈希（builtin_rules.json、
+      terminology.json）；BLOCKED 脚注（ARM64 D2000/麒麟、ONNX Runtime/权重）。
+- [x] `docs/PACKAGING.md`（离线依赖清单、安装/卸载/升级、迁移规则包与专名词典、SHA256 校验、
+      glibc/Qt 错误诊断、模型包 BLOCKED、实测记录已回填）、`LICENSES.md`（全量第三方许可，
+      明确 XML 用 Qt5Xml(QXml) 非 tinyxml2/pugixml，ONNX Runtime 未启用）。
+- [x] 真实产物（x86_64 本机 2026-11-08）：
+      `dist/proofreader_0.1.0_x86_64_portable.tar.gz`（635,262 B）+ `dist/proofreader_0.1.0_amd64.deb`
+      （636,270 B）+ `dist/SHA256SUMS`；`file` 架构 x86-64、`ldd` 无 not found、deb `Depends` 正确、
+      包内容含 CLI/GUI/launch/scan + rules/dictionaries/LICENSES/PACKAGING；均 < 150 MB 门禁。
+- [x] 诚实标注 **BLOCKED**：ARM64（aarch64/飞腾 D2000/麒麟）构建与实包——无真机，不交叉伪造，
+      无 aarch64 deb/tar.gz 产物。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
 - Result: PASS (8/8 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9、unit.model 16、unit.inference 17（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7/14/15），0 skipped)
+- 打包验证（T10）: `build_native.sh --release --with-gui --without-onnx` + `package_native.sh` 真实产出
+  `dist/proofreader_0.1.0_x86_64_portable.tar.gz`(635,262 B) + `proofreader_0.1.0_amd64.deb`(636,270 B)
+  + `dist/SHA256SUMS`；`file`=ELF x86-64、`ldd` 无 not found、`dpkg-deb --info/--contents` 架构 amd64/
+  Depends 正确/内容含 CLI+GUI+launch+scan+rules+dictionaries+LICENSES+PACKAGING；`verify_offline.sh`
+  PASS=6 FAIL=0（含 apply 仅产副本、源 SHA256 不变）。ARM64 产物 BLOCKED（不交叉伪造）。
 - 模型层（T8）: `unit.model` 14 真实用例全绿——`loadModelManifest` 合法/非 JSON/缺字段；
   `validateModelPack` 好哈希/坏哈希/缺文件/不兼容 runtime/ONNX 未编译；`OnnxCscBackend`
   空目录/缺 manifest/坏 manifest/合法包但 `PROOF_WITH_ONNX=OFF`；`makeCscBackend` 空→null、
@@ -313,5 +352,9 @@
    （段落哈希×模型/词表/词典/配置版本，SHA256 稳定键）+ 15 真实用例（unit.inference）；
    x86_64 全量回归 8/8 PASS。推理本体（ORT 执行/线程调优/FP32·INT8 指标/ARM·x86 等价）
    仍 BLOCKED（无 ORT/无权重/无 ARM 设备），不伪造。
-4. **T10（下一步）**：打包（x86_64 实包 + ldd/file 校验；ARM64 BLOCKED）。
-5. T11：最终验收（质量矩阵；x86_64 实数 / ARM 留空 BLOCKED）。
+4. ~~T10：打包~~ **DONE**（本次）：`build_native.sh`/`package_native.sh`/`verify_offline.sh`/
+   `bench.sh`/launch/scan 脚本 + CMake install/CPack + `third_party/versions.lock`（真实 SHA256+许可）+
+   `docs/PACKAGING.md`/`LICENSES.md`；x86_64 真实产出 `proofreader_0.1.0_x86_64_portable.tar.gz`
+   （635,262 B）+ `proofreader_0.1.0_amd64.deb`（636,270 B）+ SHA256SUMS，`file`/`ldd`/`dpkg-deb` 校验通过、
+   `verify_offline.sh` PASS=6/FAIL=0；全量回归 8/8 PASS。ARM64 构建/实包 BLOCKED（无 D2000 麒麟环境，不交叉伪造）。
+5. **T11（下一步）**：最终验收（质量矩阵；x86_64 实数 / ARM 留空 BLOCKED；TEST_REPORT 汇总；release SHA256SUMS）。
