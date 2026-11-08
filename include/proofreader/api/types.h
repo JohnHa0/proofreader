@@ -1,0 +1,89 @@
+#pragma once
+// proofreader 公共 DTO 与接口（implement.md §2.4）
+// 偏移单位统一为 Unicode scalar value (code point)，半开区间 [startCp, endCp)。
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace proofreader {
+
+struct Span {
+    uint32_t startCp = 0;  // inclusive
+    uint32_t endCp = 0;    // exclusive
+    bool valid() const { return endCp >= startCp; }
+};
+
+struct SourceAnchor {
+    std::string part;     // e.g. "word/document.xml"
+    std::string blockId;  // document-local stable paragraph ID
+    Span span;
+};
+
+struct TextBlock {
+    std::string id;
+    std::string textUtf8;
+    std::string role;     // body/title/table/header/footer...
+    bool readOnly = false;               // 修订/域代码/脚注等受保护区域
+    bool unsupportedForPatch = false;    // 第一版禁止回写
+};
+
+struct Issue {
+    std::string id;
+    std::string category;
+    std::string severity;      // error / warning / suggestion
+    SourceAnchor anchor;
+    std::string original;
+    std::string suggestion;
+    std::string explanation;
+    std::string sourceKind;    // rule / model / consistency
+    std::string sourceId;
+    std::string sourceVersion;
+    std::string evidence;
+    bool safeToOfferApply = false;
+};
+
+enum class ReviewMode { Rules, CscModel, CscSuspectFragment };
+
+class IDocumentReader {
+public:
+    virtual ~IDocumentReader() = default;
+    // 只读解析；失败返回结构化错误，不崩溃、不修改输入。
+    virtual bool load(const std::string& path) = 0;
+    virtual std::vector<TextBlock> blocks() const = 0;
+    virtual std::string lastError() const = 0;
+};
+
+class IRuleChecker {
+public:
+    virtual ~IRuleChecker() = 0;
+    virtual std::string ruleId() const = 0;
+    virtual std::vector<Issue> check(const TextBlock& block,
+                                     const std::vector<TextBlock>& doc) const = 0;
+};
+
+class IConsistencyChecker {
+public:
+    virtual ~IConsistencyChecker() = 0;
+    virtual std::string checkerId() const = 0;
+    virtual std::vector<Issue> check(const std::vector<TextBlock>& doc) const = 0;
+};
+
+class ICscBackend {
+public:
+    virtual ~ICscBackend() = default;
+    virtual std::string backendName() const = 0;
+    virtual bool available() const = 0;
+    virtual std::string unavailableReason() const = 0;
+    // 候选建议（位置+候选+分数），绝不整段替换；失败返回空并给原因。
+    virtual std::vector<Issue> suggest(const TextBlock& block) const = 0;
+};
+
+class IReviewExporter {
+public:
+    virtual ~IReviewExporter() = default;
+    virtual bool exportReport(const std::vector<Issue>& issues,
+                              const std::string& outputPath,
+                              const std::string& format) const = 0;  // json / html
+};
+
+}  // namespace proofreader

@@ -1,0 +1,58 @@
+# 公文智能校审系统（proofreader）
+
+轻量级、**离线** 的公文（DOCX/TXT）校对辅助系统。C++17 + Qt 5 Widgets，
+双架构目标：飞腾腾锐 D2000（aarch64，主）与 x86_64 Linux。
+
+完整需求与实施计划见 [`implement.md`](implement.md)（任务书 V2.0）与
+[`实施方案.md`](实施方案.md)（任务分解 T0–T11）。
+
+## 功能（分阶段交付）
+
+| 阶段 | 内容 |
+|---|---|
+| P0 | 环境探测、CMake 工程骨架、核心 API、`proofreader-cli doctor` |
+| P1 | DOCX/TXT 解析、码点偏移映射（codepoint SourceMap） |
+| P2 | 规则引擎 R01–R12、Hunspell 英文拼写 |
+| P3 | Qt GUI 工作台、JSON/HTML 报告、**安全** DOCX 副本导出（不改动原文） |
+| P4/P5 | CSC 模型实验与 ONNX 后端（开发机；默认关闭） |
+| P6/P7 | 双架构打包、最终验收 |
+
+## 红线（摘要）
+
+- 不静默修改原始 DOCX；写回只产生新文件副本。
+- 完全离线：不请求公网、不上传内容、不埋点、不自动升级系统库。
+- 模型只产出候选建议，不整段改写；未核实规则不得伪称违反国标条款。
+- 禁止伪造 ARM/D2000 实测指标；无设备项一律标 BLOCKED。
+
+## 构建（开发机，conda-forge 环境，无需 root）
+
+```bash
+conda create -n proofreader -y -c conda-forge cmake ninja qt=5.15 libzip hunspell
+conda activate proofreader
+export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig"
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release \
+      -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON
+cmake --build build/release --parallel
+ctest --test-dir build/release --output-on-failure
+```
+
+## 使用
+
+```bash
+./build/release/proofreader-cli --version
+./build/release/proofreader-cli doctor      # 环境自检
+# inspect / check / bench 将在 P1+ 实现
+./build/release/proofreader-gui             # Qt 工作台（T5 起提供完整 UI）
+```
+
+## 目录
+
+```
+include/proofreader/api/   对外 C++ API（类型与接口）
+src/                       common/document/rules/spelling/consistency/
+                           inference/service/export/cli/gui
+tests/                     unit/integration/fixtures/golden/perf/security
+config/app.default.json    默认配置（限额、路径、文档类型）
+scripts/probe_system.sh    只读环境探测 → docs/system-profile-<arch>.txt
+docs/                      状态、架构、测试报告、已知限制
+```

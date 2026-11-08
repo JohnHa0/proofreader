@@ -1,0 +1,13 @@
+{
+  "doc_type": "all",
+  "hunspell_enabled": true,
+  "rules_path": "resources/rules/rules-v1.json",
+  "user_dictionary_path": "~/.local/share/proofreader/user-dictionary.json",
+  "model_pack_path": null,
+  "limits": {
+    "max_input_bytes": 52428800,
+    "max_unzipped_bytes": 209715200,
+    "max_zip_members": 5000,
+    "max_compression_ratio": 20.0
+  }
+}
