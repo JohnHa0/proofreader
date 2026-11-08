@@ -25,6 +25,7 @@ struct TextBlock {
     std::string role;     // body/title/table/header/footer...
     bool readOnly = false;               // 修订/域代码/脚注等受保护区域
     bool unsupportedForPatch = false;    // 第一版禁止回写
+    std::vector<std::string> notes;      // 结构备注（图形/域代码/合并单元格等，不丢失信息）
 };
 
 struct Issue {
