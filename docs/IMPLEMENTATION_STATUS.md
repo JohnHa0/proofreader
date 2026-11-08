@@ -1,8 +1,8 @@
 # Implementation Status
 
-- Stage: P0–P4（规则版 MVP + 模型接口/脚手架）
+- Stage: P0–P5（规则版 MVP + 模型接口/脚手架 + 推理纯函数）
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T8/P4 模型接口与脚手架（本次，见 git log）
+- Commit: T9/P5 推理纯函数（句子分窗 + 缓存键；本次，见 git log）
 - Date: 2026-11-08
 - State: PASS
 
@@ -239,13 +239,34 @@
       `check <txt>` 正常（`run_mode=rules`、`has_model=false`）——模型缺失时 CLI 正常，
       无伪造模型输出。
 
+### T9 / P5 推理纯函数（本次）
+- [x] 句子分窗 `src/inference/sentenceWindow.{h,cpp}`（P5.2）：
+      `splitNaturalSentences`（中文。！？；… / 英文 .!?\n 自然句切分，终止符计入句尾，跳过纯空白）
+      + `windowSentences`（长句带重叠窗口，`maxTokens`/`overlap` 保守夹取，step 恒 >0 必收敛，
+      窗口整体覆盖原句无缺口、末尾恰止于句尾）。每个窗口用**码点半开区间 [startCp,endCp)** 表示
+      并携带 `text`，可直接映射回原文字符位置；无 tokenizer 时以码点数作 token 数的保守上界。
+- [x] 增量缓存键 `src/inference/cacheKey.{h,cpp}`（P5.2）：对
+      `(段落内容哈希, 模型版本, tokenizer 版本, 词典版本, 配置版本)` 生成稳定键——
+      `cacheKeyCanonical`（\x1F 分隔、无歧义、空字段归一 "none"）→ `makeCacheKey`（SHA256 hex）
+      + `cacheKeyReadable`（日志可读）+ `CacheKeyInputs::valid`（必填校验 + 禁 \x1F/NUL）。
+- [x] 测试 `tests/unit/test_inference.cpp`（15 真实用例，`unit.inference`）：自然句切分正/负例、
+      带重叠/无重叠窗口覆盖与映射回原文、overlap/maxTokens 夹取收敛、缓存键确定性/字段敏感性/
+      规范化含字段/必填校验/可选归一。
+- [x] 诚实标注 **BLOCKED**：ONNX Runtime 推理本体（`-DPROOF_WITH_ONNX=OFF`）、CPU 线程调优
+      （intra_op 1/2/4/6/8）、FP32/INT8·长短句实测指标、ARM·x86 相同模型等价性——均无 ORT/无权重/
+      无 ARM 设备，不伪造任何推理结果或指标；`OnnxCscBackend` 仍为骨架（`available()==false`）。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (7/7 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9、unit.model 16（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7/14），0 skipped)
+- Result: PASS (8/8 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9、unit.model 16、unit.inference 17（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7/14/15），0 skipped)
 - 模型层（T8）: `unit.model` 14 真实用例全绿——`loadModelManifest` 合法/非 JSON/缺字段；
   `validateModelPack` 好哈希/坏哈希/缺文件/不兼容 runtime/ONNX 未编译；`OnnxCscBackend`
   空目录/缺 manifest/坏 manifest/合法包但 `PROOF_WITH_ONNX=OFF`；`makeCscBackend` 空→null、
   非空→onnx。全部门禁：后端不可用 `available()==false` + 诚实原因，`suggest()` 恒为空。
+- 推理纯函数（T9）: `unit.inference` 15 真实用例全绿——`splitNaturalSentences` 三句/跳空白/
+  无终止符尾句/空串；`windowSentences` 短句单窗、长句带重叠窗口覆盖无缺口 + `sliceCp` 映射回原文、
+  无重叠无缝、overlap/maxTokens 夹取收敛；`makeCacheKey` 确定性/段落/模型/配置敏感、`canonical` 含字段、
+  `valid` 必填校验、`readable` 可选归一 none。ONNX 本体/线程调优/FP32·INT8/ARM·x86 等价仍 BLOCKED。
 - GUI 冒烟(T5): `QT_QPA_PLATFORM=offscreen proofreader-gui` 事件循环运行至超时（无崩溃）；
   服务层实测：simple.docx blocks=3 issues=1 (23ms)；≥1万字文档工作线程完成 (≈1461ms) 不冻结主线程；
   立即 cancel → reviewCancelled；用户词典去重/空词拒绝通过。
@@ -283,11 +304,14 @@
 1. ~~T7：规则 MVP 验收~~ **DONE**：x86_64 全量回归 6/6 PASS、规则包 1.1.0
    `PUNCT.DUPLICATE` 唯一可回写、规则→report(apply_supported)→apply 端到端单测 + 真实 CLI 验证、
    ARCHITECTURE.md / KNOWN_LIMITATIONS.md / README（`-o`→`--output`）定稿。
-2. ~~T8：模型接口/脚手架~~ **DONE**（本次）：`ICscBackend` 抽象 + `makeCscBackend` 工厂 +
+2. ~~T8：模型接口/脚手架~~ **DONE**：`ICscBackend` 抽象 + `makeCscBackend` 工厂 +
    模型清单校验 + `OnnxCscBackend` 骨架（`-DPROOF_WITH_ONNX=OFF` 下 `available()==false`、
    `suggest()` 空，绝不伪造）+ `tools/model_export/` 脚手架 + `docs/MODEL_EVALUATION.md`；
    x86_64 全量回归 7/7 PASS（新增 unit.model 14 真实用例）。CSC 权重 BLOCKED（诚实标注）。
-3. **T9（下一步）**：ONNX 推理模块（预期 BLOCKED；-DPROOF_WITH_ONNX=OFF）。可交付：句子分窗/分桶/
-   重叠纯函数 + 测试、缓存键（段落哈希×模型/词表/词典/配置版本）+ 测试；推理本体无 ORT 时 BLOCKED。
-4. T10：打包（x86_64 实包 + ldd/file 校验；ARM64 BLOCKED）。
+3. ~~T9：ONNX 推理模块~~ **DONE**（本次）：交付不依赖 ORT 的纯逻辑——句子分窗
+   （`splitNaturalSentences` + 带重叠 `windowSentences`，码点映射回原文）+ 增量缓存键
+   （段落哈希×模型/词表/词典/配置版本，SHA256 稳定键）+ 15 真实用例（unit.inference）；
+   x86_64 全量回归 8/8 PASS。推理本体（ORT 执行/线程调优/FP32·INT8 指标/ARM·x86 等价）
+   仍 BLOCKED（无 ORT/无权重/无 ARM 设备），不伪造。
+4. **T10（下一步）**：打包（x86_64 实包 + ldd/file 校验；ARM64 BLOCKED）。
 5. T11：最终验收（质量矩阵；x86_64 实数 / ARM 留空 BLOCKED）。

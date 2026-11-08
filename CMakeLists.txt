@@ -73,6 +73,8 @@ add_library(proofreader-core STATIC
   src/inference/nullCscBackend.cpp
   src/inference/modelManifest.cpp
   src/inference/onnxBackend.cpp
+  src/inference/sentenceWindow.cpp
+  src/inference/cacheKey.cpp
   src/document/documentSnapshot.cpp
   src/document/txtReader.cpp
   src/document/docxReader.cpp
@@ -215,4 +217,10 @@ if(PROOF_BUILD_TESTS)
   add_executable(proofreader-tests-model tests/unit/test_model.cpp)
   target_link_libraries(proofreader-tests-model PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.model COMMAND proofreader-tests-model)
+
+  # 推理纯函数测试（P5/T9）：句子分窗（重叠/码点映射）+ 增量缓存键
+  # （ONNX 本体/线程调优/FP32·INT8 指标仍 BLOCKED，此处只测不依赖 ORT 的纯逻辑）
+  add_executable(proofreader-tests-inference tests/unit/test_inference.cpp)
+  target_link_libraries(proofreader-tests-inference PRIVATE proofreader-core Qt5::Test)
+  add_test(NAME unit.inference COMMAND proofreader-tests-inference)
 endif()

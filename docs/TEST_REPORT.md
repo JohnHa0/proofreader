@@ -2,7 +2,7 @@
 
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39（见 docs/system-profile-x86_64.txt）
 - Qt 5.15.15 / g++ 13.4.0（conda 环境 `proofreader`）
-- 最后更新：2026-11-08（T8/P4 模型接口与脚手架）
+- 最后更新：2026-11-08（T9/P5 推理纯函数）
 - 构建参数：保守（无 -march=native/AVX2/DotProd/I8MM）
 - 原则：**未运行的测试不得记为通过；无 ARM 设备的项一律记 BLOCKED，不伪造数值。**
 
@@ -17,9 +17,10 @@
 | unit.service | ReviewService 工作线程/取消/用户词典（6 函数，见 §2） | PASS | 1.57s |
 | unit.export | 报告导出/SHA256/JSON schema/副本写回事务/宏拒绝/规则→apply 端到端（9 函数，见 §3） | PASS | 0.01s |
 | unit.model | 模型清单加载/校验/OnnxCscBackend 骨架/后端工厂/缺失回退（14 函数，见 §3.5） | PASS | 0.01s |
+| unit.inference | 自然句切分/带重叠分窗（码点映射回原文）/增量缓存键 SHA256（15 函数，见 §3.6） | PASS | <0.01s |
 
-汇总：`ctest` **100% tests passed out of 7**（Total ≈1.7s，0 skipped）。各套件 QtTest 实测
-（含 init/cleanupTestCase）：basic 9、document 16、rules 40、consistency 20、service 6、export 9、model 16。
+汇总：`ctest` **100% tests passed out of 8**（Total ≈1.7s，0 skipped）。各套件 QtTest 实测
+（含 init/cleanupTestCase）：basic 9、document 16、rules 40、consistency 20、service 6、export 9、model 16、inference 17。
 
 > **规则包版本**：`resources/rules/builtin_rules.json` `package_version=1.1.0`（T7 起）。
 > T7 将 `PUNCT.DUPLICATE` 标记 `autofix_safe=true`（12 条规则中唯一可回写项，对应 implement.md
@@ -95,6 +96,38 @@ Totals: 16 passed, 0 failed, 0 skipped（真实用例 14，含 init/cleanupTestC
 Runtime），故 `available()` 恒 `false`、`suggest()` 恒空、绝不伪造任何模型候选。清单解析/校验/
 后端工厂/缺失回退均为真实可测逻辑，不依赖模型权重。
 
+## 3.6 推理纯函数测试明细（T9/P5，proofreader-tests-inference）
+
+QtTest 实测输出（`proofreader-tests-inference`）。这些是 implement.md P5.2 中**不依赖 ONNX
+Runtime** 的纯逻辑（句子分窗 + 增量缓存键），可在当前 `-DPROOF_WITH_ONNX=OFF` 构建下真实运行。
+
+| 函数 | 断言要点 | 实测 |
+|------|----------|------|
+| initTestCase | 无外部依赖（纯函数，无需夹具） | PASS |
+| splitThreeSentences | `"第一句。第二句！第三句？"` → 3 自然句；每句 `sliceCp` 映射回原文一致（含终止符） | PASS |
+| splitSkipsBlankRuns | `"甲。\n\n乙！"` 跨空白/换行 → 2 句，空白不产生空句 | PASS |
+| splitTrailingNoTerminator | `"开头结尾无标点"` → 1 句 `[0, 全码点数)` | PASS |
+| splitEmpty | 空串 / 纯空白 → 空结果 | PASS |
+| shortSentenceOneWindow | `"短句。"` maxTokens=512 → 单窗 `[0,3)`，`partOfLongSentence=false`，`text` 一致 | PASS |
+| longWindowsCoverWithoutGaps | 20 汉字长句 maxTokens=8/overlap=2 → 3 窗 `[0,8][6,14][12,20]`；每窗 `text==sliceCp`、长度≤8；相邻重叠恰=2；`[0,20)` 全覆盖无缺口；均 `partOfLongSentence=true` | PASS |
+| longWindowsNoOverlap | overlap=0 → `[0,8][8,16][16,20]` 无缝（`w[i+1].start==w[i].end`），末端=20 | PASS |
+| clampsOverlapToHalfWindow | overlap=100 被夹取到 maxTokens/2=2；step 恒>0 收敛，末端=20，起点严格递增 | PASS |
+| clampsMaxTokensMinimum | maxTokens=0 夹取到 2；`"abcdef."` 7 码点 → 4 窗，覆盖 `[0,7)` | PASS |
+| cacheKeyDeterministic | 同输入同键；键长 64（SHA256 hex） | PASS |
+| cacheKeyDiffersByParagraph | 仅 `paragraphHash` 不同 → 键不同 | PASS |
+| cacheKeyDiffersByModelAndConfig | 仅 `modelVersion` 不同、或 `configVersion` "1" vs 空(none) → 键不同 | PASS |
+| cacheKeyCanonicalContainsFields | 规范化串含各字段值、`\x1F` 分隔符、空字段归一 `none` | PASS |
+| cacheKeyValidRejectsEmpty | 缺 `paragraphHash`/`modelVersion` 必填字段 → `valid()==false`；补齐→true | PASS |
+| cacheKeyReadableNormalizesOptional | 可读键含 `para=h`、`|dict=none`、`|cfg=none`（可选空字段归一） | PASS |
+| cleanupTestCase | 无资源需清理 | PASS |
+
+Totals: 17 passed, 0 failed, 0 skipped（真实用例 15，含 init/cleanupTestCase 共 17 行）。
+
+**诚实声明**：本套件只覆盖 P5.2 的**纯函数**（句子切分/带重叠分窗/码点映射回原文；增量缓存键
+SHA256）。推理本体——ORT 模型执行、线程数调优、FP32/INT8 精度·时延指标、ARM·x86 输出等价——
+仍为 **BLOCKED**（本构建无 ONNX Runtime、无 CSC 权重、无 aarch64/D2000 设备），此处不伪造任何
+模型输出或指标（见 §6）。
+
 ## 4. GUI 手测清单（T5/P3 门禁）
 
 > 门禁要求：打开 DOCX→校审→定位→接受/忽略→报告全流程；长文档 UI 不冻结、可取消。
@@ -137,6 +170,7 @@ Runtime），故 `available()` 恒 `false`、`suggest()` 恒空、绝不伪造�
 - **CSC 模型权重**：BLOCKED（无官方权重）。`OnnxCscBackend` 骨架 + `makeCscBackend` 工厂已就位
   （T8）；`-DPROOF_WITH_ONNX=OFF` 下 `available()==false`、`suggest()` 空，全面校审走 NullCscBackend，
   不产任何模型结果、不伪造。评估脚手架见 `tools/model_export/` 与 `docs/MODEL_EVALUATION.md`。
-- **ONNX Runtime 集成**：BLOCKED（本构建 `-DPROOF_WITH_ONNX=OFF`）。`OnnxCscBackend` 为骨架，
-  推理路径待 P5 有依赖后实现。
+- **ONNX Runtime 集成**：BLOCKED（本构建 `-DPROOF_WITH_ONNX=OFF`）。P5 已交付不依赖 ORT 的纯
+  逻辑（句子分窗 + 增量缓存键，见 §3.6，15 真实用例全 PASS）；`OnnxCscBackend` 推理本体（ORT
+  执行/线程调优/FP32·INT8 指标）仍待 P5/P6 有依赖后实现，此处不伪造任何模型输出或时延/精度数值。
 - **麒麟 glibc 兼容**：BLOCKED（无麒麟系统），按最低 glibc 2.17 保守参数预留。
