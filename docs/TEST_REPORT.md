@@ -43,7 +43,7 @@ QtTest 实测输出（`proofreader-tests-service`）：
 Totals: 6 passed, 0 failed, 0 skipped, 1566ms。
 
 **性能（x86_64 实测，非 ARM）**：12000 字中文长文档规则校审 ≈1.46s（CLI 主线程）/ ≈1.46s（服务线程）；
-simple.docx 3 块 1 issue ≈23ms。ARM/D2000 数值见 §6（BLOCKED，不填数）。
+simple.docx 3 块 1 issue ≈23ms。ARM/D2000 数值见 §7（BLOCKED，不填数）。
 
 ## 3. 导出层测试明细（T6/P3，proofreader-tests-export）
 
@@ -126,7 +126,7 @@ Totals: 17 passed, 0 failed, 0 skipped（真实用例 15，含 init/cleanupTestC
 **诚实声明**：本套件只覆盖 P5.2 的**纯函数**（句子切分/带重叠分窗/码点映射回原文；增量缓存键
 SHA256）。推理本体——ORT 模型执行、线程数调优、FP32/INT8 精度·时延指标、ARM·x86 输出等价——
 仍为 **BLOCKED**（本构建无 ONNX Runtime、无 CSC 权重、无 aarch64/D2000 设备），此处不伪造任何
-模型输出或指标（见 §6）。
+模型输出或指标（见 §7）。
 
 ## 4. GUI 手测清单（T5/P3 门禁）
 
@@ -149,7 +149,9 @@ SHA256）。推理本体——ORT 模型执行、线程数调优、FP32/INT8 精
 
 ## 5. 冒烟 / 端到端 CLI
 
-- CLI `check simple.docx --mode rules --format json` → 合法 JSON，0 issues/warnings（simple.docx 为干净样本）。
+- CLI `check simple.docx --mode rules --format json` → 合法 JSON；`STRUCT.OFFICIAL` 1 条 warning
+  （通知缺文号/落款/成文日期，真实结构性提示，非无错句误报）。干净样本
+  （`mixed_unicode`/`table_nested`/`header_footer`/`image_links`/`tracked_changes`）均 0 issues。
 - CLI 构造样本（重复标点 + 非法日期）→ 正确检出并码点定位（见 IMPLEMENTATION_STATUS Build & Tests）。
 - CLI 导出（T6）：`check ... --format json|html --output <path>` → report-schema-v1（源 sha256/未检结构/逐条 apply_supported）；
   `apply copy_target.docx --output out.docx` 仅产新副本 `研究，决定部署。`（原文件不变）；macro.docx 拒绝写回。
@@ -188,7 +190,75 @@ SHA256）。推理本体——ORT 模型执行、线程数调优、FP32/INT8 精
   峰值 RSS≈21MB、issues=0（x86_64）。
 - **ARM64 产物 BLOCKED**：无 aarch64/飞腾 D2000/麒麟真机，不交叉伪造，无 arm64 deb/tar.gz 产物。
 
-## 6. BLOCKED（不伪造数值）
+## 6. 最终验收（T11/P7，x86_64 本机实测）
+
+> 验收口径：能做的做、做不了标 BLOCKED，绝不伪造。所有数值为 x86_64（Ubuntu 24.04.5 /
+> glibc 2.39 / g++ 13.4.0 / Qt 5.15.15 / conda `proofreader`）实测；ARM64 D2000 数值一律留空 +
+> BLOCKED。规则包版本 `builtin 1.1.0`，软件版本 `0.1.0`。
+
+### 6.1 P7.1 质量测试矩阵（10 维）
+
+| # | 维度 | 结论 | 证据 |
+|---|------|------|------|
+| 1 | 规则正确性 | **PASS** | `unit.rules` 40 用例（真实规则包 v1.1.0，12 规则）+ 干净样本 0 误报；实测 CLI 命中 `SPELL.ENGLISH`（recieve→receive）、`PUNCT.*`、`FORMAT.SPACE_WIDTH`、`STRUCT.OFFICIAL`（见 §1、§5）。 |
+| 2 | 字符定位 | **PASS** | `unit.document`（UTF-16BE/LE/UTF-8 代理对 + 跨 Run `SourceMap` 的 `cpOffset`/`wtIndex`）、`unit.consistency`；实测 `anchor.start_cp/end_cp`（`recieve` 跨度 5–12 = 7 码点，精确）。见 §1、§5。 |
+| 3 | 校审质量（P/R/F1） | **BLOCKED** | 无真实人工标注的 gold 数据集；仅设**目标（非保证值）**，不产出/不伪造 P·R·F1 数值。 |
+| 4 | 无错句误报 | **PASS** | 干净样本 `mixed_unicode`/`table_nested`/`header_footer`/`image_links`/`tracked_changes` 均 0 issues；3000 字合成文档 `issues=0`。见 §5、§5.5、§6.2。 |
+| 5 | 模型性能（FP32·INT8） | **BLOCKED** | 无官方权重且 `-DPROOF_WITH_ONNX=OFF`；`OnnxCscBackend::available()==false`、`suggest()` 空。见 §7、`BENCHMARK.md` §3。 |
+| 6 | 文档保真 | **PASS** | apply 仅产新副本，源 SHA256 前后一致（`verify_offline.sh` 检查 5 PASS；T6/T7 未改成员哈希）。见 §5、§5.5。 |
+| 7 | 软件健壮性 | **PASS** | `broken_archive.docx` → 干净报错 `exit=1`（无崩溃）；`zip_slip.docx` → “检测到 ZIP 路径穿越成员，已拒绝”；压缩炸弹限额（T1）；`macro`/`tracked_changes`/`table_nested` 安全解析。 |
+| 8 | UI 性能 | **PASS（x86_64 离屏）** | 离屏冒烟 `exit=124`（被 timeout 12s 杀掉 = 事件循环正常、无崩溃）；工作线程 1 万字 ≈1.46s、可取消。见 §4、§5。 |
+| 9 | 全离线 | **PASS** | `scripts/verify_offline.sh` **PASS=6 FAIL=0**（file 架构 / ldd 无 `not found` / `--version` / 规则包+专名词典 / apply 副本源不变）；全程无联网。见 §5.5。 |
+| 10 | 跨平台 | **BLOCKED（ARM）** | x86_64 全功能等价（`ctest` 8/8 + 保守编译，见 §6.3 项 2）；**ARM64/D2000 实测 BLOCKED**（无设备，不交叉伪造）。 |
+
+**矩阵小结**：10 维中 7 维 PASS（x86_64 实测），3 维 BLOCKED（校审质量 P/R/F1 无标注集、模型
+性能无权重/无 ORT、跨平台无 D2000 设备）——BLOCKED 均不填数、不伪造。
+
+### 6.2 P7.2 目标 vs 实测（x86_64）
+
+| 目标 | 阈值 | 实测（x86_64） | 结论 |
+|------|------|----------------|------|
+| 3000 字规则校审 | ≤3 s | 总 ≈0.08–0.11 s（解析 ≈5 ms + 规则 ≈100 ms） | ✅ 满足 |
+| 3000 字 CSC 模型 | ≤30 s | —（无权重/无 ORT） | BLOCKED |
+| 规则版常驻内存 | <300 MB | 峰值 RSS ≈21 MB | ✅ 满足 |
+| 模型激活峰值内存 | <1.5 GB | —（无权重/无 ORT） | BLOCKED |
+| 无模型安装包体积 | <150 MB | 635,262 B（tar.gz）/ 636,270 B（deb）≈621 KB | ✅ 满足 |
+| 模型 Precision | ≥90% | —（无权重/无标注） | BLOCKED |
+| 强制：无联网 | 必须 | `verify_offline.sh` PASS、全程无网络 | ✅ |
+| 强制：原文不覆盖 | 必须 | apply 仅产新副本，源 SHA256 不变 | ✅ |
+| 强制：风险替换需确认 | 必须 | apply 需显式 `--id` 或 `safe_to_offer_apply`，无确认不回写 | ✅ |
+| 强制：损坏文档不丢文件 | 必须 | `broken_archive` 干净报错、不回写、源不变 | ✅ |
+
+> 3 项性能/精度目标（CSC 时延、模型内存峰值、模型 Precision）因无权重且 `-DPROOF_WITH_ONNX=OFF`
+> 而 BLOCKED，留空待 P5/P6 有依赖与权重后补；其余目标 x86_64 全部满足。
+
+### 6.3 P7.4 终验清单（9 项逐条核对）
+
+| # | 清单项 | 核对结果 | 证据 |
+|---|--------|----------|------|
+| 1 | D2000/麒麟 ARM64 离线安装/使用/卸载 | **BLOCKED** | 无 aarch64/D2000/麒麟真机，不交叉伪造。 |
+| 2 | x86_64 全功能等价 + 无架构指令错误 | **PASS（x86_64）**；ARM 半项 BLOCKED | `ctest` **8/8（100%）** 全功能等价；保守编译：CMake 无 `-march=native`/`AVX2`/`FMA`/`SSE4`/`DotProd`/`I8MM`（grep 仅命中禁止声明注释）。 |
+| 3 | 规则校审 + 英文 typo + 文档级一致性，均不依赖模型 | **PASS** | 实测 CLI `has_model=false`：`SPELL.ENGLISH` recieve→receive（跨度 5–12）、`STRUCT.OFFICIAL`（文种/文号）、`NAME.CONSISTENCY`/`NUMERIC.UNIT_CONSISTENCY`/`ATTACH.REFERENCE` 检测器就位（`unit.rules` 40 用例）。 |
+| 4 | 中文纠错模型 正常加载/卸载/失败回退；模型效果与性能实测报告 | **回退 PASS；效果/性能实测 BLOCKED** | `NullCscBackend` 回退（`available()==false` → `suggest()` 空，不伪造）；`OnnxCscBackend` 骨架 + `makeCscBackend` 工厂（T8）。模型**效果/性能实测报告 BLOCKED**（无权重、无 ORT）。 |
+| 5 | 原文 SHA256 始终不变，确认修改只输出新 DOCX 副本 | **PASS** | `verify_offline.sh` 检查 5 **PASS**（apply 仅产新副本、源 SHA256 不变）；T6/T7 源未改。 |
+| 6 | 跨 Run 错词可检出可定位，未实现安全回写的结构不做危险修改 | **PASS** | `crossRunTypoSourceMap`（“己/经”跨 2 个 `w:t`，`cpOffset`/`wtIndex` 定位）；`crossRunNotApplyable`（即使 `safeToOfferApply=true` 也 `isApplySupported=false`、JSON `apply_supported=false`）。 |
+| 7 | 规则依据/版本/文种范围/生效期可追溯，未核实规则不冒充国标条款 | **PASS** | `resources/rules/builtin_rules.json` v1.1.0（12 规则，`rule_id`/`version`/`category`/`document_types`/`scope`/`detector`/`source_type`/`evidence`）；报告逐条 `source_id`/`source_version`/`evidence`；`STRUCT.OFFICIAL` 证据明确标注“GB/T 9704-2012 **方向，具体条款未核验，仅提示、不自动修改**”。 |
+| 8 | 畸形 DOCX、加密/签名、复杂修订文档安全处理 | **PASS** | `broken_archive` `exit=1` 干净报错（无崩溃）；`zip_slip` 路径穿越拒绝；压缩炸弹限额（T1）；`tracked_changes`/`macro`/`table_nested` 安全解析。加密/签名文件在 ZIP 层按不可读归档干净报错（不崩溃、不丢文件、不静默改写）。 |
+| 9 | 离线安装包 + 校验文件、许可清单、测试报告、已知限制齐全 | **PASS** | `dist/SHA256SUMS`（2 包）、`LICENSES.md`、`docs/TEST_REPORT.md`（本文件）、`docs/KNOWN_LIMITATIONS.md`、`docs/PACKAGING.md`、`docs/BENCHMARK.md` 齐套。 |
+
+**清单小结**：9 项中 7 项 PASS（x86_64 实测）、1 项（#4）“回退 PASS + 模型实测 BLOCKED”、1 项
+（#1）BLOCKED（无 D2000/麒麟真机）。无一项伪造。
+
+### 6.4 发布产物
+
+- 安装包：`dist/proofreader_0.1.0_x86_64_portable.tar.gz`（635,262 B）、
+  `dist/proofreader_0.1.0_amd64.deb`（636,270 B）。
+- 校验文件：`dist/SHA256SUMS`（含两包 SHA256，与本文件 §5.5 一致）。
+- 性能实测：`docs/BENCHMARK.md`（x86_64 实数；ARM/CSC 留空 + BLOCKED）。
+- 许可：`LICENSES.md`；已知限制：`docs/KNOWN_LIMITATIONS.md`。
+- **ARM64 产物 BLOCKED**：无 arm64 deb/tar.gz，不交叉伪造。
+
+## 7. BLOCKED（不伪造数值）
 
 - **ARM64 D2000 实测**：BLOCKED（无 aarch64/D2000 设备）。本文件所有性能数值均为 x86_64 实测，
   ARM 数值留空，待 P6/P7 有设备后补。

@@ -1,10 +1,10 @@
 # Implementation Status
 
-- Stage: P0–P6（规则版 MVP + 模型接口/脚手架 + 推理纯函数 + 打包）
+- Stage: P0–P7（规则版 MVP + 模型接口/脚手架 + 推理纯函数 + 打包 + 最终验收）— **项目终态**
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T10/P6 打包（x86_64 实包 + ldd/file 校验；本次，见 git log）
+- Commit: T11/P7 最终验收（质量矩阵 + 基准 + 清单核对 + 发布物；本次，见 git log）
 - Date: 2026-11-08
-- State: PASS
+- State: PASS（x86_64 规则版 MVP 交付完成；ARM64 D2000/麒麟、CSC 权重、ONNX Runtime 诚实 BLOCKED）
 
 ## Completed
 ### T0 / P0
@@ -290,6 +290,26 @@
 - [x] 诚实标注 **BLOCKED**：ARM64（aarch64/飞腾 D2000/麒麟）构建与实包——无真机，不交叉伪造，
       无 aarch64 deb/tar.gz 产物。
 
+### T11 / P7 最终验收（本次）
+- [x] `docs/BENCHMARK.md`：x86_64 实测基准——3000 字规则校审（解析 ≈5 ms + 规则 ≈100 ms，
+      总 <0.15 s，峰值 RSS ≈21 MB，issues=0）；安装包 635,262 B / 636,270 B（< 150 MB）。
+      **ARM 数值与 CSC 模型性能一律留空 + BLOCKED**（无设备/无权重/无 ORT），
+      并保留 P7.3 ARM 基准 CSV 字段规格（`docs/benchmark-arm-rules.csv` / `-csc.csv`）。
+- [x] `docs/TEST_REPORT.md` §6 最终验收：P7.1 质量测试矩阵 10 维逐维执行
+      （**7 维 PASS**（x86_64 实测）/ **3 维 BLOCKED**：校审质量 P/R/F1 无标注集、
+      模型性能无权重无 ORT、跨平台无 D2000）；P7.2 目标 vs 实测（规则时延/内存/包体积/
+      无联网/不覆盖/确认制/损坏不丢文件全部满足，CSC 时延/模型内存/Precision BLOCKED）；
+      P7.4 终验清单 9 项逐条核对（**7 PASS** / #4 回退 PASS+模型实测 BLOCKED / #1 BLOCKED）。
+- [x] 实测证据（真实 CLI/脚本，非伪造）：`ctest` 8/8（全功能等价）；保守编译无
+      `-march=native`/`AVX2`/`FMA`/`SSE4`/`DotProd`/`I8MM`；`SPELL.ENGLISH` recieve→receive
+      （码点跨度 5–12）；`STRUCT.OFFICIAL` 证据明确“GB/T 9704-2012 方向、具体条款未核验、
+      仅提示不自动修改”；`broken_archive` exit=1 干净报错、`zip_slip` 路径穿越拒绝；
+      `verify_offline.sh` PASS=6 FAIL=0（含 apply 仅产副本、源 SHA256 不变）。
+- [x] 发布物核对：`dist/SHA256SUMS`（2 包 SHA256）+ `LICENSES.md` + `docs/TEST_REPORT.md` +
+      `docs/KNOWN_LIMITATIONS.md` + `docs/PACKAGING.md` + `docs/BENCHMARK.md` 齐套。
+- [x] 诚实标注 **BLOCKED**：D2000/麒麟 ARM64 离线安装/卸载（无真机）、CSC 模型效果与性能实测
+      （无权重/无 ORT）、校审质量 P/R/F1（无人工标注 gold 集）——均不填数、不伪造。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
 - Result: PASS (8/8 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9、unit.model 16、unit.inference 17（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7/14/15），0 skipped)
@@ -298,6 +318,11 @@
   + `dist/SHA256SUMS`；`file`=ELF x86-64、`ldd` 无 not found、`dpkg-deb --info/--contents` 架构 amd64/
   Depends 正确/内容含 CLI+GUI+launch+scan+rules+dictionaries+LICENSES+PACKAGING；`verify_offline.sh`
   PASS=6 FAIL=0（含 apply 仅产副本、源 SHA256 不变）。ARM64 产物 BLOCKED（不交叉伪造）。
+- 最终验收（T11）: P7.1 质量矩阵 10 维 = 7 PASS / 3 BLOCKED（校审质量 P/R/F1、模型性能、跨平台 ARM）；
+  P7.2 目标全部满足或诚实 BLOCKED（3000 字规则校审 ≈0.08–0.11 s ≪3 s；RSS ≈21 MB <300 MB；
+  包 635,262/636,270 B <150 MB；无联网/不覆盖原文/确认制/损坏不丢文件）；P7.4 九项清单
+  7 PASS + 1 半（#4 模型回退 PASS、效果/性能实测 BLOCKED）+ 1 BLOCKED（#1 D2000）；
+  基准与矩阵见 `docs/BENCHMARK.md`、`docs/TEST_REPORT.md` §6；发布物 `dist/SHA256SUMS` 齐套。
 - 模型层（T8）: `unit.model` 14 真实用例全绿——`loadModelManifest` 合法/非 JSON/缺字段；
   `validateModelPack` 好哈希/坏哈希/缺文件/不兼容 runtime/ONNX 未编译；`OnnxCscBackend`
   空目录/缺 manifest/坏 manifest/合法包但 `PROOF_WITH_ONNX=OFF`；`makeCscBackend` 空→null、
@@ -357,4 +382,10 @@
    `docs/PACKAGING.md`/`LICENSES.md`；x86_64 真实产出 `proofreader_0.1.0_x86_64_portable.tar.gz`
    （635,262 B）+ `proofreader_0.1.0_amd64.deb`（636,270 B）+ SHA256SUMS，`file`/`ldd`/`dpkg-deb` 校验通过、
    `verify_offline.sh` PASS=6/FAIL=0；全量回归 8/8 PASS。ARM64 构建/实包 BLOCKED（无 D2000 麒麟环境，不交叉伪造）。
-5. **T11（下一步）**：最终验收（质量矩阵；x86_64 实数 / ARM 留空 BLOCKED；TEST_REPORT 汇总；release SHA256SUMS）。
+5. ~~T11：最终验收~~ **DONE**（本次，项目终态）：P7.1 质量测试矩阵 10 维逐维执行
+   （7 PASS / 3 BLOCKED：校审质量 P/R/F1、模型性能、跨平台 ARM）；`docs/BENCHMARK.md`
+   x86_64 实测（3000 字规则校审 ≈0.08–0.11 s、RSS ≈21 MB、包 ≈621 KB；ARM/CSC 一律留空+BLOCKED）；
+   `docs/TEST_REPORT.md` §6 汇总（含 P7.2 目标对照 + P7.4 九项终验清单逐条核对）；
+   release 发布物齐套（`dist/SHA256SUMS` + LICENSES/TEST_REPORT/KNOWN_LIMITATIONS/PACKAGING/BENCHMARK）。
+   **项目 T0–T11 全部完成**：MVP 规则版 x86_64 交付；ARM64 D2000/麒麟、CSC 权重、
+   ONNX Runtime、麒麟 glibc 均诚实 BLOCKED 登记，不伪造。
