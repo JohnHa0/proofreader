@@ -71,6 +71,8 @@ add_library(proofreader-core STATIC
   src/common/unicode.cpp
   src/common/config.cpp
   src/inference/nullCscBackend.cpp
+  src/inference/modelManifest.cpp
+  src/inference/onnxBackend.cpp
   src/document/documentSnapshot.cpp
   src/document/txtReader.cpp
   src/document/docxReader.cpp
@@ -208,4 +210,9 @@ if(PROOF_BUILD_TESTS)
     PROOF_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(proofreader-tests-export PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.export COMMAND proofreader-tests-export)
+
+  # 模型层测试（P4/T8）：Manifest 校验 + 后端工厂 + 缺失回退（不造虚假结果）
+  add_executable(proofreader-tests-model tests/unit/test_model.cpp)
+  target_link_libraries(proofreader-tests-model PRIVATE proofreader-core Qt5::Test)
+  add_test(NAME unit.model COMMAND proofreader-tests-model)
 endif()

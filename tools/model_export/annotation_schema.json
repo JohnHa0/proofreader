@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "proofreader-csc-annotation",
+  "description": "中文 CSC 标注 schema（implement.md §P4.2）。每个样本对应一个文档内的单处错误。文档级分组切分：同一文档的所有样本必须落在同一 split，禁止跨集泄漏。",
+  "type": "object",
+  "required": ["doc_id", "sentence", "error_char_offset", "original_char", "correct_char", "error_category", "should_protect"],
+  "properties": {
+    "doc_id": {
+      "type": "string",
+      "description": "文档级稳定 ID（用于 doc-level grouped split 的分组键）。"
+    },
+    "sentence": {
+      "type": "string",
+      "description": "原句（含错误）。"
+    },
+    "error_char_offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "错误字符在 sentence 中的 0 起偏移（按 Unicode 码点计数）。"
+    },
+    "original_char": {
+      "type": "string",
+      "minLength": 1,
+      "description": "错误字符（原字）。"
+    },
+    "correct_char": {
+      "type": "string",
+      "minLength": 1,
+      "description": "修正字符（建议字）。"
+    },
+    "error_category": {
+      "type": "string",
+      "enum": ["homophone", "confusion", "missing", "redundant", "wrong_char", "other"],
+      "description": "错误类别：同音/形近/漏字/多字/用字不当/其他。"
+    },
+    "should_protect": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否应保护（人名/地名/专名/术语等，模型不应改动）。"
+    },
+    "evidence": {
+      "type": "string",
+      "description": "标注依据/证据（可选）。"
+    }
+  },
+  "examples": [
+    {
+      "doc_id": "doc-0001",
+      "sentence": "现将有关事易通知如下。",
+      "error_char_offset": 6,
+      "original_char": "易",
+      "correct_char": "宜",
+      "error_category": "homophone",
+      "should_protect": false,
+      "evidence": "『事宜』为固定搭配，『事易』为同音误用。"
+    }
+  ]
+}

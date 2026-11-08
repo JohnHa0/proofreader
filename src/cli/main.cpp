@@ -15,6 +15,7 @@
 #include "common/config.h"
 #include "common/unicode.h"
 #include "document/documentReader.h"
+#include "inference/cscBackend.h"
 #include "export/docxCopyWriter.h"
 #include "export/exportCommon.h"
 #include "export/reportHtml.h"
@@ -50,7 +51,16 @@ static int cmdDoctor() {
 #else
     std::printf("  hunspell     : NOT built (PROOF_WITH_HUNSPELL=OFF)\n");
 #endif
-    std::printf("  model_backend: NullCscBackend (model mode not loaded)\n");
+    {
+        const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
+        auto backend = makeCscBackend(envPack.constData());
+        if (backend->available()) {
+            std::printf("  model_backend: %s (available)\n", backend->backendName().c_str());
+        } else {
+            std::printf("  model_backend: %s (不可用：%s)\n",
+                        backend->backendName().c_str(), backend->unavailableReason().c_str());
+        }
+    }
     return 0;
 }
 

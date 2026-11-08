@@ -1,0 +1,16 @@
+# tools/model_export 开发依赖（implement.md §P4.2）。
+# 重要：这些依赖仅用于**离线**数据准备/评估，**不随发布包分发**，
+# 不写入用户机器，不请求公网（所有操作在本地数据上执行）。
+#
+# 版本锁定仅为可复现参考；实际以 third_party/versions.lock 为准（T10）。
+numpy>=1.24
+pandas>=2.0
+# B1 路线（MacBERT4CSC）对照评估用；不随发布分发
+transformers>=4.30
+tokenizers>=0.13
+scikit-learn>=1.3
+# B2 路线（轻量 CSC，4~6 层）训练用；不随发布分发
+torch>=2.0
+# ONNX 导出与校验（B2 → onnx 权重；当前发布 PROOF_WITH_ONNX=OFF）
+onnx>=1.14
+onnxruntime>=1.15

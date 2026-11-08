@@ -4,7 +4,7 @@
 #include "service/reviewService.h"
 
 #include "document/documentReader.h"
-#include "inference/nullCscBackend.h"
+#include "inference/cscBackend.h"
 #include "rules/detectors.h"
 #include "rules/hunspellEngine.h"
 #include "rules/ruleEngine.h"
@@ -172,18 +172,21 @@ void ReviewWorker::run() {
         return;
     }
 
-    // 模型校审（可选增强）：当前后端为 NullCscBackend（无模型），不可用时仅追加
-    // 诚实告警，绝不伪造错字结果（implement.md 红线 / §P5.1）。
+    // 模型校审（可选增强）：通过工厂选择后端（未配置模型包 → NullCscBackend；
+    // 配置了模型包 → OnnxCscBackend，manifest 校验/哈希/兼容失败自动回退规则模式）。
+    // 后端不可用时仅追加诚实告警，绝不伪造错字结果（implement.md 红线 / §P5.1 / T8）。
     if (fullMode_) {
-        NullCscBackend backend;
-        if (!backend.available()) {
+        const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
+        auto backend = makeCscBackend(envPack.constData());
+        if (!backend->available()) {
             result.warnings.push_back(
-                QString("模型模式不可用：%1（当前为规则模式，模型为可选增强）")
-                    .arg(QString::fromStdString(backend.unavailableReason()))
+                QString("模型模式不可用（后端 %1）：%2（当前为规则模式，模型为可选增强）")
+                    .arg(QString::fromStdString(backend->backendName()))
+                    .arg(QString::fromStdString(backend->unavailableReason()))
                     .toStdString());
         } else {
             for (const auto& b : snap.blocks) {
-                for (auto iss : backend.suggest(b)) {
+                for (auto iss : backend->suggest(b)) {
                     if (iss.sourceKind.empty()) iss.sourceKind = "model";
                     result.issues.push_back(std::move(iss));
                 }

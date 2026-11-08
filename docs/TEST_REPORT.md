@@ -2,7 +2,7 @@
 
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39（见 docs/system-profile-x86_64.txt）
 - Qt 5.15.15 / g++ 13.4.0（conda 环境 `proofreader`）
-- 最后更新：2026-11-07（T7/P0–P3 规则版 MVP 验收）
+- 最后更新：2026-11-08（T8/P4 模型接口与脚手架）
 - 构建参数：保守（无 -march=native/AVX2/DotProd/I8MM）
 - 原则：**未运行的测试不得记为通过；无 ARM 设备的项一律记 BLOCKED，不伪造数值。**
 
@@ -16,9 +16,10 @@
 | unit.consistency | UTF-16→码点映射/实体日期抽取/R07/R08/R11/R12（20 槽位） | PASS | 0.03s |
 | unit.service | ReviewService 工作线程/取消/用户词典（6 函数，见 §2） | PASS | 1.57s |
 | unit.export | 报告导出/SHA256/JSON schema/副本写回事务/宏拒绝/规则→apply 端到端（9 函数，见 §3） | PASS | 0.01s |
+| unit.model | 模型清单加载/校验/OnnxCscBackend 骨架/后端工厂/缺失回退（14 函数，见 §3.5） | PASS | 0.01s |
 
-汇总：`ctest` **100% tests passed out of 6**（Total 1.72s，0 skipped）。各套件 QtTest 实测
-（含 init/cleanupTestCase）：basic 9、document 16、rules 40、consistency 20、service 6、export 9。
+汇总：`ctest` **100% tests passed out of 7**（Total ≈1.7s，0 skipped）。各套件 QtTest 实测
+（含 init/cleanupTestCase）：basic 9、document 16、rules 40、consistency 20、service 6、export 9、model 16。
 
 > **规则包版本**：`resources/rules/builtin_rules.json` `package_version=1.1.0`（T7 起）。
 > T7 将 `PUNCT.DUPLICATE` 标记 `autofix_safe=true`（12 条规则中唯一可回写项，对应 implement.md
@@ -66,6 +67,34 @@ Totals: 9 passed, 0 failed, 0 skipped, ~5ms。
 `decoded[ba,bb)==original`）任一不符即保守跳过；`zip_file_add` 成功返回文件索引、失败 -1，
 判失败必须 `== -1`（此前 `!= 0` 误判致 `zip_close` SEGV，已修复）。
 
+## 3.5 模型层测试明细（T8/P4，proofreader-tests-model）
+
+QtTest 实测输出（`proofreader-tests-model`）：
+
+| 函数 | 断言要点 | 实测 |
+|------|----------|------|
+| initTestCase | 临时目录准备 | PASS |
+| loadValid | 合法清单 JSON → `loadModelManifest` 成功、字段齐备 | PASS |
+| loadRejectsNotJson | 非 JSON → 失败、`error` 非空 | PASS |
+| loadRejectsMissingFields | 缺必填字段 → 失败 | PASS |
+| validateGoodPack | 文件齐全 + SHA256 匹配 + runtime=onnx 但 ORT 未编译 → 仅 `ONNX Runtime not compiled` 问题 | PASS |
+| validateBadHash | SHA256 不匹配 → 失败、问题含 hash | PASS |
+| validateMissingFile | `model.onnx` 缺失 → 失败 | PASS |
+| validateIncompatibleRuntime | runtime=tensorflow → 不支持运行时 | PASS |
+| validateOnnxNotCompiled | runtime=onnx + ORT 未编译 → 明确「ONNX Runtime 未编译」 | PASS |
+| backendEmptyDirUnavailable | `OnnxCscBackend("")` → `available()==false`、原因非空 | PASS |
+| backendMissingManifest | 目录无 manifest → 不可用、原因含 manifest | PASS |
+| backendBadManifest | manifest 非法 JSON → 不可用 | PASS |
+| backendValidPackButOnnxOff | 合法包但 ORT 关闭 → `manifest().id=="csc-small"`、`available()==false`、原因含 `ONNX Runtime`、`suggest()` 空 | PASS |
+| factoryEmptyIsNull / factoryNonEmptyIsOnnx | 工厂：空路径→`null`，非空→`onnx` | PASS（各 1 函数） |
+| cleanupTestCase | 清理临时资源 | PASS |
+
+Totals: 16 passed, 0 failed, 0 skipped（真实用例 14，含 init/cleanupTestCase 共 16 行）。
+
+**诚实声明**：`OnnxCscBackend` 为**骨架**——当前构建 `-DPROOF_WITH_ONNX=OFF`（未集成 ONNX
+Runtime），故 `available()` 恒 `false`、`suggest()` 恒空、绝不伪造任何模型候选。清单解析/校验/
+后端工厂/缺失回退均为真实可测逻辑，不依赖模型权重。
+
 ## 4. GUI 手测清单（T5/P3 门禁）
 
 > 门禁要求：打开 DOCX→校审→定位→接受/忽略→报告全流程；长文档 UI 不冻结、可取消。
@@ -105,6 +134,9 @@ Totals: 9 passed, 0 failed, 0 skipped, ~5ms。
 
 - **ARM64 D2000 实测**：BLOCKED（无 aarch64/D2000 设备）。本文件所有性能数值均为 x86_64 实测，
   ARM 数值留空，待 P6/P7 有设备后补。
-- **CSC 模型权重**：BLOCKED（无官方权重）。全面校审走 NullCscBackend，`available()==false`，
-  不产任何模型结果、不伪造。
+- **CSC 模型权重**：BLOCKED（无官方权重）。`OnnxCscBackend` 骨架 + `makeCscBackend` 工厂已就位
+  （T8）；`-DPROOF_WITH_ONNX=OFF` 下 `available()==false`、`suggest()` 空，全面校审走 NullCscBackend，
+  不产任何模型结果、不伪造。评估脚手架见 `tools/model_export/` 与 `docs/MODEL_EVALUATION.md`。
+- **ONNX Runtime 集成**：BLOCKED（本构建 `-DPROOF_WITH_ONNX=OFF`）。`OnnxCscBackend` 为骨架，
+  推理路径待 P5 有依赖后实现。
 - **麒麟 glibc 兼容**：BLOCKED（无麒麟系统），按最低 glibc 2.17 保守参数预留。

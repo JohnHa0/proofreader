@@ -1,0 +1,255 @@
+// 模型层单元测试（T8/P4）：ModelManifest 校验 + 后端工厂 + 缺失自动回退。
+// 红线门禁：绝不伪造模型结果——后端不可用时 available()==false 且给出诚实原因，
+// suggest() 恒为空。ONNX Runtime 未编译（PROOF_WITH_ONNX=OFF）时即便清单合法也不可用。
+#include <QtTest/QtTest>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <string>
+
+#include "inference/cscBackend.h"
+#include "inference/modelManifest.h"
+#include "inference/onnxBackend.h"
+#include "proofreader/api/types.h"
+
+using namespace proofreader;
+
+namespace {
+
+// 合法清单 JSON（sha256 占位，由用例按需替换）。
+const char* kValidManifestJson = R"({
+  "id": "csc-small",
+  "version": "0.1.0",
+  "runtime": "onnx",
+  "format": "onnx",
+  "opset": 13,
+  "max_tokens": 512,
+  "input_names": ["input_ids", "attention_mask", "token_type_ids"],
+  "output_names": ["logits"],
+  "tokenizer_type": "bert_wordpiece",
+  "normalization": "none",
+  "sha256": ""
+})";
+
+std::string sha256HexOfBytes(const std::string& bytes) {
+    return QCryptographicHash::hash(QString::fromStdString(bytes).toUtf8(),
+                                    QCryptographicHash::Sha256)
+        .toHex()
+        .toStdString();
+}
+
+// 在 tmp 目录写入模型文件并返回其 sha256（便于构造匹配/不匹配的清单）。
+// 写入失败返回空串（用例以 QVERIFY 检查非空）。
+std::string writeModelFile(const QString& dir, const QString& name,
+                           const std::string& content) {
+    QFile f(QDir(dir).filePath(name));
+    if (!f.open(QIODevice::WriteOnly)) return std::string();
+    f.write(content.c_str(), static_cast<qint64>(content.size()));
+    f.close();
+    return sha256HexOfBytes(content);
+}
+
+std::string manifestWithSha(const std::string& sha) {
+    std::string j = kValidManifestJson;
+    const size_t pos = j.find("\"sha256\": \"\"");
+    if (pos == std::string::npos) return std::string();
+    j.replace(pos, std::string("\"sha256\": \"\"").size(),
+              std::string("\"sha256\": \"") + sha + "\"");
+    return j;
+}
+}  // namespace
+
+class TestModel : public QObject {
+    Q_OBJECT
+
+private slots:
+    // ---------- loadModelManifest ----------
+    void loadValid() {
+        ModelManifest m;
+        std::string err;
+        QVERIFY(loadModelManifest(manifestWithSha("ab12"), m, err));
+        QCOMPARE(m.id, std::string("csc-small"));
+        QCOMPARE(m.version, std::string("0.1.0"));
+        QCOMPARE(m.runtime, std::string("onnx"));
+        QCOMPARE(m.format, std::string("onnx"));
+        QCOMPARE(m.opset, 13);
+        QCOMPARE(m.maxTokens, 512);
+        QCOMPARE(m.inputNames.size(), static_cast<size_t>(3));
+        QCOMPARE(m.outputNames.size(), static_cast<size_t>(1));
+        QCOMPARE(m.tokenizerType, std::string("bert_wordpiece"));
+        QCOMPARE(m.sha256, std::string("ab12"));
+        QCOMPARE(m.modelFile, std::string("model.onnx"));
+    }
+
+    void loadRejectsNotJson() {
+        ModelManifest m;
+        std::string err;
+        QVERIFY(!loadModelManifest("this is not json", m, err));
+        QVERIFY(!err.empty());
+    }
+
+    void loadRejectsMissingFields() {
+        // 缺 id
+        {
+            ModelManifest m;
+            std::string err;
+            const std::string j = R"({"version":"1","runtime":"onnx","format":"onnx","opset":1,"max_tokens":1,"input_names":["a"],"output_names":["b"],"tokenizer_type":"t","sha256":"s"})";
+            QVERIFY(!loadModelManifest(j, m, err));
+            QVERIFY(err.find("id") != std::string::npos);
+        }
+        // opset 非法
+        {
+            ModelManifest m;
+            std::string err;
+            const std::string j = R"({"id":"a","version":"1","runtime":"onnx","format":"onnx","opset":0,"max_tokens":1,"input_names":["a"],"output_names":["b"],"tokenizer_type":"t","sha256":"s"})";
+            QVERIFY(!loadModelManifest(j, m, err));
+        }
+        // 缺 sha256
+        {
+            ModelManifest m;
+            std::string err;
+            const std::string j = R"({"id":"a","version":"1","runtime":"onnx","format":"onnx","opset":1,"max_tokens":1,"input_names":["a"],"output_names":["b"],"tokenizer_type":"t"})";
+            QVERIFY(!loadModelManifest(j, m, err));
+            QVERIFY(err.find("sha256") != std::string::npos);
+        }
+    }
+
+    // ---------- validateModelPack ----------
+    void validateGoodPack() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const std::string sha =
+            writeModelFile(tmp.path(), "model.onnx", "fake-onnx-bytes");
+        ModelManifest m;
+        std::string err;
+        QVERIFY(loadModelManifest(manifestWithSha(sha), m, err));
+        const auto v = validateModelPack(tmp.path().toStdString(), m, /*onnx*/true);
+        QVERIFY2(v.ok, qPrintable(QString::fromStdString(v.primaryReason())));
+    }
+
+    void validateBadHash() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        writeModelFile(tmp.path(), "model.onnx", "real-bytes");
+        ModelManifest m;
+        std::string err;
+        QVERIFY(loadModelManifest(manifestWithSha("deadbeef"), m, err));
+        const auto v = validateModelPack(tmp.path().toStdString(), m, /*onnx*/true);
+        QVERIFY(!v.ok);
+        QVERIFY(v.primaryReason().find("SHA256") != std::string::npos);
+    }
+
+    void validateMissingFile() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        // 不写模型文件
+        ModelManifest m;
+        std::string err;
+        QVERIFY(loadModelManifest(manifestWithSha("x"), m, err));
+        const auto v = validateModelPack(tmp.path().toStdString(), m, /*onnx*/true);
+        QVERIFY(!v.ok);
+        QVERIFY(v.primaryReason().find("不存在") != std::string::npos);
+    }
+
+    void validateIncompatibleRuntime() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const std::string sha =
+            writeModelFile(tmp.path(), "model.onnx", "bytes");
+        ModelManifest m;
+        std::string err;
+        std::string j = manifestWithSha(sha);
+        // 把 runtime 改成不支持的值
+        const size_t p = j.find("\"runtime\": \"onnx\"");
+        QVERIFY(p != std::string::npos);
+        j.replace(p, std::string("\"runtime\": \"onnx\"").size(),
+                  std::string("\"runtime\": \"tensorflow\""));
+        QVERIFY(loadModelManifest(j, m, err));
+        const auto v = validateModelPack(tmp.path().toStdString(), m, /*onnx*/true);
+        QVERIFY(!v.ok);
+        QVERIFY(v.primaryReason().find("runtime") != std::string::npos);
+    }
+
+    void validateOnnxNotCompiled() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const std::string sha =
+            writeModelFile(tmp.path(), "model.onnx", "bytes");
+        ModelManifest m;
+        std::string err;
+        QVERIFY(loadModelManifest(manifestWithSha(sha), m, err));
+        // 即便清单+文件完全合法，ONNX Runtime 未编译也不可用
+        const auto v = validateModelPack(tmp.path().toStdString(), m, /*onnx*/false);
+        QVERIFY(!v.ok);
+        bool found = false;
+        for (const auto& p : v.problems)
+            if (p.find("ONNX Runtime") != std::string::npos) found = true;
+        QVERIFY(found);
+    }
+
+    // ---------- OnnxCscBackend ----------
+    void backendEmptyDirUnavailable() {
+        OnnxCscBackend b("");
+        QCOMPARE(b.backendName(), std::string("onnx"));
+        QVERIFY(!b.available());
+        QVERIFY(!b.unavailableReason().empty());
+        QVERIFY(b.suggest(TextBlock{}).empty());  // 绝不伪造结果
+    }
+
+    void backendMissingManifest() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        OnnxCscBackend b(tmp.path().toStdString());
+        QVERIFY(!b.available());
+        QVERIFY(b.unavailableReason().find("manifest.json") != std::string::npos);
+    }
+
+    void backendBadManifest() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QFile f(QDir(tmp.path()).filePath("manifest.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("not json at all");
+        f.close();
+        OnnxCscBackend b(tmp.path().toStdString());
+        QVERIFY(!b.available());
+        QVERIFY(b.unavailableReason().find("manifest 校验失败") != std::string::npos);
+    }
+
+    void backendValidPackButOnnxOff() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const std::string sha =
+            writeModelFile(tmp.path(), "model.onnx", "bytes");
+        QFile f(QDir(tmp.path()).filePath("manifest.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(manifestWithSha(sha).c_str());
+        f.close();
+        // 当前构建 PROOF_WITH_ONNX=OFF → 即便清单/文件/哈希全部合法也不可用
+        OnnxCscBackend b(tmp.path().toStdString());
+        QVERIFY(b.manifest().id == "csc-small");
+        QVERIFY(!b.available());
+        QVERIFY(b.validation().primaryReason().find("ONNX Runtime") != std::string::npos);
+        QVERIFY(b.suggest(TextBlock{}).empty());
+    }
+
+    // ---------- makeCscBackend 工厂 ----------
+    void factoryEmptyIsNull() {
+        auto b = makeCscBackend("");
+        QCOMPARE(b->backendName(), std::string("null"));
+        QVERIFY(!b->available());
+        QVERIFY(b->suggest(TextBlock{}).empty());
+    }
+
+    void factoryNonEmptyIsOnnx() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        auto b = makeCscBackend(tmp.path().toStdString());
+        QCOMPARE(b->backendName(), std::string("onnx"));
+        QVERIFY(!b->available());  // 无 manifest → 回退
+    }
+};
+
+QTEST_MAIN(TestModel)
+#include "test_model.moc"

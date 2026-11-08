@@ -1,9 +1,9 @@
 # Implementation Status
 
-- Stage: P0–P3（规则版 MVP）
+- Stage: P0–P4（规则版 MVP + 模型接口/脚手架）
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T7/P0–P3 规则版 MVP 验收（本次，见 git log）
-- Date: 2026-11-07
+- Commit: T8/P4 模型接口与脚手架（本次，见 git log）
+- Date: 2026-11-08
 - State: PASS
 
 ## Completed
@@ -208,9 +208,44 @@
       与 `--id PUNCT.DUPLICATE#p1#2`（按 id 精确回写）均 → 已回写 1 / 跳过 0 / **源未变=是**，
       输出块 `w:t="研究，决定部署。"`。
 
+### T8 / P4 模型接口与脚手架（本次）
+- [x] 抽象与工厂：`include/proofreader/api/types.h` 既有 `ICscBackend`（`backendName/
+      available/unavailableReason/suggest`）作为唯一模型接口；新增 `src/inference/cscBackend.h`
+      工厂 `makeCscBackend(modelPackDir)`：空目录→`NullCscBackend`（无模型、不造虚假结果），
+      非空→`OnnxCscBackend`（自校验 + 失败自动回退）。`src/service/reviewService.cpp`
+      `fullMode_` 分支改走工厂（`PROOF_MODEL_PACK_DIR`），后端不可用仅追加**诚实告警**，
+      绝不伪造错字；`src/cli/main.cpp` `doctor` 据实报告后端名与不可用原因。
+- [x] 清单校验 `src/inference/modelManifest.{h,cpp}`：`loadModelManifest` 解析 manifest.json
+      并校验必填字段（id/version/runtime/format/opset>0/max_tokens>0/input_names/output_names/
+      tokenizer_type/sha256）；`validateModelPack` 校验 runtime∈{onnx,onnxruntime}、format==onnx、
+      模型文件存在性与 **SHA256**（`QCryptographicHash`，不依赖 export 层）、
+      以及 **ONNX Runtime 是否已编译**（`PROOF_WITH_ONNX`）。`ManifestValidation` 汇总可读问题，
+      `primaryReason()` 供"失败原因显示 + 自动回退"。
+- [x] `OnnxCscBackend` 骨架 `src/inference/onnxBackend.{h,cpp}`：按目录读 manifest 并校验，
+      `available()` 仅在全部通过时 true；`PROOF_WITH_ONNX=OFF`（当前构建）下即便清单/文件/
+      哈希全部合法也 `available()==false` 并给出 "ONNX Runtime 未编译…" 原因；`suggest()`
+      **恒为空**（绝不伪造）。真实 ORT Session 推理属 T9（BLOCKED）。
+- [x] 脚手架 `tools/model_export/`：`requirements-dev.txt`（**不随发布分发**）、
+      `dataset_license_checklist.md`（数据落地前逐项许可/PII 核对模板）、
+      `annotation_schema.json`（原句/错误字符位置/修正字符/错误类别/是否应保护/证据 + doc_id）、
+      `split_documents.py`（**文档级分组切分**，doc_id 分组、可复现、空/文档过少拒绝切分）。
+      本地实测：40 文档切分可复现（同 seed `diff` 一致），空输入 exit 1 拒绝伪造。
+- [x] 文档 `docs/MODEL_EVALUATION.md`：B0–B3 路线对比模板（B0=规则基线已发布；
+      B1/B2/B3 精度/延迟/内存**全 BLOCKED 空白**）、§P4.4 门禁（Precision≥90%+CI、
+      D2000 3000字≤30s、峰值 RSS<1.5GB、FP32/INT8 对照，均 BLOCKED）、§P5.1 模型包布局与校验说明、
+      诚实声明（不伪造任何指标，模型只产候选、绝不整段改写）。
+- [x] 全量回归：`ctest` **100% tests passed out of 7**（新增 `unit.model`，0 skipped）。
+      CLI `doctor` 据实显示 `model_backend: null (不可用：未安装模型包…)`；
+      `check <txt>` 正常（`run_mode=rules`、`has_model=false`）——模型缺失时 CLI 正常，
+      无伪造模型输出。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (6/6 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7），0 skipped)
+- Result: PASS (7/7 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9、unit.model 16（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7/14），0 skipped)
+- 模型层（T8）: `unit.model` 14 真实用例全绿——`loadModelManifest` 合法/非 JSON/缺字段；
+  `validateModelPack` 好哈希/坏哈希/缺文件/不兼容 runtime/ONNX 未编译；`OnnxCscBackend`
+  空目录/缺 manifest/坏 manifest/合法包但 `PROOF_WITH_ONNX=OFF`；`makeCscBackend` 空→null、
+  非空→onnx。全部门禁：后端不可用 `available()==false` + 诚实原因，`suggest()` 恒为空。
 - GUI 冒烟(T5): `QT_QPA_PLATFORM=offscreen proofreader-gui` 事件循环运行至超时（无崩溃）；
   服务层实测：simple.docx blocks=3 issues=1 (23ms)；≥1万字文档工作线程完成 (≈1461ms) 不冻结主线程；
   立即 cancel → reviewCancelled；用户词典去重/空词拒绝通过。
@@ -245,10 +280,14 @@
   （en_US.aff/dic 已存在），CMake 测试定义与 CLI 解析均已含回退路径；R10 用例真实执行。
 
 ## Next Actions
-1. ~~T7：规则 MVP 验收~~ **DONE**（本次）：x86_64 全量回归 6/6 PASS、规则包 1.1.0
+1. ~~T7：规则 MVP 验收~~ **DONE**：x86_64 全量回归 6/6 PASS、规则包 1.1.0
    `PUNCT.DUPLICATE` 唯一可回写、规则→report(apply_supported)→apply 端到端单测 + 真实 CLI 验证、
    ARCHITECTURE.md / KNOWN_LIMITATIONS.md / README（`-o`→`--output`）定稿。
-2. **T8（下一步）**：模型接口/脚手架（CSC 权重 BLOCKED，诚实标注；NullCscBackend `available()==false`）。
-3. T9：ONNX（预期 BLOCKED）。
-4. T10：打包（ARM BLOCKED）。
-5. T11：最终验收。
+2. ~~T8：模型接口/脚手架~~ **DONE**（本次）：`ICscBackend` 抽象 + `makeCscBackend` 工厂 +
+   模型清单校验 + `OnnxCscBackend` 骨架（`-DPROOF_WITH_ONNX=OFF` 下 `available()==false`、
+   `suggest()` 空，绝不伪造）+ `tools/model_export/` 脚手架 + `docs/MODEL_EVALUATION.md`；
+   x86_64 全量回归 7/7 PASS（新增 unit.model 14 真实用例）。CSC 权重 BLOCKED（诚实标注）。
+3. **T9（下一步）**：ONNX 推理模块（预期 BLOCKED；-DPROOF_WITH_ONNX=OFF）。可交付：句子分窗/分桶/
+   重叠纯函数 + 测试、缓存键（段落哈希×模型/词表/词典/配置版本）+ 测试；推理本体无 ORT 时 BLOCKED。
+4. T10：打包（x86_64 实包 + ldd/file 校验；ARM64 BLOCKED）。
+5. T11：最终验收（质量矩阵；x86_64 实数 / ARM 留空 BLOCKED）。
