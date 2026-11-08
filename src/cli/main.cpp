@@ -1,6 +1,7 @@
 // proofreader-cli：无图形环境可运行的命令行工具（implement.md §P0.2/P1.4）
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,7 +15,10 @@
 #include "common/config.h"
 #include "common/unicode.h"
 #include "document/documentReader.h"
+#include "export/docxCopyWriter.h"
+#include "export/exportCommon.h"
 #include "export/reportHtml.h"
+#include "export/reportJson.h"
 #include "rules/detectors.h"
 #include "rules/hunspellEngine.h"
 #include "rules/ruleEngine.h"
@@ -217,6 +221,82 @@ static std::vector<std::string> loadUserDict(const QString& path,
     return words;
 }
 
+// 共享：读取文档 + 加载规则/词典 + 建引擎 + 运行校审。
+// reader 由返回结构持有，snap() 在其生命周期内有效（回写需要 SourceMap）。
+struct RulesRun {
+    bool ok = false;
+    std::string error;
+    DocumentReader reader;
+    std::vector<Issue> issues;
+    std::vector<std::string> warnings;
+    std::string rulesPackVersion;
+    std::vector<std::pair<std::string, std::string>> rules;  // (rule_id, version)
+    const DocumentSnapshot& snap() const { return reader.snapshot(); }
+};
+
+static RulesRun runRules(const QString& file, const QString& rulesPath,
+                         const QString& termsPath, const QString& dictDir,
+                         const QString& userDict) {
+    RulesRun run;
+    if (!run.reader.load(file.toStdString())) {
+        run.error = "读取失败: " + run.reader.lastError();
+        return run;
+    }
+    const DocumentSnapshot& snap = run.reader.snapshot();
+
+    std::vector<std::string> resWarns;
+    const std::string rulesJson = rulesPath.isEmpty()
+                                       ? resolveRulesJson("", resWarns)
+                                       : resolveRulesJson(rulesPath.toStdString(),
+                                                          resWarns);
+    if (rulesJson.empty()) {
+        run.error = "无法加载规则包";
+        for (const auto& w : resWarns) run.warnings.push_back(w);
+        return run;
+    }
+    const auto pack = loadRulePack(rulesJson);
+    run.rulesPackVersion = pack.packageVersion;
+    for (const auto& r : pack.rules)
+        run.rules.emplace_back(r.ruleId, r.version);
+
+    // R09 专名词典、R10 英文 typo 检测器须在 loadRules 之前注册。
+    const std::string termsJson = resolveTerminologyJson(termsPath, resWarns);
+    const auto termDict = TermDictionary::load(termsJson);
+    for (const auto& w : termDict.warnings()) resWarns.push_back(w);
+    const std::vector<std::string> userWords = loadUserDict(userDict, resWarns);
+
+    HunspellEngine hunspell;
+    QString affPath, dicPath;
+    std::string spellWarn;
+    if (!resolveHunspellPaths(dictDir, affPath, dicPath, spellWarn)) {
+        resWarns.push_back(spellWarn);
+    } else {
+        const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
+        if (loaded)
+            resWarns.push_back(QString("Hunspell 英文词典已加载：%1")
+                                   .arg(affPath)
+                                   .toStdString());
+        else {
+            spellWarn = hunspell.unavailableReason();
+            resWarns.push_back(spellWarn);
+        }
+    }
+
+    rules::RuleEngine engine;
+    for (auto& det : makeBuiltInDetectors()) engine.registerDetector(std::move(det));
+    engine.registerDetector(makeTermDetector(termDict));
+    engine.registerDetector(makeEnglishTypoDetector(hunspell, std::move(userWords)));
+    engine.loadRules(pack);
+
+    run.warnings = resWarns;
+    for (const auto& w : engine.warnings()) run.warnings.push_back(w);
+
+    const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
+    run.issues = engine.check(snap.blocks, snap.kind, partHint);
+    run.ok = true;
+    return run;
+}
+
 // check：规则引擎校审（P2.6/T3）。完全离线，不联网、不修改原文。
 // usage: proofreader-cli check <file> [--mode rules] [--format json|html]
 //                               [--output <path>] [--rules <path>]
@@ -255,121 +335,120 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         return 2;
     }
 
-    DocumentReader reader;
-    if (!reader.load(file.toStdString())) {
-        std::fprintf(stderr, "check: 读取失败: %s\n", reader.lastError().c_str());
+    RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict);
+    if (!run.ok) {
+        std::fprintf(stderr, "check: %s\n", run.error.c_str());
+        for (const auto& w : run.warnings) std::fprintf(stderr, "  %s\n", w.c_str());
         return 1;
     }
-    const DocumentSnapshot& snap = reader.snapshot();
+    const DocumentSnapshot& snap = run.snap();
 
-    std::vector<std::string> loadWarns;
-    const std::string rulesJson =
-        rulesPath.isEmpty()
-            ? resolveRulesJson("", loadWarns)
-            : resolveRulesJson(rulesPath.toStdString(), loadWarns);
-    if (rulesJson.empty()) {
-        std::fprintf(stderr, "check: 无法加载规则包\n");
-        for (const auto& w : loadWarns) std::fprintf(stderr, "  %s\n", w.c_str());
-        return 1;
-    }
-    const auto pack = loadRulePack(rulesJson);
-
-    // T3：R09 专名词典、R10 英文 typo 检测器须在 loadRules 之前注册，
-    // 否则规则包中对应规则会报「无已注册检测器」。
-    std::vector<std::string> resWarns;
-    const std::string termsJson = resolveTerminologyJson(termsPath, resWarns);
-    const auto termDict = TermDictionary::load(termsJson);
-    for (const auto& w : termDict.warnings()) resWarns.push_back(w);
-    std::vector<std::string> userWords = loadUserDict(userDict, resWarns);
-
-    HunspellEngine hunspell;
-    QString affPath, dicPath;
-    std::string spellWarn;
-    if (!resolveHunspellPaths(dictDir, affPath, dicPath, spellWarn)) {
-        resWarns.push_back(spellWarn);
-    } else {
-        const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
-        if (loaded)
-            resWarns.push_back(QString("Hunspell 英文词典已加载：%1").arg(affPath).toStdString());
-        else {
-            spellWarn = hunspell.unavailableReason();
-            resWarns.push_back(spellWarn);
-        }
-    }
-
-    rules::RuleEngine engine;
-    for (auto& det : makeBuiltInDetectors()) engine.registerDetector(std::move(det));
-    engine.registerDetector(makeTermDetector(termDict));
-    engine.registerDetector(makeEnglishTypoDetector(hunspell, std::move(userWords)));
-    engine.loadRules(pack);
-
-    // 汇总警告：资源解析/词典告警 + 引擎告警（顺序稳定，便于测试）。
-    std::vector<std::string> allWarns = resWarns;
-    for (const auto& w : engine.warnings()) allWarns.push_back(w);
-
-    const std::string docType = snap.kind;
-    const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
-    const auto issues = engine.check(snap.blocks, docType, partHint);
-
-    QJsonObject o;
-    o["file"] = file;
-    o["kind"] = QString::fromStdString(snap.kind);
-    o["mode"] = "rules";
-    QJsonArray rulesArr;
-    for (const auto& r : engine.rules()) {
-        QJsonObject ro;
-        ro["rule_id"] = QString::fromStdString(r.ruleId);
-        ro["version"] = QString::fromStdString(r.version);
-        rulesArr.append(ro);
-    }
-    o["rules"] = rulesArr;
-    QJsonArray warnsArr;
-    for (const auto& w : allWarns) warnsArr.append(QString::fromStdString(w));
-    o["warnings"] = warnsArr;
-    QJsonArray issuesArr;
-    for (const auto& is : issues) {
-        QJsonObject io;
-        io["id"] = QString::fromStdString(is.id);
-        io["category"] = QString::fromStdString(is.category);
-        io["severity"] = QString::fromStdString(is.severity);
-        io["part"] = QString::fromStdString(is.anchor.part);
-        io["block_id"] = QString::fromStdString(is.anchor.blockId);
-        io["start_cp"] = static_cast<double>(is.anchor.span.startCp);
-        io["end_cp"] = static_cast<double>(is.anchor.span.endCp);
-        io["original"] = QString::fromStdString(is.original);
-        io["suggestion"] = QString::fromStdString(is.suggestion);
-        io["explanation"] = QString::fromStdString(is.explanation);
-        QJsonObject so;
-        so["kind"] = QString::fromStdString(is.sourceKind);
-        so["id"] = QString::fromStdString(is.sourceId);
-        so["version"] = QString::fromStdString(is.sourceVersion);
-        io["source"] = so;
-        io["evidence"] = QString::fromStdString(is.evidence);
-        io["safe_to_offer_apply"] = is.safeToOfferApply;
-        issuesArr.append(io);
-    }
-    o["issues"] = issuesArr;
-    o["issue_count"] = static_cast<double>(issues.size());
+    // 报告头元数据（issue-schema-v1）。完全离线。
+    exporter::ReportMeta meta;
+    meta.sourcePath = file.toStdString();
+    meta.fileSha256 = exporter::fileSha256Hex(file.toStdString());
+    meta.kind = snap.kind;
+    meta.runMode = "rules";
+    meta.rulesPackVersion = run.rulesPackVersion;
+    meta.hasModel = false;
+    meta.modelPackVersion = "";  // 纯规则模式 → JSON null
+    meta.softwareVersion = PROOFREADER_VERSION;
+    meta.platformArch = QSysInfo::currentCpuArchitecture().toStdString();
+    meta.generatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+    meta.checkScope = snap.kind;  // V1：全文正文
+    meta.uncheckedStructures = exporter::collectUncheckedStructures(snap);
 
     std::string report;
     if (format == "html") {
-        // HTML 报告：文本全转义（防注入），无脚本、无外部资源（T3）。
-        report = exporter::renderHtmlReport(file.toStdString(), snap.kind, "rules",
-                                            allWarns, issues);
+        // HTML 报告：文本全转义（防注入），无脚本、无外部资源（T3/T6）。
+        report = exporter::renderHtmlReport(meta, snap, run.issues);
     } else {
-        report = QJsonDocument(o).toJson(QJsonDocument::Indented).toStdString();
+        report = exporter::renderJsonReport(meta, snap, run.issues);
     }
     if (output.isEmpty()) {
         std::printf("%s\n", report.c_str());
     } else {
-        std::ofstream ofs(output.toStdString(), std::ios::binary | std::ios::trunc);
-        if (!ofs) {
-            std::fprintf(stderr, "check: 无法写入 %s\n", output.toUtf8().constData());
-            return 1;
+        if (format == "json") {
+            if (!exporter::writeJsonReport(meta, snap, run.issues,
+                                           output.toStdString())) {
+                std::fprintf(stderr, "check: 无法写入 %s\n", output.toUtf8().constData());
+                return 1;
+            }
+        } else {
+            std::ofstream ofs(output.toStdString(), std::ios::binary | std::ios::trunc);
+            if (!ofs) {
+                std::fprintf(stderr, "check: 无法写入 %s\n", output.toUtf8().constData());
+                return 1;
+            }
+            ofs.write(report.data(), report.size());
         }
-        ofs.write(report.data(), report.size());
     }
     return 0;
+}
+
+// apply：把接受的 issue 回写到【新副本】（绝不改原文）。
+// usage: proofreader-cli apply <file> --output <new.docx> [--id <issue_id>]...
+//        [--rules <path>] [--terminology <path>] [--dict-dir <path>] [--user-dict <path>]
+// 默认：未指定 --id 时接受全部 safeToOfferApply 的 issue；指定则仅接受匹配的。
+static int cmdApply(const QStringList& rest, const QString& output,
+                    const QStringList& ids, const QString& rulesPath,
+                    const QString& termsPath, const QString& dictDir,
+                    const QString& userDict) {
+    QString file;
+    for (const QString& a : rest) {
+        if (a.startsWith("-")) {
+            std::fprintf(stderr, "apply: 未知选项 %s\n", a.toUtf8().constData());
+            return 2;
+        } else if (file.isEmpty()) file = a;
+        else {
+            std::fprintf(stderr, "apply: 多余参数 %s\n", a.toUtf8().constData());
+            return 2;
+        }
+    }
+    if (file.isEmpty() || output.isEmpty()) {
+        std::fprintf(stderr,
+                     "usage: proofreader-cli apply <file> --output <new.docx> "
+                     "[--id <issue_id>]...\n");
+        return 2;
+    }
+    RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict);
+    if (!run.ok) {
+        std::fprintf(stderr, "apply: %s\n", run.error.c_str());
+        for (const auto& w : run.warnings) std::fprintf(stderr, "  %s\n", w.c_str());
+        return 1;
+    }
+    const DocumentSnapshot& snap = run.snap();
+
+    // 组装回写决定：默认接受全部 safeToOfferApply；指定 --id 时仅接受匹配项。
+    std::vector<exporter::ApplyDecision> decisions;
+    for (const auto& iss : run.issues) {
+        exporter::ApplyDecision d;
+        d.issue = iss;
+        if (ids.isEmpty()) {
+            d.accepted = iss.safeToOfferApply;
+        } else {
+            for (const QString& id : ids)
+                if (id == QString::fromStdString(iss.id)) { d.accepted = true; break; }
+        }
+        decisions.push_back(std::move(d));
+    }
+
+    const exporter::WriteResult r =
+        exporter::DocxCopyWriter::writeCopy(file.toStdString(), output.toStdString(),
+                                            decisions, snap, SecurityLimits{});
+    if (!r.ok) {
+        std::fprintf(stderr, "apply 失败: %s\n", r.error.c_str());
+        return 1;
+    }
+    std::printf("apply 完成: %s\n", output.toUtf8().constData());
+    std::printf("  已回写 : %d\n", r.applied);
+    std::printf("  跳过   : %d\n", r.skipped);
+    std::printf("  源SHA256(前): %s\n", r.sourceSha256Before.c_str());
+    std::printf("  源SHA256(后): %s\n", r.sourceSha256After.c_str());
+    const bool srcUnchanged =
+        !r.sourceSha256Before.empty() && r.sourceSha256Before == r.sourceSha256After;
+    std::printf("  源未变 : %s\n", srcUnchanged ? "是" : "否");
+    return srcUnchanged ? 0 : 1;
 }
 
 int main(int argc, char** argv) {
@@ -391,6 +470,7 @@ int main(int argc, char** argv) {
     QCommandLineOption termsOpt("terminology", "check: 专名词典 JSON 路径", "path");
     QCommandLineOption dictDirOpt("dict-dir", "check: Hunspell 词典目录", "path");
     QCommandLineOption userDictOpt("user-dict", "check: 用户词典文件路径", "path");
+    QCommandLineOption idOpt("id", "apply: 仅接受匹配的 issue_id（可多次）", "issue_id");
     parser.addOption(modeOpt);
     parser.addOption(formatOpt);
     parser.addOption(outputOpt);
@@ -398,7 +478,8 @@ int main(int argc, char** argv) {
     parser.addOption(termsOpt);
     parser.addOption(dictDirOpt);
     parser.addOption(userDictOpt);
-    parser.addPositionalArgument("command", "doctor | inspect | check | bench", "[command] [args...]");
+    parser.addOption(idOpt);
+    parser.addPositionalArgument("command", "doctor | inspect | check | apply | bench", "[command] [args...]");
     parser.process(app);
     if (parser.isSet(versionOpt)) {
         std::printf("proofreader %s\n", PROOFREADER_VERSION);
@@ -414,6 +495,10 @@ int main(int argc, char** argv) {
                         parser.value(outputOpt), parser.value(rulesOpt),
                         parser.value(termsOpt), parser.value(dictDirOpt),
                         parser.value(userDictOpt));
+    if (cmd == "apply")
+        return cmdApply(args.mid(1), parser.value(outputOpt), parser.values(idOpt),
+                        parser.value(rulesOpt), parser.value(termsOpt),
+                        parser.value(dictDirOpt), parser.value(userDictOpt));
     if (cmd == "bench") {
         std::fprintf(stderr, "command 'bench' 将在后续阶段实现（当前 T2 阶段）\n");
         return 2;

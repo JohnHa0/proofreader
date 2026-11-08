@@ -2,7 +2,7 @@
 
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39（见 docs/system-profile-x86_64.txt）
 - Qt 5.15.15 / g++ 13.4.0（conda 环境 `proofreader`）
-- 最后更新：2026-11-07（T5/P3）
+- 最后更新：2026-11-07（T6/P3）
 - 构建参数：保守（无 -march=native/AVX2/DotProd/I8MM）
 - 原则：**未运行的测试不得记为通过；无 ARM 设备的项一律记 BLOCKED，不伪造数值。**
 
@@ -14,9 +14,10 @@
 | unit.document | DOCX/TXT 读取、SourceMap、安全（zip-slip/broken archive）、只读语义（16 槽位） | PASS | 0.01s |
 | unit.rules | 规则加载器/引擎/R01–R12/词典/Hunspell/HTML 转义（40 槽位） | PASS | 0.09s |
 | unit.consistency | UTF-16→码点映射/实体日期抽取/R07/R08/R11/R12（20 槽位） | PASS | 0.03s |
-| unit.service | ReviewService 工作线程/取消/用户词典（6 函数，见 §2） | PASS | 1.62s |
+| unit.service | ReviewService 工作线程/取消/用户词典（6 函数，见 §2） | PASS | 1.57s |
+| unit.export | 报告导出/SHA256/JSON schema/副本写回事务/宏拒绝（8 函数，见 §3） | PASS | 0.01s |
 
-汇总：`ctest` **100% tests passed out of 5**（Total 1.76s，0 skipped）。
+汇总：`ctest` **100% tests passed out of 6**（Total 1.73s，0 skipped）。
 
 ## 2. 服务层测试明细（T5/P3，proofreader-tests-service）
 
@@ -34,33 +35,58 @@ QtTest 实测输出（`proofreader-tests-service`）：
 Totals: 6 passed, 0 failed, 0 skipped, 1566ms。
 
 **性能（x86_64 实测，非 ARM）**：12000 字中文长文档规则校审 ≈1.46s（CLI 主线程）/ ≈1.46s（服务线程）；
-simple.docx 3 块 1 issue ≈23ms。ARM/D2000 数值见 §5（BLOCKED，不填数）。
+simple.docx 3 块 1 issue ≈23ms。ARM/D2000 数值见 §6（BLOCKED，不填数）。
 
-## 3. GUI 手测清单（T5/P3 门禁）
+## 3. 导出层测试明细（T6/P3，proofreader-tests-export）
+
+QtTest 实测输出（`proofreader-tests-export`）：
+
+| 函数 | 断言要点 | 实测 |
+|------|----------|------|
+| initTestCase | 环境/夹具路径准备 | PASS |
+| sha256Stable | 同输入同哈希、不同输入不同哈希 | PASS |
+| jsonReportSchema | `report-schema-v1` 字段齐备；position `[startCp,endCp)`/original/suggestion/apply_supported 正确 | PASS |
+| crossRunNotApplyable | 命中跨 run → `apply_supported=false`，绝不写回 | PASS |
+| copyWritebackSingleWt | 单 w:t `研究，，决定部署。` span[2,4)`，，`→`，` → 输出 `研究，决定部署。`；**原文件字节不变**、未改成员哈希一致 | PASS |
+| unmodifiedPartsIdentical | 未改成员逐字节一致（重哈希验证） | PASS |
+| copyRejectMacro | macro.docx（含 vbaProject.bin）拒绝写回 | PASS |
+| cleanupTestCase | 清理临时资源 | PASS |
+
+Totals: 8 passed, 0 failed, 0 skipped, 3ms。
+
+**正确性红线（副本写回）**：写回**只产生新副本**，绝不静默修改原始 DOCX；写回前重定位
+`locateTarget` 多重校验（delText/自闭合/`>` 边界/`xmlUnescape(raw)==decoded`/
+`decoded[ba,bb)==original`）任一不符即保守跳过；`zip_file_add` 成功返回文件索引、失败 -1，
+判失败必须 `== -1`（此前 `!= 0` 误判致 `zip_close` SEGV，已修复）。
+
+## 4. GUI 手测清单（T5/P3 门禁）
 
 > 门禁要求：打开 DOCX→校审→定位→接受/忽略→报告全流程；长文档 UI 不冻结、可取消。
 > 本机无显示器，采用**离屏冒烟 + 逻辑层自动化**替代像素级点击；下列流程项标注了验证方式。
 
 - [x] **离屏启动**：`QT_QPA_PLATFORM=offscreen proofreader-gui` 事件循环运行至超时（无崩溃、无异常；
-      仅 offscreen 插件良性提示 `propagateSizeHints()`）。→ 已验证（§4）
+      仅 offscreen 插件良性提示 `propagateSizeHints()`）。→ 已验证（§5）
 - [ ] 打开 DOCX（左区显示文档来源/块树）→ 中区显示原文
 - [ ] 点击「快速校审」→ 右上区出现问题列表（类别/严重度/位置）
 - [ ] 点击某问题 → 中区高亮 `[startCp,endCp)` 且与 `issue.original` 一致（正确定位红线）
 - [ ] 接受 / 忽略 / 加入用户词典（同词去重、空词拒绝）
 - [ ] 长文档（≥1 万字）校审时 UI 不冻结、进度更新、可点「取消」即刻停止
 - [ ] 「全面校审」在 NullCscBackend（available()==false）下**禁用**并给 tooltip，绝不伪造模型结果
-- [ ] 导出/写回（占位）→ T6 实现并补充手测
+- [ ] 导出/写回：逻辑层已由自动化 `unit.export`（§3）覆盖（JSON/HTML 报告 + 副本写回 + 宏拒绝）；
+      GUI 内像素级导出流待有显示环境时补记
 
 **说明**：定位正确性已由自动化 `reviewSimpleDocx`（`sliceCp==issue.original`）与工作线程完成/取消
 （`longDocCompletes`/`cancellationHonored`）在逻辑层证明；像素级点击流待有显示环境时补记。
 
-## 4. 冒烟 / 端到端 CLI
+## 5. 冒烟 / 端到端 CLI
 
 - CLI `check simple.docx --mode rules --format json` → 合法 JSON，0 issues/warnings（simple.docx 为干净样本）。
 - CLI 构造样本（重复标点 + 非法日期）→ 正确检出并码点定位（见 IMPLEMENTATION_STATUS Build & Tests）。
+- CLI 导出（T6）：`check ... --format json|html` → report-schema-v1（源 sha256/未检结构/逐条 apply_supported）；
+  `apply copy_target.docx -o out.docx` 仅产新副本 `研究，决定部署。`（原文件不变）；macro.docx 拒绝写回。
 - 离屏 GUI 启动：exit=124（被 timeout 12s 杀掉 = 事件循环正常运行），无崩溃。
 
-## 5. BLOCKED（不伪造数值）
+## 6. BLOCKED（不伪造数值）
 
 - **ARM64 D2000 实测**：BLOCKED（无 aarch64/D2000 设备）。本文件所有性能数值均为 x86_64 实测，
   ARM 数值留空，待 P6/P7 有设备后补。

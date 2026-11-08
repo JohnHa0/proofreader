@@ -2,6 +2,8 @@
 
 #include <QString>
 
+#include <algorithm>
+
 namespace proofreader {
 namespace exporter {
 
@@ -66,6 +68,93 @@ std::string renderHtmlReport(const std::string& file,
             h += "<td>" + escapeHtml(iss.original) + "</td>";
             h += "<td>" + escapeHtml(iss.suggestion) + "</td>";
             h += "<td>" + escapeHtml(iss.explanation) + "</td>";
+            h += "</tr>\n";
+        }
+        h += "</tbody>\n</table>\n";
+    }
+    h += "<p class=\"warn\">本报告仅含候选建议，不修改原文。完全离线生成。</p>\n";
+    h += "</body>\n</html>\n";
+    return h;
+}
+
+static std::string metaRow(const std::string& label, const std::string& value)
+{
+    return "<tr><th>" + escapeHtml(label) + "</th><td>" + escapeHtml(value) + "</td></tr>\n";
+}
+
+std::string renderHtmlReport(const ReportMeta& meta,
+                             const DocumentSnapshot& snap,
+                             const std::vector<Issue>& issues)
+{
+    // 不使用 raw string：本机 g++-13 对带定界符的 raw string 有扫描缺陷，统一用普通字符串拼接。
+    std::string h;
+    h += "<!DOCTYPE html>\n";
+    h += "<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n";
+    h += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n";
+    h += "<title>proofreader report</title>\n";
+    h += "<style>\n";
+    h += "body{font-family:'Noto Sans CJK SC','Source Han Sans SC',sans-serif;margin:2rem auto;max-width:60rem;color:#222;}\n";
+    h += "table{border-collapse:collapse;width:100%;margin:1rem 0;}\n";
+    h += "th,td{border:1px solid #ccc;padding:.4rem .6rem;text-align:left;vertical-align:top;}\n";
+    h += "th{background:#f2f2f2;}\n";
+    h += "table.meta th{width:16rem;}\n";
+    h += ".sev-error{color:#b00020;font-weight:600;}\n";
+    h += ".sev-warning{color:#b26a00;font-weight:600;}\n";
+    h += ".sev-info{color:#0057b8;font-weight:600;}\n";
+    h += "code{background:#f5f5f5;padding:0 .2rem;}\n";
+    h += ".warn{color:#b26a00;}\n";
+    h += "</style>\n</head>\n<body>\n";
+    h += "<h1>proofreader 校审报告</h1>\n";
+
+    // 报告头：来源文件、摘要、运行元数据（全部转义）。
+    h += "<table class=\"meta\">\n";
+    h += metaRow("文件", meta.sourcePath);
+    if (!meta.fileSha256.empty())
+        h += metaRow("文件 SHA-256", meta.fileSha256);
+    h += metaRow("类型", meta.kind);
+    h += metaRow("运行模式", meta.runMode);
+    h += metaRow("规则包版本", meta.rulesPackVersion);
+    if (meta.hasModel) {
+        h += metaRow("模型", "启用");
+        h += metaRow("模型包版本", meta.modelPackVersion);
+    } else {
+        h += metaRow("模型", "未启用（纯规则）");
+    }
+    h += metaRow("软件版本", meta.softwareVersion);
+    h += metaRow("平台架构", meta.platformArch);
+    if (!meta.generatedAt.empty()) h += metaRow("生成时间", meta.generatedAt);
+    h += metaRow("检查范围", meta.checkScope);
+    h += metaRow("问题数", std::to_string(issues.size()));
+    h += "</table>\n";
+
+    // 未检结构（保守提示）
+    if (!meta.uncheckedStructures.empty()) {
+        h += "<p class=\"warn\">以下结构未纳入自动检查（请人工复核）：</p>\n<ul>";
+        for (const auto& u : meta.uncheckedStructures)
+            h += "<li class=\"warn\">" + escapeHtml(u) + "</li>\n";
+        h += "</ul>\n";
+    }
+
+    if (issues.empty()) {
+        h += "<p>未发现问题。</p>\n";
+    } else {
+        h += "<table>\n<thead>\n";
+        h += "<tr><th>#</th><th>严重性</th><th>分类</th><th>位置</th><th>原文</th>"
+             "<th>建议</th><th>说明</th><th>可应用</th></tr>\n";
+        h += "</thead>\n<tbody>\n";
+        int i = 1;
+        for (const auto& iss : issues) {
+            const bool applyable = isApplySupported(snap, iss);
+            h += "<tr>";
+            h += "<td>" + std::to_string(i++) + "</td>";
+            h += "<td class=\"sev-" + escapeHtml(iss.severity) + "\">" + escapeHtml(iss.severity) + "</td>";
+            h += "<td>" + escapeHtml(iss.category) + "</td>";
+            h += "<td>" + escapeHtml(iss.anchor.blockId) + " [" + std::to_string(iss.anchor.span.startCp)
+                 + "," + std::to_string(iss.anchor.span.endCp) + ")</td>";
+            h += "<td>" + escapeHtml(iss.original) + "</td>";
+            h += "<td>" + escapeHtml(iss.suggestion) + "</td>";
+            h += "<td>" + escapeHtml(iss.explanation) + "</td>";
+            h += "<td>" + (applyable ? std::string("是") : std::string("否")) + "</td>";
             h += "</tr>\n";
         }
         h += "</tbody>\n</table>\n";

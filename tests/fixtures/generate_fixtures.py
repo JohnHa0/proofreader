@@ -10,6 +10,8 @@
   tests/fixtures/header_footer.docx   页眉页脚
   tests/fixtures/image_links.docx     图形对象 + 超链接
   tests/fixtures/tracked_changes.docx 修订（插入/删除）
+  tests/fixtures/copy_target.docx     单一 w:t 可回写（导出回写测试）
+  tests/fixtures/macro.docx           含 vbaProject.bin（回写应拒绝）
   tests/fixtures/broken_archive.docx  损坏的 ZIP
   tests/fixtures/utf8.txt utf16le.txt utf16be.txt
   tests/security/zip_slip.docx        路径穿越成员（安全测试）
@@ -190,7 +192,23 @@ def main():
     write_docx(os.path.join(HERE, "tracked_changes.docx"),
                [("word/document.xml", doc(body))])
 
-    # 8. broken_archive.docx：截断的 ZIP
+    # 8. copy_target.docx：单一 w:t 段落，含可确定性回写的重复标点（导出回写测试）。
+    # 仅一个 w:r / 一个 w:t，保证回写目标落在单个 w:t 内（可应用）。
+    body = para(run("研究，，决定部署。"))
+    write_docx(os.path.join(HERE, "copy_target.docx"),
+               [("word/document.xml", doc(body))])
+
+    # 9. macro.docx：含 vbaProject.bin（导出回写应整体拒绝）
+    with zipfile.ZipFile(os.path.join(HERE, "macro.docx"), "w",
+                         zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   CONTENT_TYPES.format(extras=""))
+        z.writestr("_rels/.rels", ROOT_RELS)
+        z.writestr("word/document.xml", doc(para(run("含宏文档正文。"))))
+        # 最小 OLE2 魔数，仅用于触发成员名判定
+        z.writestr("vbaProject.bin", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+
+    # 10. broken_archive.docx：截断的 ZIP
     p = os.path.join(HERE, "broken_archive.docx")
     with open(p, "wb") as f:
         f.write(b"PK\x03\x04\x14\x00\x00\x00\x00\x00garbage-not-a-zip")

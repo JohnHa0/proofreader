@@ -2,7 +2,7 @@
 
 - Stage: P3
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T5/P3（本次，见 git log）
+- Commit: T6/P3（本次，见 git log）
 - Date: 2026-11-07
 - State: PASS
 
@@ -108,7 +108,7 @@
 - [x] P2.16 单测 unit.consistency 20 槽位全部通过（0 skipped），含代理对 UTF-16 映射
       （改用显式 QChar 代理对构造，QChar(0x1D11E) 会截断为单个错误码元）。
 
-### T5 / P3（本次）
+### T5 / P3
 - [x] P3.1 ReviewService `src/service/reviewService.{h,cpp}`：QThread 工作线程承载读取+规则校审，
       主线程只收信号。`startReview(path, full)` 建线程、move worker、跨线程 queued 信号
       （reviewFinished(ReviewResult)/reviewFailed(QString)/reviewCancelled）；
@@ -138,9 +138,53 @@
       正确做法：轮询 `spy.count()>0`，并用有界 `QTest::qWait(50)` 驱动主线程事件循环投递信号，
       外层用 `QElapsedTimer` 限时。另：`QElapsedTimer::elapsed()` 非 const，timer 不可声明 const。
 
+### T6 / P3（本次）
+- [x] P4.1 报告公共层 `src/export/exportCommon.{h,cpp}`：`ReportMeta`（工具版本/构建哈希/
+      模式/时间/源 sha256/未检结构清单）；`isApplySupported(issue, snap)` V1 白名单
+      （仅 `punctuation|number|date_time` 且 `safeToOfferApply` 且可定位才允许写回，
+      其余一律只读建议）；`sha256Hex`/`fileSha256Hex`（纯 C++ 实现，无第三方依赖）；
+      `collectUncheckedStructures`（表格/页眉页脚/批注/修订/图片/脚注脚注等未检结构）。
+- [x] P4.2 问题清单 JSON `src/export/reportJson.{h,cpp}`：`renderJsonReport` 产出
+      `report-schema-v1`（meta + issues[]，每条含 code/category/severity/position
+      [startCp,endCp)/original/suggestion/explanation/source/evidence/apply_supported）。
+- [x] P4.3 增强 HTML 报告 `src/export/reportHtml.{h,cpp}`：新增重载
+      `renderHtmlReport(meta, snap, issues)`——报告头（源 sha256/版本/模式/未检结构）
+      + 逐条 issue（含 `apply_supported` 标记）；转义完整、无 `<script>`、无外部资源、
+      不内嵌敏感原文。保留旧签名以兼容既有调用。
+- [x] P4.4 副本写回事务 `src/export/docxCopyWriter.{h,cpp}` `writeCopy(...)`：
+      **绝不修改原文件**，只产新副本。11 步事务：
+      (1) 拒绝已存在 outPath（`access`）；(2) libzip RDONLY 读成员（50MB 文件/200MB 总/
+          5000 成员/20:1 压缩比限制 + 路径穿越拒绝）；(3) 记录 sourceSha256Before；
+      (4) 拒绝 EncryptedPackage / vbaProject.bin(宏) / signature·xmldsig(数字签名) /
+          缺 word/document.xml；(5) partHashesBefore；(6) 逐条被接受决策：
+          `isApplySupported` → `map->at(startCp)` → `locateTarget` 重定位 w:t，
+          任一校验不过即保守跳过（delText/自闭合/`>` 边界不符/`xmlUnescape(raw)!=decoded`/
+          `decoded[ba,bb)!=original` 不一致）；通过才 `base[0,contentStart)+xmlEscape(new)+base[contentEnd..]`
+          拼接；(7) 组装 outMembers，未改部分**逐字节保留**；(8) 写临时 ZIP
+          `outPath+".proofreader.tmp"`（`ZIP_CREATE|ZIP_EXCL`）；(9) 重开临时件，重哈希验证
+          未改部分逐字节一致；(10) 原子 `rename(tmp, outPath)`；(11) 置 ok、记
+          sourceSha256After/partHashesAfter。`locateTarget` 用 `characterOffset()`→
+          UTF-16 单元→字节映射、原始字节 `/` 判自闭合、首个 `</` 定内容端，镜像 reader
+          的 `wtCounter`（仅统计 w:p 内 w:t/delText）。
+      **关键经验**：libzip 1.6 的 `zip_file_add` 成功返回**文件索引（0 基，第 2 个成员=1…）**、
+      失败返回 -1，判失败必须 `== -1`（用 `!= 0` 会把成功误判为失败，随后 `zip_close`
+      在损坏归档上触发 `zip_source_stat` SEGV）；而 `zip_stat_index/zip_fread/zip_close`
+      是 0 成功/-1 失败，仍用 `!= 0`。
+- [x] P4.5 CLI 接线 `src/cli/main.cpp`：`check` 支持 `--format json|html` 报告产出（含
+      源 sha256/未检结构/apply_supported）；`apply` 子命令走副本写回（仅产新副本，原文件不动）。
+- [x] P4.6 单测 `tests/unit/test_export.cpp` 6 槽位全过（0 skipped）：
+      sha256Stable（同输入同哈希/不同输入不同哈希）；jsonReportSchema（schema 字段齐备、
+      position/original/suggestion/apply_supported 正确）；crossRunNotApplyable（跨 run 命中
+      `apply_supported=false`，绝不写回）；copyWritebackSingleWt（单 w:t `研究，，决定部署。`
+      span[2,4)`，，`→`，` → 输出 `研究，决定部署。`，原文件字节不变、未改部分哈希一致）；
+      unmodifiedPartsIdentical（未改成员逐字节一致）；copyRejectMacro（macro.docx 含
+      vbaProject.bin → 拒绝写回）。
+- [x] 测试夹具 `tests/fixtures/generate_fixtures.py`：新增 `copy_target.docx`（单 w:t，
+      块 id `p1`，9 码点）与 `macro.docx`（含 vbaProject.bin）。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (5/5 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位、unit.consistency 20 槽位、unit.service 6 函数，0 skipped)
+- Result: PASS (6/6 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位、unit.consistency 20 槽位、unit.service 6 函数、unit.export 8 函数，0 skipped)
 - GUI 冒烟(T5): `QT_QPA_PLATFORM=offscreen proofreader-gui` 事件循环运行至超时（无崩溃）；
   服务层实测：simple.docx blocks=3 issues=1 (23ms)；≥1万字文档工作线程完成 (≈1461ms) 不冻结主线程；
   立即 cancel → reviewCancelled；用户词典去重/空词拒绝通过。
@@ -152,6 +196,10 @@
   候选 the/eh/teth）；--format html 输出转义完整、无 <script>、无外部资源；
   --dict-dir /nonexistent → warnings“R10 英文拼写检查缺功能…”且 exit 0 不崩溃；
   --user-dict 含 teh → R10 不误报；doctor 报告 hunspell built-in (enabled)。
+- 导出/写回冒烟（T6）: `check ... --format json|html` 产出 report-schema-v1（含源 sha256、
+  未检结构、逐条 apply_supported）；`apply copy_target.docx -o out.docx` 仅产新副本
+  `研究，，决定部署。`→`研究，决定部署。`，原文件字节不变、未改成员哈希一致；
+  macro.docx（含 vbaProject.bin）拒绝写回。
 - Note: 构建依赖来自 conda 环境 `proofreader`（conda-forge：cmake 4.4.5 / ninja / qt 5.15 / libzip / hunspell 1.7.6）；
   需 export PKG_CONFIG_PATH=$CONDA_PREFIX/lib/pkgconfig。libzip 头/库为 0.11 时代 API（zip_open(int*)/
   zip_stat_index/zip_fopen_index），代码使用该 API（新版 libzip 仍导出，可移植）。
@@ -165,5 +213,9 @@
   （en_US.aff/dic 已存在），CMake 测试定义与 CLI 解析均已含回退路径；R10 用例真实执行。
 
 ## Next Actions
-1. T6/P4：报告导出（HTML 完善 + 问题清单）与 DOCX 安全副本写回事务（绝不改动原文件，只产新副本）
-2. T7：规则 MVP 验收（x86_64 全量回归 + 误报抽验）
+1. T7：规则 MVP 验收（x86_64 全量回归 + doctor + e2e CLI 在 simple.docx 出 JSON/HTML；
+   定稿 ARCHITECTURE.md / KNOWN_LIMITATIONS.md（含"同一 w:t 多处修复保守跳过"说明）/ README）
+2. T8：模型接口/脚手架（CSC 权重 BLOCKED，诚实标注）
+3. T9：ONNX（预期 BLOCKED）
+4. T10：打包（ARM BLOCKED）
+5. T11：最终验收

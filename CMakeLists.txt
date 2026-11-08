@@ -94,6 +94,9 @@ add_library(proofreader-core STATIC
   src/rules/hunspellEngine.cpp
   src/rules/r10EnglishTypo.cpp
   src/export/reportHtml.cpp
+  src/export/exportCommon.cpp
+  src/export/reportJson.cpp
+  src/export/docxCopyWriter.cpp
   src/service/reviewService.cpp
 )
 target_include_directories(proofreader-core PUBLIC
@@ -197,4 +200,12 @@ if(PROOF_BUILD_TESTS)
   target_compile_definitions(proofreader-tests-service PRIVATE ${PROOF_SERVICE_TEST_DEFS})
   target_link_libraries(proofreader-tests-service PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.service COMMAND proofreader-tests-service)
+
+  # 导出层测试（P4/T6）：issue-schema-v1 报告 + 副本回写事务
+  add_executable(proofreader-tests-export tests/unit/test_export.cpp)
+  target_compile_definitions(proofreader-tests-export PRIVATE
+    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    PROOF_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(proofreader-tests-export PRIVATE proofreader-core Qt5::Test)
+  add_test(NAME unit.export COMMAND proofreader-tests-export)
 endif()
