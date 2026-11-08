@@ -83,11 +83,16 @@ private slots:
         // T4 后内置规则包共 12 条（R01–R06、TERM、SPELL、R07/R08/R11/R12）
         QCOMPARE(pack.rules.size(), static_cast<size_t>(12));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
+        int safeCount = 0;
         for (const auto& r : pack.rules) {
-            QCOMPARE(r.autofixSafe, false);
+            // 仅 PUNCT.DUPLICATE 标记 autofix_safe=true（P3.3 规则版回写 MVP）
+            const bool expectSafe = (r.ruleId == "PUNCT.DUPLICATE");
+            QCOMPARE(r.autofixSafe, expectSafe);
+            if (r.autofixSafe) ++safeCount;
             QCOMPARE(r.enabled, true);
             QCOMPARE(QString::fromStdString(r.sourceType).isEmpty(), false);
         }
+        QCOMPARE(safeCount, 1);
     }
     void rulePackSkipsInvalid() {
         const std::string json =
@@ -156,7 +161,8 @@ private slots:
         QVERIFY(!is.sourceVersion.empty());
         QVERIFY(!is.evidence.empty());
         QCOMPARE(is.category, std::string("punctuation"));
-        QCOMPARE(is.safeToOfferApply, false);
+        // PUNCT.DUPLICATE 是规则包中唯一 autofix_safe=true 的规则 → issue 应可回写
+        QCOMPARE(is.safeToOfferApply, true);
         QCOMPARE(is.anchor.blockId, std::string("para-1"));
     }
 

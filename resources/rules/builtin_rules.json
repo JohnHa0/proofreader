@@ -1,10 +1,10 @@
 {
   "package": "builtin",
-  "package_version": "1.0.0",
+  "package_version": "1.1.0",
   "rules": [
     {
       "rule_id": "PUNCT.DUPLICATE",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "punctuation",
       "severity": "error",
       "document_types": [
@@ -21,7 +21,7 @@
       "source_clause": "",
       "effective_from": "2026-11-07",
       "effective_to": null,
-      "autofix_safe": false,
+      "autofix_safe": true,
       "enabled": true
     },
     {

@@ -36,14 +36,27 @@ cmake --build build/release --parallel
 ctest --test-dir build/release --output-on-failure
 ```
 
-## 使用
+## 使用（规则版，T0–T7 已交付）
 
 ```bash
 ./build/release/proofreader-cli --version
-./build/release/proofreader-cli doctor      # 环境自检
-# inspect / check / bench 将在 P1+ 实现
-./build/release/proofreader-gui             # Qt 工作台（T5 起提供完整 UI）
+./build/release/proofreader-cli doctor                    # 环境自检
+# 查看文档结构/块（P1）
+./build/release/proofreader-cli inspect path.docx --json
+# 规则校审，输出 JSON / HTML 报告（report-schema-v1，含源 sha256/未检结构/apply_supported）
+./build/release/proofreader-cli check path.docx --mode rules --format json
+./build/release/proofreader-cli check path.docx --mode rules --format html --output report.html
+# 副本写回：仅接受指定 issue，只产新副本（绝不改动原文件；宏/签名/加密文档拒绝）
+# 不带 --id 时接受全部可回写 issue；--id 可多次指定（格式 <rule_id>#<block_id>#<start_cp>，如 PUNCT.DUPLICATE#p1#2）
+./build/release/proofreader-cli apply path.docx --output out.docx --id PUNCT.DUPLICATE#p1#2
+./build/release/proofreader-gui                   # Qt 工作台（T5 起提供完整 UI）
 ```
+
+> `bench` 子命令当前为占位（后续阶段实现）；规则版性能数据见
+> [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)（x86_64 实测；ARM/D2000 BLOCKED）。
+
+> 模型（CSC）当前为 `NullCscBackend`（无官方权重，BLOCKED），全面校审不产任何模型结果。
+> 详见 [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) 与 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)。
 
 ## 目录
 

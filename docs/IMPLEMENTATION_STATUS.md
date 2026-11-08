@@ -1,8 +1,8 @@
 # Implementation Status
 
-- Stage: P3
+- Stage: P0–P3（规则版 MVP）
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T6/P3（本次，见 git log）
+- Commit: T7/P0–P3 规则版 MVP 验收（本次，见 git log）
 - Date: 2026-11-07
 - State: PASS
 
@@ -140,9 +140,10 @@
 
 ### T6 / P3（本次）
 - [x] P4.1 报告公共层 `src/export/exportCommon.{h,cpp}`：`ReportMeta`（工具版本/构建哈希/
-      模式/时间/源 sha256/未检结构清单）；`isApplySupported(issue, snap)` V1 白名单
-      （仅 `punctuation|number|date_time` 且 `safeToOfferApply` 且可定位才允许写回，
-      其余一律只读建议）；`sha256Hex`/`fileSha256Hex`（纯 C++ 实现，无第三方依赖）；
+      模式/时间/源 sha256/未检结构清单）；`isApplySupported(issue, snap)` 写回判定
+      （`safeToOfferApply`（=规则 `autofix_safe`）+ 有 `suggestion` + 块非只读/非保护区 +
+      跨度落在单一连续 `w:t`，四项全过才允许写回，其余一律只读建议；**不按 category 过滤**）；
+      `sha256Hex`/`fileSha256Hex`（纯 C++ 实现，无第三方依赖）；
       `collectUncheckedStructures`（表格/页眉页脚/批注/修订/图片/脚注脚注等未检结构）。
 - [x] P4.2 问题清单 JSON `src/export/reportJson.{h,cpp}`：`renderJsonReport` 产出
       `report-schema-v1`（meta + issues[]，每条含 code/category/severity/position
@@ -182,9 +183,34 @@
 - [x] 测试夹具 `tests/fixtures/generate_fixtures.py`：新增 `copy_target.docx`（单 w:t，
       块 id `p1`，9 码点）与 `macro.docx`（含 vbaProject.bin）。
 
+### T7 / P0–P3 规则版 MVP 验收（本次）
+- [x] 规则包版本与回写白名单落地：`resources/rules/builtin_rules.json` `package_version`
+      `1.0.0`→`1.1.0`；将 `PUNCT.DUPLICATE` 标记 `autofix_safe=true`（12 条规则中**唯一**
+      可回写项，对应 implement.md P3.3 示例 `，，`→`，`）。此前 12 条全部 `autofix_safe=false`，
+      导致规则产出的 issue 从不会 `apply_supported=true`，`apply` 流程对真实规则包不可用；
+      本项修复使 `check → report(apply_supported=true) → apply` 在真实内置规则包下端到端可运行。
+- [x] 端到端单测 `tests/unit/test_export.cpp` 新增 `ruleToApplyE2E()`：载入真实
+      `builtin_rules.json`（断言 `package_version==1.1.0`、`PUNCT.DUPLICATE` 为唯一
+      `autofix_safe=true`）→ `makeBuiltInDetectors()+loadRules` 检出 `，，` issue 且
+      `safeToOfferApply=true`、`isApplySupported=true` → `renderJsonReport` 中
+      `apply_supported=true` → `DocxCopyWriter::writeCopy` 产 `研究，决定部署。` 副本、
+      `applied==1/skipped==0`、源 SHA256 前后一致。unit.export 6→**7** 槽位（含 init/cleanup 共 9 PASS）。
+- [x] 既有单测 `tests/unit/test_rules.cpp` 断言对齐：`rulePackLoadsBuiltIn`（改为断言
+      **仅** `PUNCT.DUPLICATE` `autofix_safe=true`、`safeCount==1`）与
+      `engineStampsRuleMetadata`（`PUNCT.DUPLICATE` issue `safeToOfferApply=true`）。
+- [x] 文档定稿：`docs/ARCHITECTURE.md`、`docs/KNOWN_LIMITATIONS.md`（含"同一 w:t 多处修复
+      保守跳过""跨 run 命中不可回写"等红线说明）、`README.md` 定稿；`README` CLI 示例
+      `-o`→`--output`（`-o` 无短形式，实测 `check/apply` 均报 `Unknown option 'o'`）。
+- [x] 全量回归：`ctest` **100% tests passed out of 6**（0 skipped）。CLI 真实端到端：
+      `check copy_target.docx --mode rules --format json --output r.json`
+      （`rules_pack_version=1.1.0`，`PUNCT.DUPLICATE` `apply_supported=true`，id
+      `PUNCT.DUPLICATE#p1#2`）；`apply copy_target.docx --output out.docx`（接受全部可回写）
+      与 `--id PUNCT.DUPLICATE#p1#2`（按 id 精确回写）均 → 已回写 1 / 跳过 0 / **源未变=是**，
+      输出块 `w:t="研究，决定部署。"`。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (6/6 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位、unit.consistency 20 槽位、unit.service 6 函数、unit.export 8 函数，0 skipped)
+- Result: PASS (6/6 ctest：unit.basic 9、unit.document 16、unit.rules 40、unit.consistency 20、unit.service 6、unit.export 9（含 init/cleanupTestCase；真实用例 7/14/38/18/4/7），0 skipped)
 - GUI 冒烟(T5): `QT_QPA_PLATFORM=offscreen proofreader-gui` 事件循环运行至超时（无崩溃）；
   服务层实测：simple.docx blocks=3 issues=1 (23ms)；≥1万字文档工作线程完成 (≈1461ms) 不冻结主线程；
   立即 cancel → reviewCancelled；用户词典去重/空词拒绝通过。
@@ -196,10 +222,16 @@
   候选 the/eh/teth）；--format html 输出转义完整、无 <script>、无外部资源；
   --dict-dir /nonexistent → warnings“R10 英文拼写检查缺功能…”且 exit 0 不崩溃；
   --user-dict 含 teh → R10 不误报；doctor 报告 hunspell built-in (enabled)。
-- 导出/写回冒烟（T6）: `check ... --format json|html` 产出 report-schema-v1（含源 sha256、
-  未检结构、逐条 apply_supported）；`apply copy_target.docx -o out.docx` 仅产新副本
-  `研究，，决定部署。`→`研究，决定部署。`，原文件字节不变、未改成员哈希一致；
+- 导出/写回冒烟（T6）: `check ... --format json|html --output <path>` 产出 report-schema-v1
+  （含源 sha256、未检结构、逐条 apply_supported）；`apply copy_target.docx --output out.docx`
+  仅产新副本 `研究，，决定部署。`→`研究，决定部署。`，原文件字节不变、未改成员哈希一致；
   macro.docx（含 vbaProject.bin）拒绝写回。
+- 规则→apply 端到端冒烟（T7）: `check copy_target.docx --mode rules --format json
+  --output r.json` → `rules_pack_version=1.1.0`、`PUNCT.DUPLICATE` `apply_supported=true`
+  （id `PUNCT.DUPLICATE#p1#2`）；`apply copy_target.docx --output out.docx`（不带 --id，
+  接受全部可回写）与 `--id PUNCT.DUPLICATE#p1#2`（按 id 精确回写）均 → 已回写 1 / 跳过 0 /
+  **源未变=是**（源 SHA256 前后一致），输出块 `w:t="研究，决定部署。"`。
+  CLI 选项校验：`-o` 无短形式，`check/apply ... -o` 均报 `Unknown option 'o'`，正确写法 `--output`。
 - Note: 构建依赖来自 conda 环境 `proofreader`（conda-forge：cmake 4.4.5 / ninja / qt 5.15 / libzip / hunspell 1.7.6）；
   需 export PKG_CONFIG_PATH=$CONDA_PREFIX/lib/pkgconfig。libzip 头/库为 0.11 时代 API（zip_open(int*)/
   zip_stat_index/zip_fopen_index），代码使用该 API（新版 libzip 仍导出，可移植）。
@@ -213,9 +245,10 @@
   （en_US.aff/dic 已存在），CMake 测试定义与 CLI 解析均已含回退路径；R10 用例真实执行。
 
 ## Next Actions
-1. T7：规则 MVP 验收（x86_64 全量回归 + doctor + e2e CLI 在 simple.docx 出 JSON/HTML；
-   定稿 ARCHITECTURE.md / KNOWN_LIMITATIONS.md（含"同一 w:t 多处修复保守跳过"说明）/ README）
-2. T8：模型接口/脚手架（CSC 权重 BLOCKED，诚实标注）
-3. T9：ONNX（预期 BLOCKED）
-4. T10：打包（ARM BLOCKED）
-5. T11：最终验收
+1. ~~T7：规则 MVP 验收~~ **DONE**（本次）：x86_64 全量回归 6/6 PASS、规则包 1.1.0
+   `PUNCT.DUPLICATE` 唯一可回写、规则→report(apply_supported)→apply 端到端单测 + 真实 CLI 验证、
+   ARCHITECTURE.md / KNOWN_LIMITATIONS.md / README（`-o`→`--output`）定稿。
+2. **T8（下一步）**：模型接口/脚手架（CSC 权重 BLOCKED，诚实标注；NullCscBackend `available()==false`）。
+3. T9：ONNX（预期 BLOCKED）。
+4. T10：打包（ARM BLOCKED）。
+5. T11：最终验收。

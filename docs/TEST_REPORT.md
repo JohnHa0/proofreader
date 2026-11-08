@@ -2,7 +2,7 @@
 
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39（见 docs/system-profile-x86_64.txt）
 - Qt 5.15.15 / g++ 13.4.0（conda 环境 `proofreader`）
-- 最后更新：2026-11-07（T6/P3）
+- 最后更新：2026-11-07（T7/P0–P3 规则版 MVP 验收）
 - 构建参数：保守（无 -march=native/AVX2/DotProd/I8MM）
 - 原则：**未运行的测试不得记为通过；无 ARM 设备的项一律记 BLOCKED，不伪造数值。**
 
@@ -15,9 +15,15 @@
 | unit.rules | 规则加载器/引擎/R01–R12/词典/Hunspell/HTML 转义（40 槽位） | PASS | 0.09s |
 | unit.consistency | UTF-16→码点映射/实体日期抽取/R07/R08/R11/R12（20 槽位） | PASS | 0.03s |
 | unit.service | ReviewService 工作线程/取消/用户词典（6 函数，见 §2） | PASS | 1.57s |
-| unit.export | 报告导出/SHA256/JSON schema/副本写回事务/宏拒绝（8 函数，见 §3） | PASS | 0.01s |
+| unit.export | 报告导出/SHA256/JSON schema/副本写回事务/宏拒绝/规则→apply 端到端（9 函数，见 §3） | PASS | 0.01s |
 
-汇总：`ctest` **100% tests passed out of 6**（Total 1.73s，0 skipped）。
+汇总：`ctest` **100% tests passed out of 6**（Total 1.72s，0 skipped）。各套件 QtTest 实测
+（含 init/cleanupTestCase）：basic 9、document 16、rules 40、consistency 20、service 6、export 9。
+
+> **规则包版本**：`resources/rules/builtin_rules.json` `package_version=1.1.0`（T7 起）。
+> T7 将 `PUNCT.DUPLICATE` 标记 `autofix_safe=true`（12 条规则中唯一可回写项，对应 implement.md
+> P3.3 示例 `，，`→`，`），使 `check → report(apply_supported=true) → apply` 全流程在真实内置规则包
+> 下可运行（见 §3 `ruleToApplyE2E` 与 §5）。
 
 ## 2. 服务层测试明细（T5/P3，proofreader-tests-service）
 
@@ -50,9 +56,10 @@ QtTest 实测输出（`proofreader-tests-export`）：
 | copyWritebackSingleWt | 单 w:t `研究，，决定部署。` span[2,4)`，，`→`，` → 输出 `研究，决定部署。`；**原文件字节不变**、未改成员哈希一致 | PASS |
 | unmodifiedPartsIdentical | 未改成员逐字节一致（重哈希验证） | PASS |
 | copyRejectMacro | macro.docx（含 vbaProject.bin）拒绝写回 | PASS |
+| ruleToApplyE2E | **真实内置规则包端到端**：载入 `builtin_rules.json`（`package_version==1.1.0`）→ 断言 `PUNCT.DUPLICATE` 为唯一 `autofix_safe=true` → `makeBuiltInDetectors()+loadRules` 检出 `，，` issue 且 `safeToOfferApply=true`、`isApplySupported=true` → `renderJsonReport` 中 `apply_supported=true` → `DocxCopyWriter::writeCopy` 产 `研究，决定部署。` 副本、`applied==1/skipped==0`、**源 SHA256 前后一致** | PASS |
 | cleanupTestCase | 清理临时资源 | PASS |
 
-Totals: 8 passed, 0 failed, 0 skipped, 3ms。
+Totals: 9 passed, 0 failed, 0 skipped, ~5ms。
 
 **正确性红线（副本写回）**：写回**只产生新副本**，绝不静默修改原始 DOCX；写回前重定位
 `locateTarget` 多重校验（delText/自闭合/`>` 边界/`xmlUnescape(raw)==decoded`/
@@ -82,8 +89,16 @@ Totals: 8 passed, 0 failed, 0 skipped, 3ms。
 
 - CLI `check simple.docx --mode rules --format json` → 合法 JSON，0 issues/warnings（simple.docx 为干净样本）。
 - CLI 构造样本（重复标点 + 非法日期）→ 正确检出并码点定位（见 IMPLEMENTATION_STATUS Build & Tests）。
-- CLI 导出（T6）：`check ... --format json|html` → report-schema-v1（源 sha256/未检结构/逐条 apply_supported）；
-  `apply copy_target.docx -o out.docx` 仅产新副本 `研究，决定部署。`（原文件不变）；macro.docx 拒绝写回。
+- CLI 导出（T6）：`check ... --format json|html --output <path>` → report-schema-v1（源 sha256/未检结构/逐条 apply_supported）；
+  `apply copy_target.docx --output out.docx` 仅产新副本 `研究，决定部署。`（原文件不变）；macro.docx 拒绝写回。
+- **规则→apply 端到端（T7，真实 CLI 实测）**：
+  - `check copy_target.docx --mode rules --format json --output r.json` →
+    `rules_pack_version="1.1.0"`，`PUNCT.DUPLICATE` issue `apply_supported=true`（id `PUNCT.DUPLICATE#p1#2`）。
+  - `apply copy_target.docx --output out.docx`（不带 `--id`，接受全部可回写）→
+    已回写 1、跳过 0、**源未变=是**（源 SHA256 前后一致）；输出块 `w:t="研究，决定部署。"`。
+  - `apply copy_target.docx --output out.docx --id PUNCT.DUPLICATE#p1#2`（按 id 精确回写）→ 结果同上。
+  - **CLI 选项校验**：`-o` 无短形式，`check ... -o` 与 `apply ... -o` 均报 `Unknown option 'o'`；
+    正确写法为 `--output <path>`（README 已同步更正）。
 - 离屏 GUI 启动：exit=124（被 timeout 12s 杀掉 = 事件循环正常运行），无崩溃。
 
 ## 6. BLOCKED（不伪造数值）

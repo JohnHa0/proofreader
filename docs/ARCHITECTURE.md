@@ -1,4 +1,4 @@
-# 架构说明（T0 骨架，随阶段完善）
+# 架构说明（截至 T7 / P0–P3，规则版）
 
 ## 分层
 
@@ -8,7 +8,7 @@ cli / gui (Qt Widgets)
         ├── document/  DocumentReader：DOCX(libzip)/TXT 解析
         │              SourceMap：UTF-8 / UTF-16 / Word w:t 双向偏移 ↔ 码点 [startCp,endCp)
         ├── rules/     规则引擎 R01–R12（确定性、可单测）
-        ├── spelling/  Hunspell 英文拼写（R09/R10），PROOF_HAVE_HUNSPELL 编译开关
+        │              + 专名词典 R09 + Hunspell 英文拼写 R10（PROOF_WITH_HUNSPELL 开关）
         ├── consistency/ 跨段一致性（R07/R08/R11/R12）
         ├── inference/ ICscBackend：NullCscBackend（默认）/ 未来 OnnxBackend（默认关闭）
         ├── export/    JSON/HTML 报告 + 安全 DOCX 副本（仅生成新文件，绝不动原文）
@@ -23,4 +23,25 @@ cli / gui (Qt Widgets)
 3. 网络零依赖：不请求公网、不上传、不埋点。
 4. 规则未核实条款时 explanation 只给事实描述，不写"违反国标第 X 条"。
 
-详见 implement.md §3（架构）、§4（偏移模型）、§5（安全约束）。
+## 报告与副本写回（export/）
+
+- **报告 schema**：`report-schema-v1`（meta：源 sha256/工具版本/构建哈希/模式/未检结构
+  `unchecked_structures`）+ `issues[]`（code/category/severity/position `[startCp,endCp)`/
+  original/suggestion/explanation/source/evidence/`apply_supported`）。
+  导出为 JSON（`renderJsonReport`）与 HTML（`renderHtmlReport`，转义完整、无 `<script>`、
+  无外部资源、不内嵌敏感原文）。
+- **可写回判定** `isApplySupported`：`safeToOfferApply`（= 规则 `autofix_safe`，当前仅
+  `PUNCT.DUPLICATE` 为 true）+ 有 `suggestion` + 块非只读/非保护区 + 跨度落在**单一连续
+  `w:t`** 内，四项全过才可回写；否则 `apply_supported=false`（跨 run 命中/无建议/
+  只读块/未标记 autofix_safe 的规则均落入只读建议）。
+- **副本写回事务** `DocxCopyWriter::writeCopy`（11 步，只产新副本）：
+  拒已存在 outPath → 限额读成员(50MB/200MB/5000/20:1+路径穿越拒绝) → 记源 sha256 →
+  拒 加密/宏(vbaProject.bin)/数字签名/缺 document.xml → 记部件哈希 → 逐条保守校验
+  （`locateTarget` 重定位 + delText/自闭合/`>``<` 边界/`xmlUnescape(raw)==decoded`/
+  `decoded[ba,bb)==original`，任一不符即跳过）→ 未改成员逐字节保留 → 写临时 ZIP
+  (`ZIP_CREATE|ZIP_EXCL`) → 重开重哈希验证未改部分 → 原子 `rename` → 置 ok + 记后哈希。
+  **同一 w:t 多处修复**：逐条在累积副本上重定位，校验不符即保守跳过（计入 skipped）。
+- **libzip 经验**：`zip_file_add` 成功返回文件索引（0 基）、失败 -1，判失败必须 `== -1`。
+
+详见 implement.md §2（统一技术架构与依赖边界）、§4（P1 文档引擎与位置映射）、
+§6（P3 GUI / 安全接受与 DOCX 修改 / 报告格式，见 P3.2、P3.3）。

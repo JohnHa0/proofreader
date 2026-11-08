@@ -13,6 +13,9 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <fstream>
+#include <iterator>
+
 #include "document/documentReader.h"
 #include "document/documentSnapshot.h"
 #include "document/sourceMap.h"
@@ -20,12 +23,18 @@
 #include "export/exportCommon.h"
 #include "export/reportJson.h"
 #include "proofreader/api/types.h"
+#include "rules/detectors.h"
+#include "rules/ruleEngine.h"
+#include "rules/ruleMetadata.h"
 
 using namespace proofreader;
 using namespace proofreader::exporter;
 
 #ifndef PROOF_TEST_FIXTURES
 #define PROOF_TEST_FIXTURES "tests/fixtures"
+#endif
+#ifndef PROOF_TEST_SOURCE_DIR
+#define PROOF_TEST_SOURCE_DIR "."
 #endif
 
 static std::string fixturePath(const char* name) {
@@ -63,6 +72,7 @@ private slots:
     void copyWritebackSingleWt();
     void unmodifiedPartsIdentical();
     void copyRejectMacro();
+    void ruleToApplyE2E();
 
 private:
     // 读取 fixture 到快照；失败则记录并返回空快照（后续断言会自然失败）。
@@ -362,6 +372,102 @@ void TestExport::copyRejectMacro() {
     // 不产生输出文件，源文件不变。
     QVERIFY(!QFileInfo::exists(QString::fromStdString(out)));
     QCOMPARE(fileSha256Hex(src), shaBefore);
+}
+
+// ---------- 规则→报告→apply 端到端（真实内置规则包） ----------
+// T7：验证 implement.md P3.3 示例——真实规则包中 PUNCT.DUPLICATE（，，→，）
+// autofix_safe=true → 报告 apply_supported=true → writeCopy 正确写出新副本且原文未改。
+void TestExport::ruleToApplyE2E() {
+    const std::string src = fixturePath("copy_target.docx");
+    const DocumentSnapshot snap = mustLoad("copy_target.docx");
+    const TextBlock* blk = findBlock(snap, "研究，，决定部署。");
+    QVERIFY2(blk != nullptr, "copy_target 块应存在");
+
+    // 读取真实内置规则包（resources/rules/builtin_rules.json）。
+    const std::string rulesPath =
+        std::string(PROOF_TEST_SOURCE_DIR) + "/resources/rules/builtin_rules.json";
+    std::ifstream in(rulesPath, std::ios::binary);
+    QVERIFY2(in.good(), "应能打开内置规则包");
+    const std::string rulesJson((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+
+    // 真实规则包：PUNCT.DUPLICATE 已开启 autofix_safe（package 1.1.0）。
+    const rules::RulePack pack = rules::loadRulePack(rulesJson);
+    QCOMPARE(pack.packageVersion, std::string("1.1.0"));
+    bool dupRuleSafe = false;
+    for (const auto& r : pack.rules)
+        if (r.ruleId == "PUNCT.DUPLICATE") dupRuleSafe = r.autofixSafe;
+    QVERIFY2(dupRuleSafe, "内置规则包 PUNCT.DUPLICATE 应 autofix_safe=true");
+
+    // 组装引擎（CLI runRules 的最小集：内置检测器 + 规则包）。
+    rules::RuleEngine engine;
+    for (auto& det : rules::makeBuiltInDetectors())
+        engine.registerDetector(std::move(det));
+    engine.loadRules(pack);
+    const std::vector<Issue> issues =
+        engine.check(snap.blocks, "docx", "word/document.xml");
+
+    // 定位规则产出的 PUNCT.DUPLICATE（，，→，）issue。
+    const Issue* dup = nullptr;
+    for (const auto& iss : issues)
+        if (iss.sourceId == "PUNCT.DUPLICATE" && iss.original == "，，") {
+            dup = &iss;
+            break;
+        }
+    QVERIFY2(dup != nullptr, "规则应产出 PUNCT.DUPLICATE（，，）issue");
+
+    // 真实规则链路：safeToOfferApply 由 autofix_safe 传导为 true，且可回写。
+    QVERIFY2(dup->safeToOfferApply, "PUNCT.DUPLICATE issue 应 safeToOfferApply=true");
+    QVERIFY2(isApplySupported(snap, *dup), "PUNCT.DUPLICATE 应可回写");
+
+    // 报告层：apply_supported 应为 true（spec P3.3 示例）。
+    ReportMeta meta;
+    meta.sourcePath = src;
+    meta.kind = "docx";
+    meta.runMode = "rules";
+    meta.rulesPackVersion = pack.packageVersion;
+    meta.hasModel = false;
+    meta.modelPackVersion = "";
+    meta.checkScope = "docx";
+    const std::string json = renderJsonReport(meta, snap, issues);
+    const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromStdString(json));
+    bool reportApplySupported = false;
+    for (const QJsonValue& v : doc.object().value("issues").toArray()) {
+        const QJsonObject o = v.toObject();
+        if (o.value("source_id").toString().toStdString() == "PUNCT.DUPLICATE" &&
+            o.value("original").toString().toStdString() == "，，") {
+            reportApplySupported = o.value("apply_supported").toBool();
+            break;
+        }
+    }
+    QVERIFY2(reportApplySupported, "报告应标记 PUNCT.DUPLICATE apply_supported=true");
+
+    // 端到端：默认接受全部 safeToOfferApply（等价 CLI apply 无 --id）→ 写新副本。
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const std::string out = (tmp.path() + "/e2e_applied.docx").toStdString();
+    std::vector<ApplyDecision> decisions;
+    for (const auto& iss : issues) {
+        ApplyDecision d;
+        d.issue = iss;
+        d.accepted = iss.safeToOfferApply;
+        decisions.push_back(std::move(d));
+    }
+    const WriteResult r =
+        DocxCopyWriter::writeCopy(src, out, decisions, snap, SecurityLimits{});
+    QVERIFY2(r.ok, r.error.c_str());
+    QCOMPARE(r.applied, 1);
+    QCOMPARE(r.skipped, 0);
+    QCOMPARE(r.sourceSha256Before, r.sourceSha256After);  // 原文未改
+    QCOMPARE(fileSha256Hex(src), r.sourceSha256After);
+
+    // 副本正文应被修正：研究，，决定部署。→ 研究，决定部署。
+    DocumentSnapshot outSnap;
+    QVERIFY(loadSnap(out, outSnap));
+    const TextBlock* outBlk = findBlock(outSnap, "决定部署");
+    QVERIFY2(outBlk != nullptr, "输出应含修正后正文");
+    QCOMPARE(outBlk->textUtf8, std::string("研究，决定部署。"));
+    QVERIFY2(findBlock(outSnap, "，，") == nullptr, "输出不应再含重复标点");
 }
 
 QTEST_MAIN(TestExport)
