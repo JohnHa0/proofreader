@@ -1,0 +1,37 @@
+{
+  "package": "builtin-terminology",
+  "version": "1.0.0",
+  "terms": [
+    {
+      "id": "org.samr",
+      "canonical": "国家市场监督管理总局",
+      "notes": "2018 年国务院机构改革后设立",
+      "variants": [
+        {"name": "国家市场监督管理总局", "status": "current", "valid_from": "2018-04", "valid_to": ""},
+        {"name": "工商总局", "status": "historical", "valid_from": "1998-04", "valid_to": "2018-03"},
+        {"name": "国家工商总局", "status": "historical", "valid_from": "1998-04", "valid_to": "2018-03"},
+        {"name": "市监总局", "status": "abbreviation", "valid_from": "", "valid_to": ""}
+      ],
+      "protected": ["市场监管总局"]
+    },
+    {
+      "id": "org.pbc",
+      "canonical": "中国人民银行",
+      "notes": "",
+      "variants": [
+        {"name": "中国人民银行", "status": "current", "valid_from": "1948-12", "valid_to": ""},
+        {"name": "人民银行", "status": "abbreviation", "valid_from": "", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.nea",
+      "canonical": "国家能源局",
+      "notes": "2018 年改由国家发改委管理",
+      "variants": [
+        {"name": "国家能源局", "status": "current", "valid_from": "2013-03", "valid_to": ""}
+      ],
+      "protected": ["国家能源主管部门"]
+    }
+  ]
+}

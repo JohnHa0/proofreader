@@ -32,6 +32,11 @@ if(PROOF_WITH_HUNSPELL AND PkgConfig_FOUND)
   pkg_check_modules(HUNSPELL QUIET hunspell)
   if(HUNSPELL_FOUND)
     set(PROOF_HAVE_HUNSPELL TRUE)
+    # pkg_check_modules 不保证设置 <name>_PREFIX；从_INCLUDEDIR 推导安装前缀
+    if(NOT HUNSPELL_PREFIX AND HUNSPELL_INCLUDEDIR)
+      get_filename_component(_hsp "${HUNSPELL_INCLUDEDIR}" DIRECTORY)  # .../include
+      get_filename_component(HUNSPELL_PREFIX "${_hsp}" DIRECTORY)      # 安装前缀
+    endif()
   else()
     message(WARNING "Hunspell not found; build with PROOF_WITH_HUNSPELL=OFF to silence. English typo 功能缺失将在 doctor/报告中标明。")
   endif()
@@ -54,6 +59,14 @@ string(REPLACE "\n" "\\n" PROOF_BUILTIN_RULES_JSON "${PROOF_BUILTIN_RULES_JSON}"
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/generated/builtinRulesJson.inc
 "namespace proofreader::rules {\nconst char kBuiltInRulesJson[] = \"${PROOF_BUILTIN_RULES_JSON}\";\n}\n")
 
+# 内置专名词典嵌入（P2.3/T3）：同上，避免运行期依赖文件存在
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/terminology.json PROOF_BUILTIN_TERMS_JSON)
+string(REPLACE "\\" "\\\\" PROOF_BUILTIN_TERMS_JSON "${PROOF_BUILTIN_TERMS_JSON}")
+string(REPLACE "\"" "\\\"" PROOF_BUILTIN_TERMS_JSON "${PROOF_BUILTIN_TERMS_JSON}")
+string(REPLACE "\n" "\\n" PROOF_BUILTIN_TERMS_JSON "${PROOF_BUILTIN_TERMS_JSON}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/generated/builtinTerminologyJson.inc
+"namespace proofreader::rules {\nconst char kBuiltInTerminologyJson[] = \"${PROOF_BUILTIN_TERMS_JSON}\";\n}\n")
+
 add_library(proofreader-core STATIC
   src/common/unicode.cpp
   src/common/config.cpp
@@ -71,6 +84,11 @@ add_library(proofreader-core STATIC
   src/rules/r04SpaceWidth.cpp
   src/rules/r05DateExpression.cpp
   src/rules/r06HeadingNumber.cpp
+  src/rules/termDictionary.cpp
+  src/rules/r09Terminology.cpp
+  src/rules/hunspellEngine.cpp
+  src/rules/r10EnglishTypo.cpp
+  src/export/reportHtml.cpp
 )
 target_include_directories(proofreader-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -107,6 +125,11 @@ add_custom_command(TARGET proofreader-cli POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           ${CMAKE_CURRENT_SOURCE_DIR}/resources/rules/builtin_rules.json
           $<TARGET_FILE_DIR:proofreader-cli>/builtin_rules.json)
+# 专名词典随 CLI 分发（用户可用 --terminology 覆盖）
+add_custom_command(TARGET proofreader-cli POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/terminology.json
+          $<TARGET_FILE_DIR:proofreader-cli>/terminology.json)
 
 if(PROOF_BUILD_GUI)
   add_executable(proofreader-gui src/gui/main.cpp)
@@ -129,8 +152,19 @@ if(PROOF_BUILD_TESTS)
 
   # 规则引擎测试（P2）
   add_executable(proofreader-tests-rules tests/unit/test_rules.cpp)
-  target_compile_definitions(proofreader-tests-rules PRIVATE
-    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  set(PROOF_RULES_TEST_DEFS
+    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    PROOF_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  if(PROOF_HAVE_HUNSPELL)
+    # 测试用 Hunspell 词典目录（由 pkg-config 前缀推导；缺失时测试自动 QSKIP）
+    set(_hsp_dict_dir "${HUNSPELL_PREFIX}/share/hunspell")
+    if(NOT EXISTS "${_hsp_dict_dir}/en_US.aff" AND EXISTS "/usr/share/hunspell/en_US.aff")
+      set(_hsp_dict_dir "/usr/share/hunspell")
+    endif()
+    set(PROOF_RULES_TEST_DEFS ${PROOF_RULES_TEST_DEFS}
+      PROOF_TEST_HUNSPELL_DIR="${_hsp_dict_dir}")
+  endif()
+  target_compile_definitions(proofreader-tests-rules PRIVATE ${PROOF_RULES_TEST_DEFS})
   target_link_libraries(proofreader-tests-rules PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.rules COMMAND proofreader-tests-rules)
 endif()

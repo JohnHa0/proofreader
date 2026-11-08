@@ -131,6 +131,50 @@
       "effective_to": null,
       "autofix_safe": false,
       "enabled": true
+    },
+    {
+      "rule_id": "TERM.PROPER_NAME",
+      "version": "1.0.0",
+      "category": "terminology",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "term-proper-name",
+      "source_type": "product-rule",
+      "source_title": "专名词典关联提示（内部词典，非国标条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "SPELL.ENGLISH",
+      "version": "1.0.0",
+      "category": "spell",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "english-typo",
+      "source_type": "product-rule",
+      "source_title": "Hunspell 英文拼写候选建议（非国标条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
     }
   ]
 }

@@ -2,7 +2,7 @@
 
 - Stage: P2
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: 70263b9 (T1/P1)
+- Commit: 1786a4d (T2/P2)
 - Date: 2026-11-08
 - State: PASS
 
@@ -63,12 +63,41 @@
 - [x] P2.6 单测 unit.rules 28 槽位全部通过（加载器容错/去重排序/scope 过滤/
       R01–R06 正例与硬负例，含代理对码点定位、跨写法日期、序号回退重复）。
 
+### T3 / P2（本次）
+- [x] P2.7 专名词典 src/rules/termDictionary.{h,cpp}：JSON 词典加载（容错 + warnings）、
+      码点级 Aho-Corasick 多模式匹配（半开区间 [startCp,endCp)）、
+      同词条被更长匹配覆盖的短匹配抑制（“人民银行”⊂“中国人民银行”不重复提示）；
+      内置词典 resources/dictionaries/terminology.json（org.samr/org.pbc/org.nea，v1.0.0）
+      在 configure 期生成 builtinTerminologyJson.inc 内嵌，另随 CLI 目录分发可覆盖。
+- [x] P2.8 Hunspell 引擎 src/rules/hunspellEngine.{h,cpp}：PROOF_WITH_HUNSPELL 开关，
+      缺库/缺词典时优雅降级（isKnown=true，不崩溃）并给出不可用原因。
+- [x] P2.9 检测器 R09 TERM.PROPER_NAME（r09Terminology.cpp）：历史名称/简称 → 建议现规范名称，
+      现行规范名与保护词不提示；说明含规范使用期与“词典关联提示，非违规判定”。
+- [x] P2.10 检测器 R10 SPELL.ENGLISH（r10EnglishTypo.cpp）：纯英文词 Hunspell 候选建议，
+      UTF-16 码元偏移→码点映射；URL/路径 token/相邻数字/全大写/白名单/--user-dict 保护；
+      只产候选建议（suggestion=首选候选），不整段改写，safe_to_offer_apply=false。
+- [x] P2.11 内置规则包扩至 8 条（新增 TERM.PROPER_NAME / SPELL.ENGLISH）。
+- [x] P2.12 CLI：check 支持 --format html / --terminology / --dict-dir / --user-dict；
+      Hunspell 词典解析 --dict-dir > $PROOF_HUNSPELL_DIR > 可执行目录 > /usr/share/hunspell
+      （显式 --dict-dir 无效不静默回退）；缺词典 → warnings 报“R10 … 缺功能”，不崩溃。
+- [x] P2.13 HTML 报告 src/export/reportHtml.{h,cpp}：全文本转义（<>&"'）、无 <script>、
+      无外部资源、离线可打开；单测 htmlReportEscapesAll 断言注入片段全部被转义。
+- [x] P2.14 单测 unit.rules 扩至 40 槽位全部通过（词典加载/区间/抑制、R09 正负例、
+      R10 typo 检出 + 5 类保护、缺词典优雅降级、HTML 转义正负断言）。
+      en_US 词典实际取自 /usr/share/hunspell（conda 环境 share/hunspell 为空目录，
+      CMake/CLI 自动回退），R10 用例真实执行（0 skipped）。
+
 ## Build & Tests
 - Command: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON && cmake --build build/release --parallel 4 && ctest --test-dir build/release
-- Result: PASS (3/3 ctest：unit.basic、unit.document 16 槽位、unit.rules 28 槽位)
+- Result: PASS (3/3 ctest：unit.basic、unit.document 16 槽位、unit.rules 40 槽位，0 skipped)
 - CLI 冒烟: check 对 tests/fixtures 全部 .docx/.txt 输出合法 JSON（exit 0，0 issues/warnings）；
   broken_archive.docx → exit 1 + “读取失败: ZIP 归档损坏或无法读取”；
   构造样本“研究，，决定。…2026年13月1日…” → 2 issues（PUNCT.DUPLICATE、DATE.EXPRESSION）码点定位正确。
+- CLI 冒烟（T3）: 样本“原工商总局发布通知。\nThe teh quick brown fox.” → 2 issues
+  （TERM.PROPER_NAME [1,5) 工商总局→国家市场监督管理总局；SPELL.ENGLISH [15,18) teh→the，
+  候选 the/eh/teth）；--format html 输出转义完整、无 <script>、无外部资源；
+  --dict-dir /nonexistent → warnings“R10 英文拼写检查缺功能…”且 exit 0 不崩溃；
+  --user-dict 含 teh → R10 不误报；doctor 报告 hunspell built-in (enabled)。
 - Note: 构建依赖来自 conda 环境 `proofreader`（conda-forge：cmake 4.4.5 / ninja / qt 5.15 / libzip / hunspell 1.7.6）；
   需 export PKG_CONFIG_PATH=$CONDA_PREFIX/lib/pkgconfig。libzip 头/库为 0.11 时代 API（zip_open(int*)/
   zip_stat_index/zip_fopen_index），代码使用该 API（新版 libzip 仍导出，可移植）。
@@ -78,9 +107,10 @@
 - ARM64 D2000 runtime test: BLOCKED（无 aarch64/D2000 设备；本机仅 x86_64）
 - CSC 模型权重: BLOCKED（无官方权重包，P4/P5 只能做脚手架 + NullCscBackend）
 - 麒麟 glibc 兼容: BLOCKED（无麒麟系统，按最低 glibc 2.17 保守参数预留）
-- en_US Hunspell 词典: 待 T3 处理（conda 环境未带 hunspell-dicts，需下载 aff/dic）
+- en_US Hunspell 词典: 已解决 — conda 环境 share/hunspell 为空，回退使用系统 /usr/share/hunspell
+  （en_US.aff/dic 已存在），CMake 测试定义与 CLI 解析均已含回退路径；R10 用例真实执行。
 
 ## Next Actions
-1. T3/P2：Hunspell R09/R10（PROOF_WITH_HUNSPELL 开关，含 en_US aff/dic 获取）+ CLI HTML 导出
-2. T4/P2.4：一致性检查 R07/R08/R11/R12（可比主体守卫）
-3. T5/P3：Qt GUI 工作区
+1. T4/P2.4：一致性检查 R07/R08/R11/R12（实体/数字/日期抽取 + 可比主体守卫）
+2. T5/P3：Qt GUI 五区工作区 + ReviewService
+3. T6/P4：报告导出与 DOCX 安全副本写回事务

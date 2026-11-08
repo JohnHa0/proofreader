@@ -1,9 +1,12 @@
 #pragma once
-// R01–R06 检测器声明（implement.md §P2.2 第一期）
+// R01–R10 检测器声明（implement.md §P2.2）
 // 所有 span 均为块内 Unicode 码点半开区间 [startCp, endCp)。
 #include "proofreader/api/types.h"
 #include "common/unicode.h"
+#include "rules/hunspellEngine.h"
+#include "rules/termDictionary.h"
 #include <memory>
+#include <unordered_set>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -84,7 +87,37 @@ public:
                              const std::vector<TextBlock>& doc) const override;
 };
 
-// 构造全部内置检测器（R01–R06）。
+// R09 专名检查：词典命中只关联提示（历史名/简称 → 建议现规范名），不报错。
+class R09Terminology : public IRuleChecker {
+public:
+    explicit R09Terminology(TermDictionary dict);
+    std::string ruleId() const override { return "term-proper-name"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+
+private:
+    TermDictionary dict_;
+};
+
+// R10 英文 typo：Hunspell 词典 + 内置白名单 + 用户词典；缺功能时零问题、不崩溃。
+class R10EnglishTypo : public IRuleChecker {
+public:
+    explicit R10EnglishTypo(const HunspellEngine& engine, std::vector<std::string> userWords = {});
+    std::string ruleId() const override { return "english-typo"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+
+private:
+    const HunspellEngine& engine_;
+    std::unordered_set<std::string> userWords_; // 小写存储
+};
+
+// 构造全部内置检测器（R01–R06，无外部依赖）。
 std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors();
+
+// R09/R10 需要外部资源（词典/Hunspell），由调用方构造后单独注册。
+std::unique_ptr<IRuleChecker> makeTermDetector(TermDictionary dict);
+std::unique_ptr<IRuleChecker> makeEnglishTypoDetector(const HunspellEngine& engine,
+                                                      std::vector<std::string> userWords = {});
 
 }  // namespace proofreader::rules

@@ -1,10 +1,15 @@
 // 规则引擎单元测试（P2）：每条规则 ≥3 正例 + ≥3 困难负例 + 带引用语样例。
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QtTest/QtTest>
+#include "export/reportHtml.h"
 #include "rules/detectors.h"
+#include "rules/hunspellEngine.h"
 #include "rules/ruleEngine.h"
 #include "rules/ruleMetadata.h"
+#include "rules/termDictionary.h"
 
 using namespace proofreader;
 using namespace proofreader::rules;
@@ -31,6 +36,42 @@ std::vector<Issue> runRule(const std::vector<TextBlock>& blocks,
         if (is.sourceId == sourceId) out.push_back(std::move(is));
     return out;
 }
+
+// R09/R10 测试辅助（T3）
+QString testHunspellDir() {
+#ifdef PROOF_TEST_HUNSPELL_DIR
+    return QString::fromUtf8(PROOF_TEST_HUNSPELL_DIR);
+#else
+    return QString();
+#endif
+}
+std::vector<Issue> runTerm(const std::vector<TextBlock>& blocks,
+                           const TermDictionary& dict) {
+    const auto pack = loadRulePack(builtInRulesJson());
+    RuleEngine engine;
+    engine.registerDetector(makeTermDetector(dict));
+    engine.loadRules(pack);
+    std::vector<Issue> out;
+    for (auto is : engine.check(blocks, "docx"))
+        if (is.sourceId == "TERM.PROPER_NAME") out.push_back(std::move(is));
+    return out;
+}
+std::vector<Issue> runSpell(const std::vector<TextBlock>& blocks,
+                            const HunspellEngine& engine,
+                            const std::vector<std::string>& userWords = {}) {
+    const auto pack = loadRulePack(builtInRulesJson());
+    RuleEngine engine2;
+    engine2.registerDetector(makeEnglishTypoDetector(engine, userWords));
+    engine2.loadRules(pack);
+    std::vector<Issue> out;
+    for (auto is : engine2.check(blocks, "docx"))
+        if (is.sourceId == "SPELL.ENGLISH") out.push_back(std::move(is));
+    return out;
+}
+bool hasSubstr(const std::string& hay, const std::string& needle)
+{
+    return hay.find(needle) != std::string::npos;
+}
 }  // namespace
 
 class TestRules : public QObject {
@@ -39,7 +80,8 @@ private slots:
     // ---------- 规则包 ----------
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
-        QCOMPARE(pack.rules.size(), static_cast<size_t>(6));
+        // T3 后内置规则包共 8 条（R01–R06 + TERM.PROPER_NAME + SPELL.ENGLISH）
+        QCOMPARE(pack.rules.size(), static_cast<size_t>(8));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         for (const auto& r : pack.rules) {
             QCOMPARE(r.autofixSafe, false);
@@ -344,7 +386,7 @@ private slots:
             QJsonDocument::fromJson(builtInRulesJson()).object();
         QVERIFY(root.contains("package_version"));
         const auto rules = root["rules"].toArray();
-        QCOMPARE(rules.size(), 6);
+        QCOMPARE(rules.size(), 8);
         static const char* kRequired[] = {"rule_id", "version", "category",
                                           "severity", "document_types", "scope",
                                           "detector", "source_type", "enabled"};
@@ -352,6 +394,169 @@ private slots:
             const QJsonObject r = v.toObject();
             for (const char* k : kRequired) QVERIFY2(r.contains(k), k);
         }
+    }
+
+    // ---------- T3：专名词典（R09） ----------
+    void termDictLoadsBuiltIn() {
+        const auto dict = TermDictionary::load(builtInTerminologyJson());
+        QVERIFY(!dict.empty());
+        QCOMPARE(dict.version(), std::string("1.0.0"));
+        QCOMPARE(dict.warnings().size(), static_cast<size_t>(0));
+        QCOMPARE(dict.entryCount(), static_cast<size_t>(3));
+    }
+    void termDictLoadsRealFile() {
+        const QString p =
+            QString::fromUtf8(PROOF_TEST_SOURCE_DIR) +
+            "/resources/dictionaries/terminology.json";
+        QFile f(p);
+        QVERIFY2(f.open(QIODevice::ReadOnly), "terminology.json 应存在");
+        const auto dict = TermDictionary::load(f.readAll().toStdString());
+        QVERIFY(!dict.empty());
+        QCOMPARE(dict.entryCount(), static_cast<size_t>(3));
+    }
+    void termDictMatchSpans() {
+        const auto dict = TermDictionary::load(builtInTerminologyJson());
+        // “原工商总局发布”：工商总局 位于 cp [1,5)
+        auto m = dict.match("原工商总局发布");
+        QCOMPARE(m.size(), static_cast<size_t>(1));
+        QCOMPARE(m[0].startCp, 1u);
+        QCOMPARE(m[0].endCp, 5u);
+        // “人民银行”命中简称变体
+        auto m2 = dict.match("中国人民银行与人民银行");
+        QCOMPARE(m2.size(), static_cast<size_t>(2));
+        // 未命中文本
+        QVERIFY(dict.match("今天天气不错").empty());
+    }
+    void termDictToleratesBadJson() {
+        const auto dict = TermDictionary::load("这不是 JSON");
+        QVERIFY(dict.empty());
+        QVERIFY(!dict.warnings().empty());
+    }
+    void r09HistoricalWarning() {
+        const auto dict = TermDictionary::load(builtInTerminologyJson());
+        const auto out = runTerm({makeBlock("p1", "原工商总局于1998年成立")}, dict);
+        QCOMPARE(out.size(), static_cast<size_t>(1));
+        QCOMPARE(out[0].original, std::string("工商总局"));
+        QCOMPARE(out[0].suggestion, std::string("国家市场监督管理总局"));
+        QCOMPARE(out[0].severity, std::string("warning"));
+        QCOMPARE(out[0].anchor.span.startCp, 1u);
+        QCOMPARE(out[0].anchor.span.endCp, 5u);
+    }
+    void r09AbbreviationWarning() {
+        const auto dict = TermDictionary::load(builtInTerminologyJson());
+        const auto out = runTerm({makeBlock("p1", "人民银行今日发布公告")}, dict);
+        QCOMPARE(out.size(), static_cast<size_t>(1));
+        QCOMPARE(out[0].original, std::string("人民银行"));
+        QCOMPARE(out[0].suggestion, std::string("中国人民银行"));
+    }
+    void r09CanonicalAndProtectedClean() {
+        const auto dict = TermDictionary::load(builtInTerminologyJson());
+        // 现行规范名称 / 保护词不提示
+        QCOMPARE(
+            runTerm({makeBlock("p1", "国家市场监督管理总局发布")}, dict).size(),
+            static_cast<size_t>(0));
+        QCOMPARE(runTerm({makeBlock("p1", "市场监管总局发布")}, dict).size(),
+                 static_cast<size_t>(0));
+        QCOMPARE(runTerm({makeBlock("p1", "国家能源主管部门应当履行")}, dict).size(),
+                 static_cast<size_t>(0));
+        // 词典未覆盖文本不提示
+        QCOMPARE(runTerm({makeBlock("p1", "今天天气不错")}, dict).size(),
+                 static_cast<size_t>(0));
+    }
+
+    // ---------- T3：英文拼写（R10） ----------
+    void hunspellGracefulWhenMissing() {
+        HunspellEngine engine;
+        const bool ok =
+            engine.load("/nonexistent/en_US.aff", "/nonexistent/en_US.dic");
+        Q_UNUSED(ok);
+        QVERIFY(!engine.available());
+        QVERIFY(!engine.unavailableReason().empty());
+        // 缺功能 → 0 问题、不崩溃
+        const auto out = runSpell({makeBlock("p1", "This is teh test")}, engine);
+        QCOMPARE(out.size(), static_cast<size_t>(0));
+    }
+    void r10TypoDetected() {
+        const QString dir = testHunspellDir();
+        if (dir.isEmpty() || !QFileInfo::exists(dir + "/en_US.aff") ||
+            !QFileInfo::exists(dir + "/en_US.dic")) {
+            QSKIP("本机无 en_US Hunspell 词典，R10 检测类用例跳过（缺功能不伪装通过）");
+        }
+        HunspellEngine engine;
+        QVERIFY(engine.load((dir + "/en_US.aff").toStdString(),
+                            (dir + "/en_US.dic").toStdString()));
+        const auto out = runSpell({makeBlock("p1", "This is teh quick brown fox")},
+                                  engine);
+        QCOMPARE(out.size(), static_cast<size_t>(1));
+        QCOMPARE(out[0].original, std::string("teh"));
+        QCOMPARE(out[0].suggestion, std::string("the"));
+        // 中英混排：码点定位（“错误 ” 占 3 个码点），不能按字节偏移
+        const auto out2 = runSpell({makeBlock("p1", "错误 teh 拼写")}, engine);
+        QCOMPARE(out2.size(), static_cast<size_t>(1));
+        QCOMPARE(out2[0].original, std::string("teh"));
+        QCOMPARE(out2[0].anchor.span.startCp, 3u);
+        QCOMPARE(out2[0].anchor.span.endCp, 6u);
+    }
+    void r10Protections() {
+        const QString dir = testHunspellDir();
+        if (dir.isEmpty() || !QFileInfo::exists(dir + "/en_US.aff") ||
+            !QFileInfo::exists(dir + "/en_US.dic")) {
+            QSKIP("本机无 en_US Hunspell 词典，R10 检测类用例跳过（缺功能不伪装通过）");
+        }
+        HunspellEngine engine;
+        QVERIFY(engine.load((dir + "/en_US.aff").toStdString(),
+                            (dir + "/en_US.dic").toStdString()));
+        // URL 保护
+        QCOMPARE(
+            runSpell({makeBlock("p1", "详见 https://example.com/teh 链接")}, engine)
+                .size(),
+            static_cast<size_t>(0));
+        // 路径 token 保护
+        QCOMPARE(runSpell({makeBlock("p1", "文件位于 C:\\data\\teh 目录")}, engine)
+                     .size(),
+                 static_cast<size_t>(0));
+        // 相邻数字（混合编号）保护
+        QCOMPARE(runSpell({makeBlock("p1", "对照 v2 版本")}, engine).size(),
+                 static_cast<size_t>(0));
+        // 全大写缩写保护
+        QCOMPARE(runSpell({makeBlock("p1", "TEH is a protected acronym")}, engine)
+                     .size(),
+                 static_cast<size_t>(0));
+        // 内置白名单 + 用户词典
+        QCOMPARE(
+            runSpell({makeBlock("p1", "Use JSON and UTF8 here")}, engine).size(),
+            static_cast<size_t>(0));
+        QCOMPARE(runSpell({makeBlock("p1", "This is teh quick")}, engine, {"teh"})
+                     .size(),
+                 static_cast<size_t>(0));
+    }
+
+    // ---------- T3：HTML 导出 ----------
+    void htmlEscape() {
+        QCOMPARE(proofreader::exporter::escapeHtml("<b>&\"'"),
+                 std::string("&lt;b&gt;&amp;&quot;&#39;"));
+        QCOMPARE(proofreader::exporter::escapeHtml("普通文本"),
+                 std::string("普通文本"));
+    }
+    void htmlReportEscapesAll() {
+        Issue bad;
+        bad.id = "x#p1#0";
+        bad.category = "spell";
+        bad.severity = "warning";
+        bad.anchor.blockId = "p1";
+        bad.anchor.span = Span{0, 3};
+        bad.original = "<script>alert(1)</script>";
+        bad.suggestion = "&amp; 候选";
+        bad.explanation = "含 \"引号\" 与 <尖括号>";
+        const std::string html = proofreader::exporter::renderHtmlReport(
+            "a<b>.docx", "docx", "rules", {"警告 <x>"}, {bad});
+        QVERIFY(!html.empty());
+        QVERIFY(!hasSubstr(html, "<script>"));
+        QVERIFY(hasSubstr(html, "&lt;script&gt;"));
+        QVERIFY(!hasSubstr(html, "<b>.docx"));
+        QVERIFY(hasSubstr(html, "&lt;b&gt;.docx"));
+        QVERIFY(!hasSubstr(html, "警告 <x>"));
+        QVERIFY(hasSubstr(html, "警告 &lt;x&gt;"));
     }
 };
 
