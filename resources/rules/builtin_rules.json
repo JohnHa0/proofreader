@@ -1,0 +1,136 @@
+{
+  "package": "builtin",
+  "package_version": "1.0.0",
+  "rules": [
+    {
+      "rule_id": "PUNCT.DUPLICATE",
+      "version": "1.0.0",
+      "category": "punctuation",
+      "severity": "error",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "duplicate-punct",
+      "source_type": "product-rule",
+      "source_title": "内部启发式规则（参考 GB/T 15834—2011 方向，未核验具体条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "PUNCT.PAIRED",
+      "version": "1.0.0",
+      "category": "punctuation",
+      "severity": "error",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "paired-symbols",
+      "source_type": "product-rule",
+      "source_title": "内部启发式规则（参考 GB/T 15834—2011 方向，未核验具体条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "WORD.REPEATED",
+      "version": "1.0.0",
+      "category": "word",
+      "severity": "error",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "repeated-words",
+      "source_type": "product-rule",
+      "source_title": "内部启发式规则（重复字词提示，未核验国标条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "FORMAT.SPACE_WIDTH",
+      "version": "1.0.0",
+      "category": "format",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "space-width",
+      "source_type": "product-rule",
+      "source_title": "内部启发式规则（空白与全半角提示，未核验国标条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "DATE.EXPRESSION",
+      "version": "1.0.0",
+      "category": "date",
+      "severity": "error",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "date-expression",
+      "source_type": "product-rule",
+      "source_title": "内部启发式规则（日期有效性提示，未核验国标条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "HEAD.NUMBERING",
+      "version": "1.0.0",
+      "category": "structure",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body"
+      ],
+      "detector": "heading-number",
+      "source_type": "product-rule",
+      "source_title": "内部启发式规则（标题编号连续性提示，未核验国标条款）",
+      "source_clause": "",
+      "effective_from": "2026-11-07",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    }
+  ]
+}

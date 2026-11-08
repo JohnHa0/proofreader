@@ -44,6 +44,16 @@ pkg_check_modules(LIBZIP REQUIRED libzip)
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d")
 configure_file(include/proofreader/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/proofreader/version.h @ONLY)
 
+# 内置规则包嵌入（P2.1）：把 JSON 生成为 C++ 字符串常量，保证离线可用
+# 注：不用 raw string —— 本机 g++-13 对带定界符的 raw string 有扫描缺陷（R"del(x)"del 误报
+# unterminated），故改用普通字符串 + C 转义。顺序：先反斜杠、再引号、最后换行。
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/resources/rules/builtin_rules.json PROOF_BUILTIN_RULES_JSON)
+string(REPLACE "\\" "\\\\" PROOF_BUILTIN_RULES_JSON "${PROOF_BUILTIN_RULES_JSON}")
+string(REPLACE "\"" "\\\"" PROOF_BUILTIN_RULES_JSON "${PROOF_BUILTIN_RULES_JSON}")
+string(REPLACE "\n" "\\n" PROOF_BUILTIN_RULES_JSON "${PROOF_BUILTIN_RULES_JSON}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/generated/builtinRulesJson.inc
+"namespace proofreader::rules {\nconst char kBuiltInRulesJson[] = \"${PROOF_BUILTIN_RULES_JSON}\";\n}\n")
+
 add_library(proofreader-core STATIC
   src/common/unicode.cpp
   src/common/config.cpp
@@ -52,6 +62,15 @@ add_library(proofreader-core STATIC
   src/document/txtReader.cpp
   src/document/docxReader.cpp
   src/document/documentReader.cpp
+  src/rules/ruleLoader.cpp
+  src/rules/ruleEngine.cpp
+  src/rules/detectors.cpp
+  src/rules/r01DuplicatePunct.cpp
+  src/rules/r02PairedSymbols.cpp
+  src/rules/r03RepeatedWords.cpp
+  src/rules/r04SpaceWidth.cpp
+  src/rules/r05DateExpression.cpp
+  src/rules/r06HeadingNumber.cpp
 )
 target_include_directories(proofreader-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -83,6 +102,11 @@ endif()
 
 add_executable(proofreader-cli src/cli/main.cpp)
 target_link_libraries(proofreader-cli PRIVATE proofreader-core)
+# 规则包随 CLI 分发（用户可用 --rules 覆盖）
+add_custom_command(TARGET proofreader-cli POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${CMAKE_CURRENT_SOURCE_DIR}/resources/rules/builtin_rules.json
+          $<TARGET_FILE_DIR:proofreader-cli>/builtin_rules.json)
 
 if(PROOF_BUILD_GUI)
   add_executable(proofreader-gui src/gui/main.cpp)
@@ -102,4 +126,11 @@ if(PROOF_BUILD_TESTS)
     PROOF_TEST_SECURITY="${CMAKE_CURRENT_SOURCE_DIR}/tests/security")
   target_link_libraries(proofreader-tests-document PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.document COMMAND proofreader-tests-document)
+
+  # 规则引擎测试（P2）
+  add_executable(proofreader-tests-rules tests/unit/test_rules.cpp)
+  target_compile_definitions(proofreader-tests-rules PRIVATE
+    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  target_link_libraries(proofreader-tests-rules PRIVATE proofreader-core Qt5::Test)
+  add_test(NAME unit.rules COMMAND proofreader-tests-rules)
 endif()

@@ -1,0 +1,146 @@
+// R06 标题编号跳号：一级“一、”/二级“（一）”/三级“1.”。
+// 新一级重置二级三级；新二级重置三级。首条编号不要求为 1。
+// 仅识别块首编号，正文“一是…二是…”不视为标题。
+#include "detectors.h"
+#include <QString>
+#include <QRegularExpression>
+#include <string>
+
+namespace proofreader::rules {
+
+namespace {
+// 中文数字 1..999（一、九十九、一百、一百二十三）
+int parseCnNumber(const std::string& s) {
+    auto cpAt = [](const std::string& w, size_t i) -> uint32_t {
+        if (i >= w.size()) return UINT32_MAX;
+        const unsigned char b = (unsigned char)w[i];
+        if (b < 0xE0) return UINT32_MAX;
+        if (b < 0xF0)
+            return ((b & 0x0F) << 12) | (((unsigned char)w[i + 1] & 0x3F) << 6) |
+                   (((unsigned char)w[i + 2] & 0x3F));
+        return UINT32_MAX;
+    };
+    int total = 0, current = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        const uint32_t c = cpAt(s, i);
+        if (c == UINT32_MAX) break;
+        switch (c) {
+            case 0x4E00: current = current * 10 + 1; break;  // 一
+            case 0x4E8C: current = current * 10 + 2; break;  // 二
+            case 0x4E09: current = current * 10 + 3; break;  // 三
+            case 0x56DB: current = current * 10 + 4; break;  // 四
+            case 0x4E94: current = current * 10 + 5; break;  // 五
+            case 0x516D: current = current * 10 + 6; break;  // 六
+            case 0x4E03: current = current * 10 + 7; break;  // 七
+            case 0x516B: current = current * 10 + 8; break;  // 八
+            case 0x4E5D: current = current * 10 + 9; break;  // 九
+            case 0x5341:                            // 十
+                if (current == 0) current = 1;
+                total += current * 10;
+                current = 0;
+                break;
+            case 0x767E:                            // 百
+                if (current == 0) current = 1;
+                total += current * 100;
+                current = 0;
+                break;
+            default: return -1;
+        }
+        i += 3;
+    }
+    return total + current;
+}
+}  // namespace
+
+std::vector<Issue> R06HeadingNumber::check(const TextBlock& block,
+                                           const std::vector<TextBlock>& doc) const {
+    Q_UNUSED(block);
+    std::vector<Issue> out;
+    int lastNum[4] = {0, 0, 0, 0};  // 1..3 级上一编号
+    auto resetBelow = [&](int level) {
+        for (int l = level + 1; l <= 3; ++l) lastNum[l] = 0;
+    };
+    auto report = [&](const TextBlock& b, uint32_t s, uint32_t e,
+                      const std::string& msg) {
+        Issue it;
+        it.category = "structure";
+        it.severity = "warning";
+        it.anchor.span = {s, e};
+        it.original = blockSlice(b, s, e);
+        it.explanation = msg;
+        out.push_back(std::move(it));
+    };
+
+    // 检测器契约为“针对传入 block 报告”，但编号检查需要前文上下文：
+    // 这里顺序遍历文档到 block 为止，仅对本块产生的问题返回。
+    bool deeperSeen[4] = {false, false, false, false};  // 该级之后是否出现过更深层
+    for (const TextBlock& b : doc) {
+        const QString text = QString::fromUtf8(b.textUtf8.c_str());
+        auto toCp = [&](int u16Index) -> uint32_t {
+            uint32_t c = 0;
+            for (int k = 0; k < u16Index && k < text.size(); ++k) {
+                const uint16_t u = text.at(k).unicode();
+                if (u < 0xDC00 || u > 0xDFFF) ++c;
+            }
+            return c;
+        };
+
+        int level = 0;
+        uint32_t spanEnd = 0;
+        int num = -1;
+
+        if (const QRegularExpressionMatch m =
+                QRegularExpression(QStringLiteral("^[一二三四五六七八九十百]+、"))
+                    .match(text, 0);
+            m.hasMatch()) {
+            level = 1;
+            spanEnd = toCp(m.capturedEnd());
+            num = parseCnNumber(text.left(m.capturedEnd() - 1).toStdString());
+        } else if (const QRegularExpressionMatch m =
+                       QRegularExpression(QStringLiteral("^（[一二三四五六七八九十百]+）"))
+                           .match(text, 0);
+                   m.hasMatch()) {
+            level = 2;
+            spanEnd = toCp(m.capturedEnd());
+            num = parseCnNumber(text.mid(1, m.capturedEnd() - 2).toStdString());
+        } else if (const QRegularExpressionMatch m =
+                       QRegularExpression(QStringLiteral("^(\\d{1,3})[.、]"))
+                           .match(text, 0);
+                   m.hasMatch()) {
+            level = 3;
+            spanEnd = toCp(m.capturedEnd());
+            num = m.captured(1).toInt();
+        }
+        const bool isTarget = (b.id == block.id);
+        if (level == 0 || num <= 0) {
+            if (isTarget) break;
+            continue;
+        }
+
+        // 先读取“该级之后是否出现过更深层”（用于判定编号重复是否实为层级返回）
+        const bool repeatAfterDeeper = deeperSeen[level];
+        // 出现更深层标题 → 允许该层编号在返回时重复（如“二、”的子项后再见“二、”
+        // 视为层级回退而非硬错，保守处理）
+        for (int l = 1; l < level; ++l) deeperSeen[l] = true;
+        deeperSeen[level] = false;
+        resetBelow(level);
+        for (int l = level + 1; l <= 3; ++l) deeperSeen[l] = false;
+
+        if (isTarget && lastNum[level] > 0) {
+            if (num == lastNum[level] && !repeatAfterDeeper)
+                report(b, 0, spanEnd, "编号重复，请检查");
+            else if (num > lastNum[level] + 1)
+                report(b, 0, spanEnd,
+                       "编号跳号（前一个为第" + std::to_string(lastNum[level]) +
+                           "项），请检查");
+            else if (level == 2 && num < lastNum[level])
+                report(b, 0, spanEnd, "编号回退，请检查");
+        }
+        lastNum[level] = num;
+        if (isTarget) break;
+    }
+    return out;
+}
+
+}  // namespace proofreader::rules

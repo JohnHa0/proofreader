@@ -1,0 +1,110 @@
+// 规则引擎实现
+#include "ruleEngine.h"
+#include <algorithm>
+
+namespace proofreader::rules {
+
+namespace {
+int severityRank(const std::string& s) {
+    if (s == "error") return 3;
+    if (s == "warning") return 2;
+    if (s == "suggestion") return 1;
+    return 0;
+}
+}  // namespace
+
+std::vector<Issue> IssueAggregator::aggregate(std::vector<Issue> issues) {
+    // 1) 按文档块序稳定排序：块序由调用方保证（issues 已按块序产生），
+    //    这里按 (blockId 出现序不可知) → 使用插入序索引保持块序，再按 startCp。
+    std::vector<size_t> order(issues.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        const Issue& x = issues[a];
+        const Issue& y = issues[b];
+        if (x.anchor.blockId != y.anchor.blockId)
+            return x.anchor.blockId < y.anchor.blockId;
+        if (x.anchor.span.startCp != y.anchor.span.startCp)
+            return x.anchor.span.startCp < y.anchor.span.startCp;
+        return x.sourceId < y.sourceId;
+    });
+    std::vector<Issue> out;
+    out.reserve(issues.size());
+    for (size_t idx : order) {
+        Issue it = std::move(issues[idx]);
+        // 去重：同规则+同 span+同原文 → 保留最高 severity（跨块重复提示只留一条）
+        bool merged = false;
+        for (auto& prev : out) {
+            if (prev.sourceId == it.sourceId &&
+                prev.anchor.span.startCp == it.anchor.span.startCp &&
+                prev.anchor.span.endCp == it.anchor.span.endCp &&
+                prev.original == it.original) {
+                if (severityRank(it.severity) > severityRank(prev.severity))
+                    prev.severity = std::move(it.severity);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) out.push_back(std::move(it));
+    }
+    return out;
+}
+
+void RuleEngine::registerDetector(std::unique_ptr<IRuleChecker> det) {
+    const std::string id = det->ruleId();
+    if (detectors_.count(id)) {
+        warnings_.push_back("检测器重复注册，忽略：" + id);
+        return;
+    }
+    detectors_[id] = std::move(det);
+}
+
+void RuleEngine::loadRules(const RulePack& pack) {
+    for (const auto& w : pack.warnings) warnings_.push_back(w);
+    for (const auto& r : pack.rules) {
+        if (!detectors_.count(r.detector)) {
+            warnings_.push_back("规则 " + r.ruleId + " 无已注册检测器（detector=" +
+                                r.detector + "），跳过");
+            continue;
+        }
+        rules_.push_back(r);
+    }
+}
+
+std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
+                                     const std::string& docType,
+                                     const std::string& partHint) const {
+    std::vector<Issue> all;
+    for (const auto& rule : rules_) {
+        if (!rule.enabled) continue;
+        auto dit = detectors_.find(rule.detector);
+        if (dit == detectors_.end()) continue;
+        const IRuleChecker& det = *dit->second;
+        for (const auto& block : blocks) {
+            if (!rule.appliesToDocType(docType)) break;  // 文种不匹配：整规则跳过
+            if (!rule.appliesToScope(block.role)) continue;
+            for (Issue issue : det.check(block, blocks)) {
+                // 引擎统一补全可追溯元信息
+                issue.anchor.blockId = block.id;
+                issue.anchor.part = partHint;
+                if (issue.category.empty()) issue.category = rule.category;
+                if (issue.severity.empty()) issue.severity = rule.severity;
+                issue.sourceKind = "rule";
+                issue.sourceId = rule.ruleId;
+                issue.sourceVersion = rule.version;
+                if (rule.sourceTitle.empty() && rule.sourceClause.empty())
+                    issue.evidence = rule.sourceType;
+                else {
+                    issue.evidence = rule.sourceType + "：" + rule.sourceTitle;
+                    if (!rule.sourceClause.empty()) issue.evidence += " " + rule.sourceClause;
+                }
+                issue.safeToOfferApply = rule.autofixSafe;  // 默认 false
+                issue.id = rule.ruleId + "#" + block.id + "#" +
+                           std::to_string(issue.anchor.span.startCp);
+                all.push_back(std::move(issue));
+            }
+        }
+    }
+    return IssueAggregator::aggregate(std::move(all));
+}
+
+}  // namespace proofreader::rules

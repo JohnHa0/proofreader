@@ -56,7 +56,7 @@ public:
 
 class IRuleChecker {
 public:
-    virtual ~IRuleChecker() = 0;
+    virtual ~IRuleChecker() = default;
     virtual std::string ruleId() const = 0;
     virtual std::vector<Issue> check(const TextBlock& block,
                                      const std::vector<TextBlock>& doc) const = 0;
@@ -64,7 +64,7 @@ public:
 
 class IConsistencyChecker {
 public:
-    virtual ~IConsistencyChecker() = 0;
+    virtual ~IConsistencyChecker() = default;
     virtual std::string checkerId() const = 0;
     virtual std::vector<Issue> check(const std::vector<TextBlock>& doc) const = 0;
 };
