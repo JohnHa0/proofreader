@@ -76,6 +76,7 @@ std::string renderJsonReport(const ReportMeta& meta,
     j += "    \"unchecked_structures\": " +
          jsonStringArray(collectUncheckedStructures(snap)) + "\n";
     j += "  },\n";
+    j += "  \"warnings\": " + jsonStringArray(meta.warnings) + ",\n";
     j += "  \"issues\": [\n";
     for (size_t i = 0; i < issues.size(); ++i) {
         const Issue& iss = issues[i];
@@ -100,7 +101,8 @@ std::string renderJsonReport(const ReportMeta& meta,
         j += "      \"suggestion\": \"" + jsonEscape(iss.suggestion) + "\",\n";
         j += "      \"explanation\": \"" + jsonEscape(iss.explanation) + "\",\n";
         j += "      \"evidence\": \"" + jsonEscape(iss.evidence) + "\",\n";
-        j += "      \"review_state\": \"pending\",\n";
+        const auto state = meta.reviewStates.find(iss.id);
+        j += "      \"review_state\": \"" + jsonEscape(state == meta.reviewStates.end() ? "pending" : state->second) + "\",\n";
         j += "      \"apply_supported\": " +
              std::string(isApplySupported(snap, iss) ? "true" : "false") + "\n";
         j += "    }" + std::string(i + 1 < issues.size() ? "," : "") + "\n";

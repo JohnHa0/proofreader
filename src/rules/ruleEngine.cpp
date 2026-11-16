@@ -1,6 +1,8 @@
 // 规则引擎实现
 #include "ruleEngine.h"
 #include <algorithm>
+#include <map>
+#include <tuple>
 
 namespace proofreader::rules {
 
@@ -29,22 +31,22 @@ std::vector<Issue> IssueAggregator::aggregate(std::vector<Issue> issues) {
     });
     std::vector<Issue> out;
     out.reserve(issues.size());
+    using Key = std::tuple<std::string, std::string, std::string,
+                           uint32_t, uint32_t, std::string>;
+    std::map<Key, size_t> seen;
     for (size_t idx : order) {
         Issue it = std::move(issues[idx]);
-        // 去重：同规则+同 span+同原文 → 保留最高 severity（跨块重复提示只留一条）
-        bool merged = false;
-        for (auto& prev : out) {
-            if (prev.sourceId == it.sourceId &&
-                prev.anchor.span.startCp == it.anchor.span.startCp &&
-                prev.anchor.span.endCp == it.anchor.span.endCp &&
-                prev.original == it.original) {
-                if (severityRank(it.severity) > severityRank(prev.severity))
-                    prev.severity = std::move(it.severity);
-                merged = true;
-                break;
-            }
+        Key key{it.anchor.part, it.anchor.blockId, it.sourceId,
+                it.anchor.span.startCp, it.anchor.span.endCp, it.original};
+        const auto found = seen.find(key);
+        if (found != seen.end()) {
+            auto& prev = out[found->second];
+            if (severityRank(it.severity) > severityRank(prev.severity))
+                prev.severity = std::move(it.severity);
+        } else {
+            seen.emplace(std::move(key), out.size());
+            out.push_back(std::move(it));
         }
-        if (!merged) out.push_back(std::move(it));
     }
     return out;
 }
@@ -114,7 +116,14 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
         }
         ++ruleIdx;
     }
-    return IssueAggregator::aggregate(std::move(all));
+    auto result = IssueAggregator::aggregate(std::move(all));
+    std::map<std::string, size_t> blockOrder;
+    for (size_t i = 0; i < blocks.size(); ++i) blockOrder[blocks[i].id] = i;
+    std::stable_sort(result.begin(), result.end(), [&](const Issue& a, const Issue& b) {
+        return std::make_tuple(blockOrder.at(a.anchor.blockId), a.anchor.span.startCp, a.sourceId)
+             < std::make_tuple(blockOrder.at(b.anchor.blockId), b.anchor.span.startCp, b.sourceId);
+    });
+    return result;
 }
 
 }  // namespace proofreader::rules

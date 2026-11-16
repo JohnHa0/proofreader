@@ -77,6 +77,13 @@ bool hasSubstr(const std::string& hay, const std::string& needle)
 class TestRules : public QObject {
     Q_OBJECT
 private slots:
+    void repeatedIssuesAcrossBlocks() {
+        const auto issues = runRule({makeBlock("p2", "首段，，内容"),
+                                     makeBlock("p10", "首段，，内容")}, "PUNCT.DUPLICATE");
+        QCOMPARE(issues.size(), size_t(2));
+        QCOMPARE(issues[0].anchor.blockId, std::string("p2"));
+        QCOMPARE(issues[1].anchor.blockId, std::string("p10"));
+    }
     // ---------- 规则包 ----------
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
@@ -142,7 +149,7 @@ private slots:
     void engineDedupSort() {
         Issue a, b;
         a.sourceId = "X"; b.sourceId = "X";
-        a.anchor.blockId = "p2"; b.anchor.blockId = "p1";
+        a.anchor.blockId = "p1"; b.anchor.blockId = "p1";
         a.anchor.span = {3, 5}; b.anchor.span = {3, 5};
         a.original = "同"; b.original = "同";
         a.severity = "warning"; b.severity = "error";

@@ -218,6 +218,15 @@ if(PROOF_BUILD_TESTS)
   target_link_libraries(proofreader-tests-model PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.model COMMAND proofreader-tests-model)
 
+  if(PROOF_BUILD_GUI)
+    add_executable(proofreader-tests-gui tests/unit/test_gui.cpp src/gui/mainWindow.cpp)
+    target_compile_definitions(proofreader-tests-gui PRIVATE
+      PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    target_link_libraries(proofreader-tests-gui PRIVATE proofreader-core Qt5::Widgets Qt5::Test)
+    add_test(NAME integration.gui COMMAND proofreader-tests-gui)
+    set_tests_properties(integration.gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endif()
+
   # 推理纯函数测试（P5/T9）：句子分窗（重叠/码点映射）+ 增量缓存键
   # （ONNX 本体/线程调优/FP32·INT8 指标仍 BLOCKED，此处只测不依赖 ORT 的纯逻辑）
   add_executable(proofreader-tests-inference tests/unit/test_inference.cpp)

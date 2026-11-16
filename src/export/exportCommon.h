@@ -2,6 +2,7 @@
 // 导出层公共：报告头元数据 + SHA256 + 回写白名单判断（T6/P3）。
 // 完全离线：不访问网络、不上传内容、不埋点。
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -12,6 +13,8 @@ namespace proofreader::exporter {
 
 // 报告头元数据（issue-schema-v1 报告头必填项）。
 struct ReportMeta {
+    std::map<std::string, std::string> reviewStates; // issue_id → accepted/ignored/added_to_dict
+    std::vector<std::string> warnings;
     std::string sourcePath;         // 输入文件路径
     std::string fileSha256;         // 输入文件 SHA256（hex 小写）
     std::string kind;               // docx / txt

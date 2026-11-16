@@ -3,6 +3,7 @@
 //  (1) 工具栏  (2) 只读预览  (3) 可筛选问题列表  (4) 问题卡片  (5) 状态栏。
 // 全部经 ReviewService（工作线程）校审；worker 不触碰 QWidget；完全离线。
 #include "service/reviewService.h"
+#include "export/docxCopyWriter.h"
 
 #include <QMainWindow>
 #include <map>
@@ -24,6 +25,9 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    bool openDocument(const QString& path);
+    bool exportReport(const QString& path, QString& error) const;
+    exporter::WriteResult exportCopy(const QString& path) const;
 
 private slots:
     void onOpen();
@@ -42,6 +46,8 @@ private slots:
     void onReviewCancelled();
 
 private:
+    exporter::ReportMeta reportMeta() const;
+    void updateActions();
     void buildUi();
     void setBusy(bool busy);
     void populatePreview(const std::vector<TextBlock>& blocks);
@@ -67,6 +73,9 @@ private:
     QTreeWidget* issueTree_ = nullptr;
     QComboBox* sevFilter_ = nullptr;
     QComboBox* catFilter_ = nullptr;
+    QComboBox* stateFilter_ = nullptr;
+    QLineEdit* searchEdit_ = nullptr;
+    QLabel* noticeLabel_ = nullptr;
 
     QLineEdit* originalEdit_ = nullptr;
     QLineEdit* suggestionEdit_ = nullptr;
@@ -82,6 +91,9 @@ private:
     QLabel* statusElapsed_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
 
+    ReviewResult result_;
+    bool hasResult_ = false;
+    bool busy_ = false;
     QString filePath_;
     bool lastFullMode_ = false;
     std::vector<TextBlock> blocks_;

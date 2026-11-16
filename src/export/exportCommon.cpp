@@ -53,8 +53,11 @@ bool isApplySupported(const DocumentSnapshot& snap, const Issue& iss) {
 
 std::vector<std::string> collectUncheckedStructures(const DocumentSnapshot& snap) {
     std::vector<std::string> acc;
-    for (const auto& b : snap.blocks)
+    for (const auto& b : snap.blocks) {
         for (const auto& n : b.notes) acc.push_back(n);
+        if (b.role == "header" || b.role == "footer" || b.role == "footnote")
+            acc.push_back(b.role + "：已解析预览，内置规则未覆盖此范围");
+    }
     for (const auto& w : snap.warnings) acc.push_back(w);
     std::sort(acc.begin(), acc.end());
     acc.erase(std::unique(acc.begin(), acc.end()), acc.end());

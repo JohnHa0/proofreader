@@ -127,6 +127,11 @@ std::string renderHtmlReport(const ReportMeta& meta,
     h += metaRow("问题数", std::to_string(issues.size()));
     h += "</table>\n";
 
+    if (!meta.warnings.empty()) {
+        h += "<p>校审提示：</p><ul>";
+        for (const auto& w : meta.warnings) h += "<li>" + escapeHtml(w) + "</li>";
+        h += "</ul>";
+    }
     // 未检结构（保守提示）
     if (!meta.uncheckedStructures.empty()) {
         h += "<p class=\"warn\">以下结构未纳入自动检查（请人工复核）：</p>\n<ul>";
@@ -140,7 +145,7 @@ std::string renderHtmlReport(const ReportMeta& meta,
     } else {
         h += "<table>\n<thead>\n";
         h += "<tr><th>#</th><th>严重性</th><th>分类</th><th>位置</th><th>原文</th>"
-             "<th>建议</th><th>说明</th><th>可应用</th></tr>\n";
+             "<th>建议</th><th>说明</th><th>可应用</th><th>审阅状态</th></tr>\n";
         h += "</thead>\n<tbody>\n";
         int i = 1;
         for (const auto& iss : issues) {
@@ -155,6 +160,8 @@ std::string renderHtmlReport(const ReportMeta& meta,
             h += "<td>" + escapeHtml(iss.suggestion) + "</td>";
             h += "<td>" + escapeHtml(iss.explanation) + "</td>";
             h += "<td>" + (applyable ? std::string("是") : std::string("否")) + "</td>";
+            const auto state = meta.reviewStates.find(iss.id);
+            h += "<td>" + escapeHtml(state == meta.reviewStates.end() ? "pending" : state->second) + "</td>";
             h += "</tr>\n";
         }
         h += "</tbody>\n</table>\n";

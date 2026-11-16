@@ -15,6 +15,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <zip.h>
 
 #include "document/documentReader.h"
 #include "document/documentSnapshot.h"
@@ -73,6 +74,35 @@ private slots:
     void unmodifiedPartsIdentical();
     void copyRejectMacro();
     void ruleToApplyE2E();
+    void multiplePatchesInSingleRun() {
+        QTemporaryDir tmp;
+        const auto src = (tmp.path() + "/multi.docx").toStdString();
+        const std::string xml = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>甲，，乙，，丙，，</w:t></w:r></w:p></w:body></w:document>";
+        int err = 0;
+        auto* zip = zip_open(src.c_str(), ZIP_CREATE | ZIP_EXCL, &err);
+        QVERIFY(zip);
+        auto* data = zip_source_buffer(zip, xml.data(), xml.size(), 0);
+        QVERIFY(zip_file_add(zip, "word/document.xml", data, 0) >= 0);
+        QCOMPARE(zip_close(zip), 0);
+        DocumentSnapshot snap;
+        QVERIFY(loadSnap(src, snap));
+        rules::RuleEngine engine;
+        for (auto& d : rules::makeBuiltInDetectors()) engine.registerDetector(std::move(d));
+        engine.loadRules(rules::loadRulePack(rules::builtInRulesJson()));
+        std::vector<ApplyDecision> decisions;
+        for (const auto& i : engine.check(snap.blocks, "docx", "word/document.xml"))
+            if (i.safeToOfferApply) decisions.push_back({i, true});
+        QCOMPARE(decisions.size(), size_t(3));
+        const auto out = (tmp.path() + "/out.docx").toStdString();
+        const auto result = DocxCopyWriter::writeCopy(src, out, decisions, snap, {});
+        QVERIFY2(result.ok, result.error.c_str());
+        QCOMPARE(result.applied, 3);
+        QCOMPARE(result.skipped, 0);
+        DocumentSnapshot corrected;
+        QVERIFY(loadSnap(out, corrected));
+        QCOMPARE(corrected.blocks.front().textUtf8, std::string("甲，乙，丙，"));
+        QCOMPARE(result.sourceSha256Before, result.sourceSha256After);
+    }
 
 private:
     // 读取 fixture 到快照；失败则记录并返回空快照（后续断言会自然失败）。

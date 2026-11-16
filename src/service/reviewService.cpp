@@ -4,6 +4,7 @@
 #include "service/reviewService.h"
 
 #include "document/documentReader.h"
+#include "export/exportCommon.h"
 #include "inference/cscBackend.h"
 #include "rules/detectors.h"
 #include "rules/hunspellEngine.h"
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <memory>
 
 namespace proofreader {
 
@@ -83,6 +85,7 @@ void ReviewWorker::run() {
         return;
     }
 
+    const auto sourceHash = exporter::fileSha256Hex(path_.toStdString());
     DocumentReader reader;
     if (!reader.load(path_.toStdString())) {
         emit failed(QString::fromStdString(reader.lastError()));
@@ -97,6 +100,13 @@ void ReviewWorker::run() {
     }
 
     ReviewResult result;
+    result.sourceSha256 = sourceHash;
+    if (sourceHash.empty() || sourceHash != exporter::fileSha256Hex(path_.toStdString())) {
+        emit failed("文档在读取期间发生变化，请重新校审");
+        return;
+    }
+    result.snapshot = snap;
+    result.warnings = snap.warnings;
     result.file = path_.toStdString();
     result.kind = snap.kind;
     result.blocks = snap.blocks;
@@ -113,6 +123,7 @@ void ReviewWorker::run() {
         return;
     }
     const auto pack = rules::loadRulePack(rulesJson);
+    result.rulesPackVersion = pack.packageVersion;
 
     // 专名词典 + 用户词典 + Hunspell
     std::vector<std::string> resWarns;
@@ -128,9 +139,7 @@ void ReviewWorker::run() {
         resWarns.push_back(spellWarn);
     } else {
         const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
-        if (loaded)
-            resWarns.push_back(QString("Hunspell 英文词典已加载：%1").arg(affPath).toStdString());
-        else {
+        if (!loaded) {
             spellWarn = hunspell.unavailableReason();
             resWarns.push_back(spellWarn);
         }
@@ -152,12 +161,16 @@ void ReviewWorker::run() {
     // 规则校审（带进度 + 取消）
     emit progress(15, "规则校审中");
     rules::CheckObserver obs;
-    obs.onProgress = [this](int ruleIdx, int ruleTotal, int blockIdx, int blockTotal) {
+    int lastPercent = -1;
+    obs.onProgress = [this, &lastPercent](int ruleIdx, int ruleTotal, int blockIdx, int blockTotal) {
         const int totalUnits = std::max(1, ruleTotal) * std::max(1, blockTotal);
-        const int done = std::max(0, ruleIdx - 1) * std::max(1, blockTotal) + std::max(0, blockIdx);
+        const int done = std::max(0, ruleIdx) * std::max(1, blockTotal) + std::max(0, blockIdx);
         const int pct = 15 + static_cast<int>(
             (static_cast<long long>(done) * 80) / totalUnits);
-        emit progress(pct, "规则校审中");
+        if (pct != lastPercent) {
+            lastPercent = pct;
+            emit progress(pct, "规则校审中");
+        }
     };
     obs.shouldCancel = [this]() { return cancelled_(); };
 
@@ -211,8 +224,8 @@ ReviewService::~ReviewService() {
     if (thread_) {
         cancel();
         thread_->quit();
-        if (!thread_->wait(5000)) thread_->terminate();
-        thread_->deleteLater();
+        thread_->wait();
+        delete thread_;
         thread_ = nullptr;
     }
 }
@@ -235,7 +248,7 @@ void ReviewService::setUserDictPath(const QString& path) {
 
 bool ReviewService::addToUserDict(const QString& term) {
     const QString trimmed = term.trimmed();
-    if (trimmed.isEmpty()) return false;
+    if (trimmed.isEmpty() || trimmed.contains('\n') || trimmed.contains('\r') || trimmed.startsWith('#')) return false;
     const QString path = userDictPath_.isEmpty() ? defaultUserDictPath() : userDictPath_;
 
     // 幂等：已存在则不重复追加。
@@ -263,7 +276,8 @@ bool ReviewService::addToUserDict(const QString& term) {
         return false;
     }
     if (!f.open(QIODevice::Append | QIODevice::Text)) return false;
-    f.write((trimmed + "\n").toUtf8());
+    const auto bytes = (trimmed + "\n").toUtf8();
+    if (f.write(bytes) != bytes.size() || !f.flush()) return false;
     f.close();
 
     emit dictUpdated(path);
@@ -284,30 +298,30 @@ void ReviewService::startReview(const QString& path, bool fullMode) {
     QObject::connect(thread_, &QThread::started, worker_, &ReviewWorker::run);
     QObject::connect(worker_, &ReviewWorker::progress,
                      this, &ReviewService::progress);
-    QObject::connect(worker_, &ReviewWorker::finished,
-                     this, &ReviewService::reviewFinished);
-    QObject::connect(worker_, &ReviewWorker::failed,
-                     this, &ReviewService::reviewFailed);
-    QObject::connect(worker_, &ReviewWorker::cancelled,
-                     this, &ReviewService::reviewCancelled);
-
-    // 任一终态信号（完成/失败/取消）触发后，退出工作线程的事件循环。
-    const auto quitThread = [this]() { if (thread_) thread_->quit(); };
+    // Deliver the public terminal signal only after thread cleanup. A caller can
+    // immediately start the next review from its finished/failed/cancelled slot.
+    auto result = std::make_shared<ReviewResult>();
+    auto error = std::make_shared<QString>();
+    auto wasCancelled = std::make_shared<bool>(false);
+    QThread* t = thread_;
     QObject::connect(worker_, &ReviewWorker::finished, worker_,
-                     [quitThread](ReviewResult) { quitThread(); });
-    QObject::connect(worker_, &ReviewWorker::failed, worker_, quitThread);
-    QObject::connect(worker_, &ReviewWorker::cancelled, worker_, quitThread);
-
-    // 线程结束（run() 已返回、事件循环已退出）：直接删除 worker 与线程，复位 running_。
-    // 在 QThread::finished 后跨线程 delete 是 Qt 文档认可的安全用法。
-    QObject::connect(thread_, &QThread::finished, this,
-                     [this, w = worker_, t = thread_]() {
-                         running_ = false;
-                         delete w;
-                         delete t;
-                         worker_ = nullptr;
-                         thread_ = nullptr;
-                     });
+        [result, t](ReviewResult r) { *result = std::move(r); t->quit(); });
+    QObject::connect(worker_, &ReviewWorker::failed, worker_,
+        [error, t](const QString& e) { *error = e; t->quit(); });
+    QObject::connect(worker_, &ReviewWorker::cancelled, worker_,
+        [wasCancelled, t]() { *wasCancelled = true; t->quit(); });
+    QObject::connect(t, &QThread::finished, worker_, &QObject::deleteLater);
+    QObject::connect(t, &QThread::finished, this,
+        [this, t, result, error, wasCancelled]() {
+            t->wait();
+            running_ = false;
+            worker_ = nullptr;
+            thread_ = nullptr;
+            t->deleteLater();
+            if (*wasCancelled) emit reviewCancelled();
+            else if (!error->isEmpty()) emit reviewFailed(*error);
+            else emit reviewFinished(std::move(*result));
+        });
 
     running_ = true;
     thread_->start();

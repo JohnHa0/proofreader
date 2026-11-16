@@ -83,6 +83,20 @@ private slots:
     void longDocCompletes();
     void cancellationHonored();
     void userDictAddAndDedup();
+    void restartFromFinishedSlot() {
+        ReviewService svc;
+        int completed = 0;
+        connect(&svc, &ReviewService::reviewFinished, &svc, [&](const ReviewResult& r) {
+            QVERIFY(r.ok);
+            QVERIFY(!svc.isRunning());
+            QVERIFY(!r.snapshot.maps.empty());
+            QCOMPARE(r.sourceSha256.size(), size_t(64));
+            if (++completed < 3)
+                svc.startReview(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/simple.docx", false);
+        });
+        svc.startReview(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/simple.docx", false);
+        QTRY_COMPARE_WITH_TIMEOUT(completed, 3, 10000);
+    }
 };
 
 void TestService::reviewSimpleDocx() {
@@ -173,6 +187,8 @@ void TestService::userDictAddAndDedup() {
     QVERIFY(svc.addToUserDict("专有名词A"));
     QVERIFY(svc.addToUserDict("专有名词A"));  // 幂等：不重复写入
     QVERIFY(svc.addToUserDict("另一个词B"));
+    QVERIFY(!svc.addToUserDict("bad\nword"));
+    QVERIFY(!svc.addToUserDict("#comment"));
     QVERIFY(!svc.addToUserDict("   "));  // 空/纯空白不入词典
 
     QFile f(dict);

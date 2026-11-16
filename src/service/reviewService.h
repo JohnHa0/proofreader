@@ -4,6 +4,7 @@
 // 结果/进度/取消均经信号-槽（跨线程 QueuedConnection）传回主线程。
 // 完全离线；不修改原始文档。
 #include "proofreader/api/types.h"
+#include "document/documentSnapshot.h"
 
 #include <QObject>
 #include <QString>
@@ -18,6 +19,9 @@ namespace proofreader {
 
 // 校审产物（可跨线程按值传递，全为可拷贝类型）。
 struct ReviewResult {
+    DocumentSnapshot snapshot;
+    std::string sourceSha256;
+    std::string rulesPackVersion;
     bool ok = false;
     std::string error;      // 失败原因（ok=false 时）
     std::string file;

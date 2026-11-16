@@ -9,9 +9,11 @@
 #include <QString>
 #include <QXmlStreamReader>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <map>
+#include <tuple>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -347,7 +349,7 @@ WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
     bool hasDoc = false, hasMacro = false, hasSig = false, hasEncr = false;
     for (const auto& m : members) {
         if (m.name == "word/document.xml") hasDoc = true;
-        if (m.name == "vbaProject.bin") hasMacro = true;
+        if (m.name == "vbaProject.bin" || m.name == "word/vbaProject.bin") hasMacro = true;
         if (m.name.find("signature") != std::string::npos ||
             m.name.find("xmldsig") != std::string::npos)
             hasSig = true;
@@ -363,7 +365,12 @@ WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
     // 6) 应用 accepted 的 issue（逐条保守校验，失败则跳过）。
     std::map<std::string, std::string> newParts;
     int applied = 0, skipped = 0;
-    for (const auto& d : decisions) {
+    auto ordered = decisions;
+    std::stable_sort(ordered.begin(), ordered.end(), [](const ApplyDecision& a, const ApplyDecision& b) {
+        return std::make_tuple(a.issue.anchor.part, a.issue.anchor.blockId, a.issue.anchor.span.startCp)
+             > std::make_tuple(b.issue.anchor.part, b.issue.anchor.blockId, b.issue.anchor.span.startCp);
+    });
+    for (const auto& d : ordered) {
         if (!d.accepted) continue;
         const Issue& iss = d.issue;
         if (!isApplySupported(snap, iss)) { ++skipped; continue; }
