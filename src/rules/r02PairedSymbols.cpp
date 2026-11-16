@@ -39,10 +39,11 @@ const PairInfo* findPair(uint32_t cp, bool wantOpen) {
 std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
                                            const std::vector<TextBlock>&) const {
     std::vector<Issue> out;
-    const uint32_t n = blockCpCount(block);
+    const unicode::TextIndex index(block.textUtf8);
+    const uint32_t n = index.size();
     std::vector<std::pair<uint32_t, uint32_t>> stack;  // (openCp, cpIndex)
     for (uint32_t i = 0; i < n; ++i) {
-        const uint32_t c = blockCpAt(block, i);
+        const uint32_t c = index.at(i);
         if (const PairInfo* po = findPair(c, true)) {
             stack.emplace_back(po->open, i);
         } else if (const PairInfo* pc = findPair(c, false)) {
@@ -82,10 +83,10 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
                 if (!stack.empty()) {
                     const uint32_t topCp = stack.back().first;
                     it.explanation = "括号不匹配：最近的未闭合左括号为“" +
-                                     blockSlice(block, stack.back().second,
+                                     index.slice(stack.back().second,
                                                 stack.back().second + 1) +
                                      "”，此处出现“" +
-                                     blockSlice(block, i, i + 1) + "”";
+                                     index.slice(i, i + 1) + "”";
                     (void)topCp;
                     opener = it.explanation;
                 } else {
@@ -93,7 +94,7 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
                 }
             }
             it.anchor.span = {i, i + 1};
-            it.original = blockSlice(block, i, i + 1);
+            it.original = index.slice(i, i + 1);
             out.push_back(std::move(it));
         }
     }
@@ -105,7 +106,7 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
         it.category = "punctuation";
         it.severity = quote ? "suggestion" : "warning";
         it.anchor.span = {op.second, op.second + 1};
-        it.original = blockSlice(block, op.second, op.second + 1);
+        it.original = index.slice(op.second, op.second + 1);
         if (quote) {
             it.explanation = "左引号在本段内未闭合（若为跨段引用请忽略）";
             it.suggestion = "确认引用是否延续到下一段";

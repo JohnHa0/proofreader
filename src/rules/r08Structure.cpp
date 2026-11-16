@@ -6,6 +6,7 @@
 #include "consistency/consistency.h"
 #include <QRegularExpression>
 #include <QString>
+#include <algorithm>
 
 namespace proofreader::rules {
 
@@ -152,8 +153,8 @@ std::vector<Issue> R08OfficialStructure::check(
     Issue issue;
     issue.category = "structure";
     issue.severity = "warning";
-    issue.anchor.span = {0, cp};
-    issue.original = title.left(40).toStdString();
+    issue.anchor.span = {0, std::min<uint32_t>(40, cp)};
+    issue.original = blockSlice(block, 0, issue.anchor.span.endCp);
     issue.suggestion = hints.front();
     issue.explanation = QString::fromUtf8("文种“%1”缺少要素：%2，请人工核对"
                                           "（GB/T 9704-2012 方向，具体条款未核验）")

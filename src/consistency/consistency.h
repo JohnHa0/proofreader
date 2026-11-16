@@ -11,7 +11,7 @@
 
 namespace proofreader::consistency {
 
-// 将 UTF-16 下标映射为 codepoint 下标（含代理对的块也能正确换算）
+// 将 UTF-16 下标映射为 codepoint 下标，含代理对与段末边界，长度为 text.size()+1
 std::vector<uint32_t> buildUtf16ToCpMap(const QString& text);
 
 // 机构名类实体提及（以机构后缀为锚点的启发式，非 NER）

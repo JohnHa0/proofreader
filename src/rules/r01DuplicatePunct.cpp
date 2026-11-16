@@ -25,22 +25,25 @@ bool isQuote(uint32_t cp) {
 std::vector<Issue> R01DuplicatePunct::check(const TextBlock& block,
                                             const std::vector<TextBlock>&) const {
     std::vector<Issue> out;
-    const uint32_t n = blockCpCount(block);
+    const unicode::TextIndex index(block.textUtf8);
+    const uint32_t n = index.size();
     for (uint32_t i = 0; i + 1 < n; ++i) {
-        const uint32_t a = blockCpAt(block, i);
-        const uint32_t b = blockCpAt(block, i + 1);
+        const uint32_t a = index.at(i);
+        const uint32_t b = index.at(i + 1);
         if (a != b || !inCheckSet(a)) continue;
         if (a == 0x2026) continue;            // “……”省略号合法
         if (isQuote(a)) continue;             // 相邻引号（开闭相接）合法
         Issue it;
         it.category = "punctuation";
         it.severity = "error";
-        it.anchor.span = {i, i + 2};
-        it.original = blockSlice(block, i, i + 2);
-        it.suggestion = blockSlice(block, i, i + 1);
+        uint32_t end = i + 2;
+        while (end < n && index.at(end) == a) ++end;
+        it.anchor.span = {i, end};
+        it.original = index.slice(i, end);
+        it.suggestion = index.slice(i, i + 1);
         it.explanation = "同一标点连续重复，疑似多打一个";
         out.push_back(std::move(it));
-        ++i;  // 三连及以上只报第一处
+        i = end - 1; // 一个连续重复区间只产一条建议，副本一次修正
     }
     return out;
 }

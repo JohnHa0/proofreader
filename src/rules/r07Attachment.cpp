@@ -134,12 +134,18 @@ AttachmentScan scanAttachments(const std::vector<TextBlock>& doc) {
 
 }  // namespace
 
-std::vector<Issue> R07Attachment::check(const TextBlock& block,
-                                        const std::vector<TextBlock>& doc) const {
+std::vector<Issue> R07Attachment::check(const TextBlock& block, const std::vector<TextBlock>& doc) const {
+    std::vector<Issue> result;
+    auto all = checkDocument(doc);
+    for (auto& issue : *all)
+        if (issue.anchor.blockId == block.id) result.push_back(std::move(issue));
+    return result;
+}
+
+std::optional<std::vector<Issue>> R07Attachment::checkDocument(const std::vector<TextBlock>& doc) const {
     std::vector<Issue> out;
     const AttachmentScan scan = scanAttachments(doc);
     for (size_t i = 0; i < scan.refs.size(); ++i) {
-        if (scan.refs[i].first != block.id) continue;
         const uint32_t refNo = scan.refs[i].second;
         const uint32_t itemCount = static_cast<uint32_t>(scan.items.size());
         const bool missing =
@@ -148,6 +154,7 @@ std::vector<Issue> R07Attachment::check(const TextBlock& block,
         Issue issue;
         issue.category = "consistency";
         issue.severity = "warning";
+        issue.anchor.blockId = scan.refs[i].first;
         issue.anchor.span = {scan.refPos[i].second.first,
                             scan.refPos[i].second.second};
         issue.original = scan.refSpans[i].second;

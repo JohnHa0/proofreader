@@ -77,6 +77,27 @@ bool hasSubstr(const std::string& hay, const std::string& needle)
 class TestRules : public QObject {
     Q_OBJECT
 private slots:
+    void documentRulesPreserveAnchors() {
+        const auto blocks = std::vector<TextBlock>{
+            makeBlock("p1", "一、工作安排"), makeBlock("p2", "三、工作安排"),
+            makeBlock("p3", "详见附件2"), makeBlock("p4", "日期2026年13月1日")};
+        RuleEngine engine;
+        for (auto& d : makeBuiltInDetectors()) engine.registerDetector(std::move(d));
+        engine.loadRules(loadRulePack(builtInRulesJson()));
+        const auto issues = engine.check(blocks, "docx");
+        QVERIFY(issues.size() >= 3);
+        for (const auto& issue : issues) {
+            const auto b = std::find_if(blocks.begin(), blocks.end(), [&](const TextBlock& b) { return b.id == issue.anchor.blockId; });
+            QVERIFY(b != blocks.end());
+            QCOMPARE(QString::fromStdString(unicode::sliceCp(b->textUtf8, issue.anchor.span.startCp, issue.anchor.span.endCp)), QString::fromStdString(issue.original));
+        }
+    }
+    void punctuationRunIsFullyCorrected() {
+        const auto issues = runRule({makeBlock("p1", "甲，，，，乙")}, "PUNCT.DUPLICATE");
+        QCOMPARE(issues.size(), size_t(1));
+        QCOMPARE(issues[0].original, std::string("，，，，"));
+        QCOMPARE(issues[0].suggestion, std::string("，"));
+    }
     void repeatedIssuesAcrossBlocks() {
         const auto issues = runRule({makeBlock("p2", "首段，，内容"),
                                      makeBlock("p10", "首段，，内容")}, "PUNCT.DUPLICATE");

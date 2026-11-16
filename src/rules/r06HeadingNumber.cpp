@@ -53,9 +53,15 @@ int parseCnNumber(const std::string& s) {
 }
 }  // namespace
 
-std::vector<Issue> R06HeadingNumber::check(const TextBlock& block,
-                                           const std::vector<TextBlock>& doc) const {
-    Q_UNUSED(block);
+std::vector<Issue> R06HeadingNumber::check(const TextBlock& block, const std::vector<TextBlock>& doc) const {
+    std::vector<Issue> result;
+    auto all = checkDocument(doc);
+    for (auto& issue : *all)
+        if (issue.anchor.blockId == block.id) result.push_back(std::move(issue));
+    return result;
+}
+
+std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vector<TextBlock>& doc) const {
     std::vector<Issue> out;
     int lastNum[4] = {0, 0, 0, 0};  // 1..3 级上一编号
     auto resetBelow = [&](int level) {
@@ -66,14 +72,14 @@ std::vector<Issue> R06HeadingNumber::check(const TextBlock& block,
         Issue it;
         it.category = "structure";
         it.severity = "warning";
+        it.anchor.blockId = b.id;
         it.anchor.span = {s, e};
         it.original = blockSlice(b, s, e);
         it.explanation = msg;
         out.push_back(std::move(it));
     };
 
-    // 检测器契约为“针对传入 block 报告”，但编号检查需要前文上下文：
-    // 这里顺序遍历文档到 block 为止，仅对本块产生的问题返回。
+    // 单次按文档顺序遍历，复用各级编号状态。
     bool deeperSeen[4] = {false, false, false, false};  // 该级之后是否出现过更深层
     for (const TextBlock& b : doc) {
         const QString text = QString::fromUtf8(b.textUtf8.c_str());
@@ -112,9 +118,7 @@ std::vector<Issue> R06HeadingNumber::check(const TextBlock& block,
             spanEnd = toCp(m.capturedEnd());
             num = m.captured(1).toInt();
         }
-        const bool isTarget = (b.id == block.id);
         if (level == 0 || num <= 0) {
-            if (isTarget) break;
             continue;
         }
 
@@ -127,7 +131,7 @@ std::vector<Issue> R06HeadingNumber::check(const TextBlock& block,
         resetBelow(level);
         for (int l = level + 1; l <= 3; ++l) deeperSeen[l] = false;
 
-        if (isTarget && lastNum[level] > 0) {
+        if (lastNum[level] > 0) {
             if (num == lastNum[level] && !repeatAfterDeeper)
                 report(b, 0, spanEnd, "编号重复，请检查");
             else if (num > lastNum[level] + 1)
@@ -138,7 +142,6 @@ std::vector<Issue> R06HeadingNumber::check(const TextBlock& block,
                 report(b, 0, spanEnd, "编号回退，请检查");
         }
         lastNum[level] = num;
-        if (isTarget) break;
     }
     return out;
 }

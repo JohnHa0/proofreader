@@ -14,8 +14,15 @@ bool isPrefixName(const std::string& shorter, const std::string& longer) {
 }
 }  // namespace
 
-std::vector<Issue> R12NameConsistency::check(
-    const TextBlock& block, const std::vector<TextBlock>& doc) const {
+std::vector<Issue> R12NameConsistency::check(const TextBlock& block, const std::vector<TextBlock>& doc) const {
+    std::vector<Issue> result;
+    auto all = checkDocument(doc);
+    for (auto& issue : *all)
+        if (issue.anchor.blockId == block.id) result.push_back(std::move(issue));
+    return result;
+}
+
+std::optional<std::vector<Issue>> R12NameConsistency::checkDocument(const std::vector<TextBlock>& doc) const {
     std::vector<Issue> out;
     const auto mentions = consistency::extractOrgMentions(doc);
     // 各名称首次出现位置（按文档顺序）
@@ -30,7 +37,6 @@ std::vector<Issue> R12NameConsistency::check(
     std::set<std::string> reported;  // (块id|span|名称) 去重
     for (size_t i = 0; i < mentions.size(); ++i) {
         const auto& m = mentions[i];
-        if (m.blockId != block.id) continue;
         for (const auto& [other, firstIdx] : firstPos) {
             if (other == m.name) continue;
             const std::string* shorter = &m.name;
@@ -48,6 +54,7 @@ std::vector<Issue> R12NameConsistency::check(
             Issue issue;
             issue.category = "consistency";
             issue.severity = "suggestion";
+            issue.anchor.blockId = m.blockId;
             issue.anchor.span = {m.startCp, m.endCp};
             issue.original = m.name;
             issue.suggestion = "";

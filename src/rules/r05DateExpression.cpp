@@ -45,6 +45,7 @@ std::vector<uint32_t> buildUtf16ToCpMap(const QString& q) {
         map.push_back(cpIndex);
         ++cpIndex;
     }
+    map.push_back(cpIndex);
     return map;
 }
 
@@ -83,8 +84,15 @@ std::vector<DateOccurrence> collectDates(const QString& text) {
 }
 }  // namespace
 
-std::vector<Issue> R05DateExpression::check(const TextBlock& block,
-                                            const std::vector<TextBlock>& doc) const {
+std::vector<Issue> R05DateExpression::check(const TextBlock& block, const std::vector<TextBlock>& doc) const {
+    std::vector<Issue> result;
+    auto all = checkDocument(doc);
+    for (auto& issue : *all)
+        if (issue.anchor.blockId == block.id) result.push_back(std::move(issue));
+    return result;
+}
+
+std::optional<std::vector<Issue>> R05DateExpression::checkDocument(const std::vector<TextBlock>& doc) const {
     std::vector<Issue> out;
 
     // 全文档第一遍：记录每个 (年,月,日) 的首次出现形式
@@ -98,7 +106,7 @@ std::vector<Issue> R05DateExpression::check(const TextBlock& block,
         }
     }
     // 本块第二遍：有效性 + 跨写法
-    {
+    for (const auto& block : doc) {
         const QString text = QString::fromUtf8(block.textUtf8.c_str());
         for (const DateOccurrence& o : collectDates(text)) {
             std::string why;
@@ -113,6 +121,7 @@ std::vector<Issue> R05DateExpression::check(const TextBlock& block,
                 Issue issue;
                 issue.category = "date";
                 issue.severity = "error";
+                issue.anchor.blockId = block.id;
                 issue.anchor.span = {o.start, o.end};
                 issue.original = o.form;
                 issue.suggestion = "请核实该日期";
@@ -126,6 +135,7 @@ std::vector<Issue> R05DateExpression::check(const TextBlock& block,
                     Issue issue;
                     issue.category = "date";
                     issue.severity = "warning";
+                    issue.anchor.blockId = block.id;
                     issue.anchor.span = {o.start, o.end};
                     issue.original = o.form;
                     issue.suggestion = it->second;
@@ -153,6 +163,7 @@ std::vector<Issue> R05DateExpression::check(const TextBlock& block,
                 Issue issue;
                 issue.category = "date";
                 issue.severity = "error";
+                issue.anchor.blockId = block.id;
                 issue.anchor.span = {toCp(m.capturedStart()), toCp(m.capturedEnd())};
                 issue.original = m.captured().toStdString();
                 issue.suggestion = "请核实该日期";

@@ -6,6 +6,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSysInfo>
+#include <QElapsedTimer>
+#include <QSaveFile>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -345,6 +348,9 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         return 2;
     }
 
+    if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(file).canonicalFilePath()) {
+        std::fprintf(stderr, "输出路径不能与源文档相同\n"); return 2;
+    }
     RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict);
     if (!run.ok) {
         std::fprintf(stderr, "check: %s\n", run.error.c_str());
@@ -365,7 +371,8 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     meta.softwareVersion = PROOFREADER_VERSION;
     meta.platformArch = QSysInfo::currentCpuArchitecture().toStdString();
     meta.generatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
-    meta.checkScope = snap.kind;  // V1：全文正文
+    meta.warnings = run.warnings;
+    meta.checkScope = "正文/标题/表格文本（按各规则范围检查）";  // V1：全文正文
     meta.uncheckedStructures = exporter::collectUncheckedStructures(snap);
 
     std::string report;
@@ -421,6 +428,9 @@ static int cmdApply(const QStringList& rest, const QString& output,
                      "[--id <issue_id>]...\n");
         return 2;
     }
+    if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(file).canonicalFilePath()) {
+        std::fprintf(stderr, "输出路径不能与源文档相同\n"); return 2;
+    }
     RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict);
     if (!run.ok) {
         std::fprintf(stderr, "apply: %s\n", run.error.c_str());
@@ -461,6 +471,55 @@ static int cmdApply(const QStringList& rest, const QString& output,
     return srcUnchanged ? 0 : 1;
 }
 
+// Repeated end-to-end measurements, including parsing, dictionary setup and rules.
+static int cmdBench(const QStringList& rest, const QString& iterations,
+                    const QString& output, const QString& rulesPath,
+                    const QString& termsPath, const QString& dictDir, const QString& userDict) {
+    bool valid = false;
+    const int count = iterations.toInt(&valid);
+    if (rest.size() != 1 || !valid || count < 1 || count > 1000) {
+        std::fprintf(stderr, "usage: proofreader-cli bench <file> [--iterations 1..1000] [--output result.json]\n");
+        return 2;
+    }
+    if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(rest[0]).canonicalFilePath()) {
+        std::fprintf(stderr, "bench: 输出路径不能与源文档相同\n"); return 2;
+    }
+    std::vector<double> samples;
+    size_t issueCount = 0;
+    uint64_t chars = 0;
+    for (int i = 0; i < count; ++i) {
+        QElapsedTimer timer;
+        timer.start();
+        auto run = runRules(rest[0], rulesPath, termsPath, dictDir, userDict);
+        if (!run.ok) { std::fprintf(stderr, "bench: %s\n", run.error.c_str()); return 1; }
+        samples.push_back(timer.nsecsElapsed() / 1000000.0);
+        issueCount = run.issues.size();
+        if (i == 0) for (const auto& b : run.snap().blocks) chars += unicode::countCodePoints(b.textUtf8);
+    }
+    std::sort(samples.begin(), samples.end());
+    const auto percentile = [&](int p) { return samples[(count * p + 99) / 100 - 1]; };
+    QJsonObject report;
+    report["platform_arch"] = QSysInfo::currentCpuArchitecture();
+    report["software_version"] = PROOFREADER_VERSION;
+    report["document"] = rest[0];
+    report["iterations"] = count;
+    report["input_chars"] = static_cast<qint64>(chars);
+    report["issues_count"] = static_cast<qint64>(issueCount);
+    report["min_ms"] = samples.front();
+    report["p50_ms"] = percentile(50);
+    report["p95_ms"] = percentile(95);
+    report["measurement"] = "parse + resource initialization + rules; excludes process startup and report rendering";
+    const QByteArray bytes = QJsonDocument(report).toJson();
+    if (output.isEmpty()) std::fwrite(bytes.constData(), 1, bytes.size(), stdout);
+    else {
+        QSaveFile file(output);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+            std::fprintf(stderr, "bench: 无法写入结果\n"); return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName("proofreader");
@@ -489,6 +548,8 @@ int main(int argc, char** argv) {
     parser.addOption(dictDirOpt);
     parser.addOption(userDictOpt);
     parser.addOption(idOpt);
+    QCommandLineOption iterationsOpt("iterations", "bench: 重复次数（1..1000）", "count", "5");
+    parser.addOption(iterationsOpt);
     parser.addPositionalArgument("command", "doctor | inspect | check | apply | bench", "[command] [args...]");
     parser.process(app);
     if (parser.isSet(versionOpt)) {
@@ -509,10 +570,10 @@ int main(int argc, char** argv) {
         return cmdApply(args.mid(1), parser.value(outputOpt), parser.values(idOpt),
                         parser.value(rulesOpt), parser.value(termsOpt),
                         parser.value(dictDirOpt), parser.value(userDictOpt));
-    if (cmd == "bench") {
-        std::fprintf(stderr, "command 'bench' 将在后续阶段实现（当前 T2 阶段）\n");
-        return 2;
-    }
+    if (cmd == "bench")
+        return cmdBench(args.mid(1), parser.value(iterationsOpt), parser.value(outputOpt),
+                        parser.value(rulesOpt), parser.value(termsOpt),
+                        parser.value(dictDirOpt), parser.value(userDictOpt));
     std::fprintf(stderr, "unknown command: %s\n", cmd.c_str());
     return 2;
 }

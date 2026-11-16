@@ -75,6 +75,7 @@ public:
 // R05 日期表达（不同年度不硬判错；同一日期不同形式提示）
 class R05DateExpression : public IRuleChecker {
 public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
     std::string ruleId() const override { return "date-expression"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -83,6 +84,7 @@ public:
 // R06 标题编号跳号（章节作用域）
 class R06HeadingNumber : public IRuleChecker {
 public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
     std::string ruleId() const override { return "heading-number"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -116,6 +118,7 @@ private:
 // R07 附件引用一致性（T4，文档级：正文引用 vs 附件清单）
 class R07Attachment : public IRuleChecker {
 public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
     std::string ruleId() const override { return "attachment-reference"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -132,6 +135,7 @@ public:
 // R11 数字与单位一致性（T4，文档级：可比性护栏 + 口径归一）
 class R11NumericUnit : public IRuleChecker {
 public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
     std::string ruleId() const override { return "numeric-unit-consistency"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -140,6 +144,7 @@ public:
 // R12 名称使用一致性（T4，文档级：前缀名对提示，合法简称不算错）
 class R12NameConsistency : public IRuleChecker {
 public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
     std::string ruleId() const override { return "name-consistency"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;

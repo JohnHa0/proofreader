@@ -19,6 +19,18 @@ private slots:
         QCOMPARE(proofreader::unicode::codePointAt(s, 99), UINT32_MAX);
         QCOMPARE(proofreader::unicode::sliceCp(s, 1, 3), std::string("文测"));
     }
+    void indexedUnicodeMatchesReference() {
+        const std::string text = "A公文𠀀😀，。";
+        const proofreader::unicode::TextIndex index(text);
+        QCOMPARE(index.size(), proofreader::unicode::countCodePoints(text));
+        for (uint32_t i = 0; i <= index.size() + 1; ++i) {
+            QCOMPARE(index.at(i), proofreader::unicode::codePointAt(text, i));
+            for (uint32_t j = i; j <= index.size() + 1; ++j)
+                QCOMPARE(index.slice(i, j), proofreader::unicode::sliceCp(text, i, j));
+        }
+        const std::string empty;
+        QCOMPARE(proofreader::unicode::TextIndex(empty).size(), uint32_t(0));
+    }
     void chinesePunctuationRecognition() {
         // 全角逗号 U+FF0C 是码点边界起点；中文标点码点值应可被 codePointAt 读出
         std::string s = "a，b";

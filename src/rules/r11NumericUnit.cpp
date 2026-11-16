@@ -9,8 +9,15 @@
 
 namespace proofreader::rules {
 
-std::vector<Issue> R11NumericUnit::check(
-    const TextBlock& block, const std::vector<TextBlock>& doc) const {
+std::vector<Issue> R11NumericUnit::check(const TextBlock& block, const std::vector<TextBlock>& doc) const {
+    std::vector<Issue> result;
+    auto all = checkDocument(doc);
+    for (auto& issue : *all)
+        if (issue.anchor.blockId == block.id) result.push_back(std::move(issue));
+    return result;
+}
+
+std::optional<std::vector<Issue>> R11NumericUnit::checkDocument(const std::vector<TextBlock>& doc) const {
     std::vector<Issue> out;
     const auto facts = consistency::extractNumericFacts(doc);
     std::set<size_t> flagged;  // 第二次出现的事实索引（每个最多提示一次）
@@ -27,10 +34,11 @@ std::vector<Issue> R11NumericUnit::check(
                 continue;
             const double scale = a.value == 0.0 ? 1.0 : std::fabs(a.value);
             if (std::fabs(a.value - b.value) > 1e-9 * scale) {
-                if (b.blockId == block.id) {
+                {
                     Issue issue;
                     issue.category = "consistency";
                     issue.severity = "warning";
+                    issue.anchor.blockId = b.blockId;
                     issue.anchor.span = {b.startCp, b.endCp};
                     issue.original = b.surface + b.unit;
                     issue.suggestion = "";

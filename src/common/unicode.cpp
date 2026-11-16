@@ -1,5 +1,6 @@
 #include "common/unicode.h"
 #include <cstddef>
+#include <algorithm>
 namespace proofreader::unicode {
 
 static uint32_t decodeNext(const unsigned char*& p, const unsigned char* end, size_t* consumed) {
@@ -12,7 +13,7 @@ static uint32_t decodeNext(const unsigned char*& p, const unsigned char* end, si
     else if ((v & 0xF0) == 0xE0) { extra = 2; cp = v & 0x0F; }
     else if ((v & 0xF8) == 0xF0) { extra = 3; cp = v & 0x07; }
     else { ++p; *consumed = 1; return UINT32_MAX; }  // 非法字节按单字节跳过
-    if (p + extra > end) { ++p; *consumed = 1; return UINT32_MAX; }
+    if (static_cast<size_t>(end - p) < static_cast<size_t>(1 + extra)) { ++p; *consumed = 1; return UINT32_MAX; }
     for (int i = 0; i < extra; ++i) {
         if ((p[1 + i] & 0xC0) != 0x80) { ++p; *consumed = 1; return UINT32_MAX; }
         cp = (cp << 6) | (p[1 + i] & 0x3F);
@@ -20,6 +21,24 @@ static uint32_t decodeNext(const unsigned char*& p, const unsigned char* end, si
     p += 1 + extra;
     *consumed = static_cast<size_t>(1 + extra);
     return cp;
+}
+
+TextIndex::TextIndex(const std::string& text) : text_(text) {
+    const auto* base = reinterpret_cast<const unsigned char*>(text.data());
+    const auto* p = base;
+    const auto* end = base + text.size();
+    size_t consumed = 0;
+    while (p < end) {
+        offsets_.push_back(static_cast<size_t>(p - base));
+        points_.push_back(decodeNext(p, end, &consumed));
+    }
+    offsets_.push_back(text.size());
+}
+
+std::string TextIndex::slice(uint32_t start, uint32_t end) const {
+    const size_t s = offsets_[std::min<size_t>(start, points_.size())];
+    const size_t e = offsets_[std::min<size_t>(end, points_.size())];
+    return s > e ? std::string() : text_.substr(s, e - s);
 }
 
 uint32_t countCodePoints(const std::string& utf8) {

@@ -244,7 +244,8 @@ private slots:
             QString("A") + QChar(0xD834) + QChar(0xDC1E) + QString("B");
         QCOMPARE(s.size(), 4);
         const auto map = buildUtf16ToCpMap(s);
-        QCOMPARE(map.size(), static_cast<size_t>(4));
+        QCOMPARE(map.size(), static_cast<size_t>(5));
+        QCOMPARE(map[4], static_cast<uint32_t>(3)); // 段末半开区间边界
         QCOMPARE(map[0], static_cast<uint32_t>(0));
         QCOMPARE(map[1], static_cast<uint32_t>(1));
         QCOMPARE(map[2], static_cast<uint32_t>(1));  // 低代理项映射同码元

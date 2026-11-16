@@ -26,6 +26,7 @@ std::vector<uint32_t> buildUtf16ToCpMap(const QString& text) {
         map.push_back(cpIndex);
         ++cpIndex;
     }
+    map.push_back(cpIndex); // terminal boundary for matches ending at the paragraph end
     return map;
 }
 
@@ -53,7 +54,7 @@ std::string firstOrgInSentence(const QString& sentence) {
 // 指标：数字前紧邻的汉字串（≤8 字），剥离开头的系动词/副词尾巴
 std::string indicatorBeforeNumber(const QString& sentence, int u16Pos) {
     int i = u16Pos - 1;
-    while (i >= 0 && (sentence.at(i) == ' ' || sentence.at(i) == '　')) --i;
+    while (i >= 0 && (sentence.at(i) == ' ' || sentence.at(i) == QChar(0x3000))) --i;
     int end = i + 1;
     while (i >= 0 && isHanU16(sentence.at(i).unicode()) && end - i <= 8) --i;
     QString run = sentence.mid(i + 1, end - (i + 1));

@@ -189,6 +189,14 @@ if(PROOF_BUILD_TESTS)
   target_link_libraries(proofreader-tests-consistency PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.consistency COMMAND proofreader-tests-consistency)
 
+  add_executable(proofreader-tests-cli tests/unit/test_cli.cpp)
+  target_compile_definitions(proofreader-tests-cli PRIVATE
+    PROOF_TEST_CLI="$<TARGET_FILE:proofreader-cli>"
+    PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  target_link_libraries(proofreader-tests-cli PRIVATE Qt5::Core Qt5::Test)
+  add_dependencies(proofreader-tests-cli proofreader-cli)
+  add_test(NAME integration.cli COMMAND proofreader-tests-cli)
+
   # 服务层测试（P3/T5）：ReviewService 工作线程 + 用户词典
   add_executable(proofreader-tests-service tests/unit/test_service.cpp)
   set(PROOF_SERVICE_TEST_DEFS

@@ -85,15 +85,21 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
         auto dit = detectors_.find(rule.detector);
         if (dit == detectors_.end()) { ++ruleIdx; continue; }
         const IRuleChecker& det = *dit->second;
+        if (!rule.appliesToDocType(docType)) { ++ruleIdx; continue; }
+        if (obs.shouldCancel && obs.shouldCancel()) return {};
+        auto documentIssues = det.checkDocument(blocks);
+        std::map<std::string, std::vector<Issue>> byBlock;
+        if (documentIssues)
+            for (auto& issue : *documentIssues) byBlock[issue.anchor.blockId].push_back(std::move(issue));
         int blockIdx = 0;
         for (const auto& block : blocks) {
             if (obs.shouldCancel && obs.shouldCancel()) return {};  // 请求取消：尽快返回
             if (obs.onProgress)
                 obs.onProgress(ruleIdx, ruleTotal, blockIdx, blockTotal);
             ++blockIdx;
-            if (!rule.appliesToDocType(docType)) break;  // 文种不匹配：整规则跳过
             if (!rule.appliesToScope(block.role)) continue;
-            for (Issue issue : det.check(block, blocks)) {
+            auto detected = documentIssues ? std::move(byBlock[block.id]) : det.check(block, blocks);
+            for (Issue issue : detected) {
                 // 引擎统一补全可追溯元信息
                 issue.anchor.blockId = block.id;
                 issue.anchor.part = partHint;

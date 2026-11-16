@@ -8,11 +8,12 @@ namespace proofreader::rules {
 std::vector<Issue> R04SpaceWidth::check(const TextBlock& block,
                                         const std::vector<TextBlock>&) const {
     std::vector<Issue> out;
-    const uint32_t n = blockCpCount(block);
+    const unicode::TextIndex index(block.textUtf8);
+    const uint32_t n = index.size();
     const bool isTitle = block.role == "title";
 
     for (uint32_t i = 0; i < n; ++i) {
-        const uint32_t c = blockCpAt(block, i);
+        const uint32_t c = index.at(i);
 
         // (a) 段首/段尾空格
         if (c == 0x20 && (i == 0 || i + 1 == n)) {
@@ -28,14 +29,14 @@ std::vector<Issue> R04SpaceWidth::check(const TextBlock& block,
         }
 
         // (b) 连续多个空格
-        if (c == 0x20 && i + 1 < n && blockCpAt(block, i + 1) == 0x20) {
+        if (c == 0x20 && i + 1 < n && index.at(i + 1) == 0x20) {
             uint32_t j = i;
-            while (j < n && blockCpAt(block, j) == 0x20) ++j;
+            while (j < n && index.at(j) == 0x20) ++j;
             Issue it;
             it.category = "format";
             it.severity = "warning";
             it.anchor.span = {i, j};
-            it.original = blockSlice(block, i, j);
+            it.original = index.slice(i, j);
             it.suggestion = " ";
             it.explanation = "存在连续多个空格";
             out.push_back(std::move(it));
@@ -45,8 +46,8 @@ std::vector<Issue> R04SpaceWidth::check(const TextBlock& block,
 
         // (c) 汉字之间半角空格（两侧均为汉字；数字/字母相邻则保留）
         if (c == 0x20 && i > 0 && i + 1 < n) {
-            const uint32_t L = blockCpAt(block, i - 1);
-            const uint32_t R = blockCpAt(block, i + 1);
+            const uint32_t L = index.at(i - 1);
+            const uint32_t R = index.at(i + 1);
             if (isHan(L) && isHan(R)) {
                 Issue it;
                 it.category = "format";
@@ -75,8 +76,8 @@ std::vector<Issue> R04SpaceWidth::check(const TextBlock& block,
             default: break;
         }
         if (full != 0 && i > 0 && i + 1 < n) {
-            const uint32_t L = blockCpAt(block, i - 1);
-            const uint32_t R = blockCpAt(block, i + 1);
+            const uint32_t L = index.at(i - 1);
+            const uint32_t R = index.at(i + 1);
             if (isHan(L) && isHan(R)) {
                 Issue it;
                 it.category = "format";

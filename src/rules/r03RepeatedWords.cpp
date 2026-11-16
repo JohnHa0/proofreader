@@ -64,21 +64,22 @@ std::string utf8Of(uint32_t cp) {
 std::vector<Issue> R03RepeatedWords::check(const TextBlock& block,
                                            const std::vector<TextBlock>&) const {
     std::vector<Issue> out;
-    const uint32_t n = blockCpCount(block);
+    const unicode::TextIndex index(block.textUtf8);
+    const uint32_t n = index.size();
     uint32_t i = 0;
     while (i < n) {
         // 1) 双字词重复：[i,i+2) == [i+2,i+4)，且两字均为汉字
-        if (i + 4 <= n && isHan(blockCpAt(block, i)) &&
-            isHan(blockCpAt(block, i + 1)) &&
-            blockCpAt(block, i) == blockCpAt(block, i + 2) &&
-            blockCpAt(block, i + 1) == blockCpAt(block, i + 3)) {
-            const std::string unit = blockSlice(block, i, i + 2);
+        if (i + 4 <= n && isHan(index.at(i)) &&
+            isHan(index.at(i + 1)) &&
+            index.at(i) == index.at(i + 2) &&
+            index.at(i + 1) == index.at(i + 3)) {
+            const std::string unit = index.slice(i, i + 2);
             if (!inProtectAA(unit) && !inProtectVV(unit)) {
                 Issue it;
                 it.category = "word";
                 it.severity = "error";
                 it.anchor.span = {i, i + 4};
-                it.original = blockSlice(block, i, i + 4);
+                it.original = index.slice(i, i + 4);
                 it.suggestion = unit;
                 it.explanation = "词语“" + unit + "”连续重复";
                 out.push_back(std::move(it));
@@ -90,16 +91,16 @@ std::vector<Issue> R03RepeatedWords::check(const TextBlock& block,
         }
         // 2) 单字重复：仅功能词
         if (i + 1 < n) {
-            const uint32_t a = blockCpAt(block, i);
-            const uint32_t b = blockCpAt(block, i + 1);
+            const uint32_t a = index.at(i);
+            const uint32_t b = index.at(i + 1);
             if (a == b && isFunctionChar(a)) {
                 Issue it;
                 it.category = "word";
                 it.severity = "error";
                 it.anchor.span = {i, i + 2};
-                it.original = blockSlice(block, i, i + 2);
-                it.suggestion = blockSlice(block, i, i + 1);
-                it.explanation = "字词“" + blockSlice(block, i, i + 1) +
+                it.original = index.slice(i, i + 2);
+                it.suggestion = index.slice(i, i + 1);
+                it.explanation = "字词“" + index.slice(i, i + 1) +
                                  "”连续重复";
                 out.push_back(std::move(it));
                 i += 2;
