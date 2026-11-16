@@ -12,6 +12,20 @@ set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 
+# 可选运行库前缀：显式指定优先，其次使用已激活的 conda 环境。
+# 不改系统库；系统依赖齐全时无需设置。
+RUNTIME_PREFIX="${PROOF_RUNTIME_PREFIX:-${CONDA_PREFIX:-}}"
+if [ -n "$RUNTIME_PREFIX" ]; then
+  if [ ! -d "$RUNTIME_PREFIX/lib" ]; then
+    echo "ERROR: 运行库目录不存在：$RUNTIME_PREFIX/lib" >&2
+    exit 1
+  fi
+  export LD_LIBRARY_PATH="$RUNTIME_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  if [ -d "$RUNTIME_PREFIX/plugins/platforms" ]; then
+    export QT_QPA_PLATFORM_PLUGIN_PATH="$RUNTIME_PREFIX/plugins/platforms"
+  fi
+fi
+
 # 资源目录（规则包 / 专名词典）：优先包内 share/proofreader，其次随二进制
 RES_DATA="$ROOT/share/proofreader"
 if [ -f "$RES_DATA/rules/builtin_rules.json" ]; then

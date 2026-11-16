@@ -148,7 +148,7 @@ print(json.dumps({
     "mode": mode,
     "iterations": int(iters),
     "platform_arch": platform.machine(),
-    "generated_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "note": "x86_64 本机实测；ARM64 (飞腾 D2000) 无设备，标 BLOCKED",
 }, ensure_ascii=False, indent=2))
 PYEOF

@@ -1,0 +1,80 @@
+{
+  "date": "2026-11-16",
+  "platform": "x86_64 Ubuntu / Release Qt5",
+  "baseline_commit": "12ed4c7",
+  "process_wall_before": [
+    {
+      "chars": 3000,
+      "median_ms": 117.14,
+      "min_ms": 113.4,
+      "peak_rss_kb": 19568,
+      "issues": 0
+    },
+    {
+      "chars": 12000,
+      "median_ms": 1427.77,
+      "min_ms": 1394.34,
+      "peak_rss_kb": 19648,
+      "issues": 0
+    },
+    {
+      "chars": 50000,
+      "median_ms": 23640.15,
+      "min_ms": 23509.7,
+      "peak_rss_kb": 20040,
+      "issues": 0
+    }
+  ],
+  "process_wall_after": [
+    {
+      "chars": 3000,
+      "median_ms": 27.0,
+      "min_ms": 26.61,
+      "peak_rss_kb": 19284,
+      "issues": 0
+    },
+    {
+      "chars": 12000,
+      "median_ms": 33.63,
+      "min_ms": 28.32,
+      "peak_rss_kb": 19424,
+      "issues": 0
+    },
+    {
+      "chars": 50000,
+      "median_ms": 40.99,
+      "min_ms": 40.33,
+      "peak_rss_kb": 20016,
+      "issues": 0
+    }
+  ],
+  "many_paragraphs_before": {
+    "document": "build/audit/many-paragraphs.txt",
+    "input_chars": 32000,
+    "issues_count": 0,
+    "iterations": 1,
+    "measurement": "parse + resource initialization + rules; excludes process startup and report rendering",
+    "min_ms": 115025.84961,
+    "p50_ms": 115025.84961,
+    "p95_ms": 115025.84961,
+    "platform_arch": "x86_64",
+    "software_version": "0.1.0"
+  },
+  "many_paragraphs_after": {
+    "document": "build/audit/many-paragraphs.txt",
+    "input_chars": 32000,
+    "issues_count": 0,
+    "iterations": 3,
+    "measurement": "parse + resource initialization + rules; excludes process startup and report rendering",
+    "min_ms": 333.674436,
+    "p50_ms": 336.9893,
+    "p95_ms": 346.160287,
+    "platform_arch": "x86_64",
+    "software_version": "0.1.0"
+  },
+  "notes": [
+    "TXT 合成样本，无 gold 标注；不用于推断准确率",
+    "单段取3次进程级中位数，RSS为末轮峰值",
+    "多段优化前1次，优化后3次；CLI内部计时，排除启动和报告渲染"
+  ]
+}

@@ -1,9 +1,9 @@
 # Implementation Status
 
-- Stage: P0–P7（规则版 MVP + 模型接口/脚手架 + 推理纯函数 + 打包 + 最终验收）— **项目终态**
+- Stage: P0–P7（规则版 MVP + 模型接口/脚手架 + 推理纯函数 + 打包 + 最终验收）— 规则版基线，持续升级
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39 (actual output, see docs/system-profile-x86_64.txt)
-- Commit: T11/P7 最终验收（质量矩阵 + 基准 + 清单核对 + 发布物；本次，见 git log）
-- Date: 2026-11-08
+- Commit: 0.2.0 复核升级；本轮阶段提交见 git log，详细清单见 REVIEW_2026-11-16.md
+- Date: 2026-11-16
 - State: PASS（x86_64 规则版 MVP 交付完成；ARM64 D2000/麒麟、CSC 权重、ONNX Runtime 诚实 BLOCKED）
 
 ## Completed
@@ -47,7 +47,7 @@
       enabled），非法条目跳过并记 warning，不中断整体加载（容错 + 警告）。
 - [x] P2.2 规则引擎 src/rules/ruleEngine.{h,cpp}：检测器注册/按启用规则分发（每块一次调用，
       引擎统一盖章 anchor.blockId）、scope（doc_type/part）过滤、
-      去重键 sourceId+span+original、稳定排序（blockId, startCp, sourceId）。
+      去重键 part+blockId+sourceId+span+original、稳定排序（实际块序, startCp, sourceId）。
 - [x] P2.3 检测器 R01–R06（src/rules/r01*.cpp–r06*.cpp，统一接口 IRuleChecker）：
       R01 PUNCT.DUPLICATE 重复标点；R02 PUNCT.PAIRED 括号/引号配对与嵌套；
       R03 WORD.REPEATED 相邻重复字词（码点安全）；R04 FORMAT.SPACE_WIDTH 全/半角空格混排；
@@ -410,3 +410,12 @@
 - 验证：CTest 10/10 通过（新增 CLI 基准/参数错误/源路径保护、Unicode 索引、段末锚点回归）。
 - 同机 Release、3 次进程级中位数：3000 字 117.14→27.00 ms；12000 字 1427.77→33.63 ms；50000 字 23640.15→40.99 ms。干净合成 TXT；含启动，不能代表真实文档准确率。
 - 1000 段/32000 字：优化前单轮 115025.85 ms，优化后三轮 p50 336.99 ms（CLI 内计时，口径与上表不同）。
+
+
+## 2026-11-16 0.2.0 发布文档与本机产物（第三批）
+
+- 更新 README、使用手册、复核矩阵、架构、测试、性能原始汇总、已知限制与实施方案状态；明确配置模板、模型和平台尚未完成的边界。
+- 0.2.0 构建与 10/10 CTest 通过；新增可复现脚本 scripts/audit_bench.py。
+- 新包放 dist/release-0.2.0/，旧 dist 文件保留；生成 deb、tar.gz 和 SHA256SUMS。
+- 包解压后本机默认缺少 libzip.so.5；新增 PROOF_RUNTIME_PREFIX/CONDA_PREFIX 运行库入口，在匹配环境下 doctor/check 冒烟通过。该包未作干净系统安装验证。
+- Git 使用单次提交级作者 Codex <codex@localhost>，未修改全局身份配置。

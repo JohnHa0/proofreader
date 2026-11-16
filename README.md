@@ -6,6 +6,10 @@
 完整需求与实施计划见 [`implement.md`](implement.md)（任务书 V2.0）与
 [`实施方案.md`](实施方案.md)（任务分解 T0–T11）。
 
+## 当前版本：0.2.0
+
+本轮复核与升级见 [审查报告](docs/REVIEW_2026-11-16.md)，操作说明见 [使用手册](docs/USER_GUIDE.md)。
+
 ## 功能（分阶段交付）
 
 | 阶段 | 内容 |
@@ -52,8 +56,16 @@ ctest --test-dir build/release --output-on-failure
 ./build/release/proofreader-gui                   # Qt 工作台（T5 起提供完整 UI）
 ```
 
-> `bench` 子命令当前为占位（后续阶段实现）；规则版性能数据见
-> [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)（x86_64 实测；ARM/D2000 BLOCKED）。
+```bash
+# 内置基准：解析、资源初始化、规则总耗时（排除进程启动与报告渲染）
+./build/release/proofreader-cli bench path.docx --iterations 5 --output bench.json
+```
+
+GUI 支持 HTML/JSON 报告（含审阅状态）、已接受建议的 DOCX 副本导出、问题搜索与状态筛选。
+Ctrl+O 打开文档，F5 开始校审；TXT 支持报告导出，DOCX 支持符合单一普通文本节点条件的修订副本。
+规则覆盖正文/标题/表格文本；页眉、页脚、脚注可预览，内置规则暂不覆盖这些范围。
+
+性能对比与复现步骤见 [BENCHMARK.md](docs/BENCHMARK.md)。
 
 > 模型（CSC）当前为 `NullCscBackend`（无官方权重，BLOCKED），全面校审不产任何模型结果。
 > 详见 [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) 与 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)。

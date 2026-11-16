@@ -45,3 +45,12 @@ cli / gui (Qt Widgets)
 
 详见 implement.md §2（统一技术架构与依赖边界）、§4（P1 文档引擎与位置映射）、
 §6（P3 GUI / 安全接受与 DOCX 修改 / 报告格式，见 P3.2、P3.3）。
+
+
+## 0.2.0 更新（2026-11-16）
+
+- ReviewResult 携带完整 DocumentSnapshot、源 SHA256 与规则包版本，GUI 复用同一次校审快照导出；源文件变化时要求重新校审。
+- ReviewService 在工作线程退出、清理后才发布终态信号；进度每个百分比最多一次，避免大量排队事件。
+- IRuleChecker::checkDocument 可选返回全文问题；引擎按 blockId 分发并统一补齐元数据。R05/06/07/11/12 用一次全文计算，普通字符规则保持按块执行。
+- Unicode TextIndex 在每个字符检测器调用内持有码点和字节偏移索引，生命周期局限于当前块，无全局缓存失效问题。
+- 报告元数据附带 warnings 与 issue_id→review_state 映射；GUI 用 QSaveFile 保存报告，副本复用 DocxCopyWriter。

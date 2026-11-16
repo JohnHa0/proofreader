@@ -1,3 +1,26 @@
+# 0.2.0 性能复核（2026-11-16）
+
+同机 x86_64 / Release / Qt 5.15.15，基线为提交 `12ed4c7`（已修复功能，尚未优化热路径）。原始汇总见 [performance-2026-11-16.json](performance-2026-11-16.json)。
+
+| 合成 TXT 样本 | 优化前 | 优化后 | 口径 |
+|---|---:|---:|---|
+| 3000 字单段 | 117.14 ms | 27.00 ms | 3 次进程级中位数 |
+| 12000 字单段 | 1427.77 ms | 33.63 ms | 同上 |
+| 50000 字单段 | 23640.15 ms | 40.99 ms | 同上 |
+| 1000 段 / 32000 字 | 115025.85 ms | 336.99 ms | 前 1 次，后 3 次 p50；CLI 内计时 |
+
+单段三组末轮峰值 RSS 约 19–20 MB。数据均为干净合成文本（0 个问题），用于检查扩展趋势，不能代表真实公文质量、所有 DOCX 或极端错误密度的性能。多段样本消除了按块重复全文扫描；数值事实两两比较、超大问题列表仍可能成为更大规模输入的瓶颈。
+
+复现：`python3 scripts/audit_bench.py --cli build/release/proofreader-cli --output /tmp/bench.json`。
+内置 `proofreader-cli bench FILE --iterations 5` 输出 min/p50/p95，计入解析、词典初始化、规则，排除进程启动及报告渲染。
+`/usr/bin/time` 统计整个子进程墙钟时间，**包含启动**；与 CLI 内计时不可直接相减推定某一模块耗时。
+
+ARM/D2000、麒麟与模型性能仍待真机/权重，无外推指标。
+
+---
+
+以下为 0.1.0 历史记录（2026-11-08），不代表当前版本：
+
 # Benchmark 报告
 
 - 平台: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39, g++ 13.4.0, Qt 5.15.15（conda 环境 `proofreader`）
@@ -24,8 +47,7 @@
 **结论**: 3000 字规则校审全链路 < 0.15 s，**满足 P7.2 目标 ≤3 s**（余量充足）；
 规则版常驻内存 ≈21 MB，**满足目标 <300 MB**。
 
-> 说明: `/usr/bin/time` 只计子进程自身 wall（不含 fork/exec 启动），Python `perf_counter`
-> 计进程级 wall（含启动），两者差约 20 ms 即进程启动开销。均如实记录。
+> 历史统计纠正：`/usr/bin/time` 也包含子进程启动；两种测量的差异不能直接解释为启动开销。
 
 ---
 
@@ -82,5 +104,4 @@ build/release/proofreader-cli inspect  <doc3000.docx>   # 仅解析
 build/release/proofreader-cli check <doc3000.docx> --mode rules --format json   # 解析+规则
 ```
 
-> CLI 内置 `bench` 子命令当前为占位（`src/cli/main.cpp`），真实基准由 `scripts/bench.sh`
-> 驱动 `check` 完成；待 P7 有真机/模型后实现 CLI `bench` 并产出 P7.3 规格 CSV。
+> 0.2.0 已实现 CLI `bench`，见本文件顶部。ARM/模型规格 CSV 仍待相应环境。

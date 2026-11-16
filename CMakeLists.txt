@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(proofreader VERSION 0.1.0 LANGUAGES CXX)
+project(proofreader VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -270,6 +270,8 @@ install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/scan_deps.sh
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSES.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/PACKAGING.md
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/USER_GUIDE.md
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/KNOWN_LIMITATIONS.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
 
 # --- CPack -------------------------------------------------------------------
@@ -279,8 +281,7 @@ set(CPACK_PACKAGE_VENDOR "proofreader")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "离线公文 DOCX/TXT 校审工具（规则版）")
 set(CPACK_PACKAGE_DESCRIPTION
     "轻量级离线公文校审：DOCX/TXT 读取、内置规则包、字符级定位、JSON/HTML 报告、副本写回。")
-set(CPACK_PACKAGE_CONTACT "noreply@anthropic.com")
-set(CPACK_PACKAGE_HOMEPAGE_URL "https://example.invalid/proofreader")
+set(CPACK_PACKAGE_CONTACT "proofreader maintainers <proofreader@localhost>")
 
 # 主机架构（deb 用 amd64/arm64；便携包用 x86_64/aarch64）
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")

@@ -1,3 +1,18 @@
+# 0.2.0 复核验证（2026-11-16）
+
+最新验证以本节及 [复核报告](REVIEW_2026-11-16.md) 为准，下方原阶段验收记录保留为历史。
+
+- Release 构建；CTest 10/10 套件通过：基础、解析、规则、一致性、CLI 集成、服务、导出、模型接口、GUI 集成、分窗/缓存纯函数。
+- 新增回归：跨块同位置不漏报、真实块序、多个替换在同一 w:t 生效、连续重复标点一次修正、段末日期/附件锚点、代理对、完成回调连续重启、词典写入失败不记录成功。
+- GUI 自动化（Qt offscreen）：打开 DOCX→校审→选中重复标点→接受→导出 JSON/HTML→验证 accepted 与源 SHA256→导出副本→验证源未变与拒绝覆盖→打开新文件清除旧结果。
+- CLI 自动化：bench JSON 指标、迭代参数错误、输入不存在、结果写入、报告目标与源相同的保护。
+- 性能方法与原始汇总：BENCHMARK.md、performance-2026-11-16.json。
+- 发布验证：0.2.0 deb/tar.gz 生成成功，SHA256SUMS 已输出；解压后指定 PROOF_RUNTIME_PREFIX，doctor 和真实 fixture 的 check 成功。未指定匹配运行库时本机缺 libzip.so.5，已如实记录并补启动器前缀支持。未安装 deb。
+- 脚本验证：bench.sh 生成 3000 字 DOCX、两轮基准成功；损坏 ZIP 非零退出且不生成假性能结果。audit_bench.py 三轮复测：50000 字单段中位数 40.52 ms，多段 p50 335.79 ms。
+- GUI 原生显示效果、打印排版与麒麟/D2000 真机尚未验证；模型推理无权重，不能作准确率承诺。
+
+---
+
 # Test Report
 
 - Platform: x86_64 / Ubuntu 24.04.5 LTS, glibc 2.39（见 docs/system-profile-x86_64.txt）

@@ -1,3 +1,21 @@
+# 0.2.0 发布验证补充（2026-11-16）
+
+新版产物位于 `dist/release-0.2.0/`，附 SHA256SUMS、使用手册和已知限制。
+本机 CPack 可生成 deb 与 tar.gz；未在干净系统执行 deb 安装。
+
+本构建复用 conda 开发环境的运行库。tar.gz 不内置 Qt/libzip；本机未指定运行库前缀时，直接启动实测缺少 `libzip.so.5`。系统已安装 ABI 匹配的依赖时可直接运行；否则可使用现有环境：
+
+```bash
+PROOF_RUNTIME_PREFIX=/path/to/conda/envs/proofreader ./bin/proofreader-launch.sh doctor
+PROOF_RUNTIME_PREFIX=/path/to/conda/envs/proofreader ./bin/proofreader-launch.sh gui
+```
+
+启动器也识别已激活环境的 `CONDA_PREFIX`，仅为子进程设置库路径与对应 Qt 插件路径，不改系统库。该方式仍需用户预备匹配的离线运行库，不等同于自包含安装包。要正式部署麒麟/D2000，须在目标环境原生构建并完成安装、GUI 和动态依赖验收。
+
+---
+
+以下为原阶段打包说明：
+
 # proofreader 打包与部署手册（PACKAGING）
 
 > 版本: 0.1.0（规则版 MVP） · 平台: x86_64 已实测，aarch64/ARM64 BLOCKED

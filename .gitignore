@@ -7,3 +7,5 @@ __pycache__/
 *.pyc
 .claude/
 claude-lmstudio-qwen-upgrade-v3/
+
+dist/
