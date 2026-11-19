@@ -11,6 +11,8 @@
 
 class QAction;
 class QComboBox;
+class QDragEnterEvent;
+class QDropEvent;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -44,6 +46,10 @@ private slots:
     void onReviewFinished(const ReviewResult& result);
     void onReviewFailed(const QString& error);
     void onReviewCancelled();
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private:
     exporter::ReportMeta reportMeta() const;

@@ -49,6 +49,14 @@ static int cmdDoctor() {
 #else
     std::printf("  glibc        : n/a\n");
 #endif
+    {
+        AppConfig cfg = AppConfig::resolve();
+        std::printf("  limits       : input=%zuMB, unzipped=%zuMB, members=%zu, ratio=%.1f\n",
+                    cfg.maxInputBytes / (1024 * 1024),
+                    cfg.maxUnzippedBytes / (1024 * 1024),
+                    cfg.maxZipMembers,
+                    cfg.maxCompressionRatio);
+    }
 #ifdef PROOF_HAVE_HUNSPELL
     std::printf("  hunspell     : built-in (enabled)\n");
 #else
@@ -82,7 +90,8 @@ static int cmdInspect(const QStringList& rest, bool json) {
         std::fprintf(stderr, "usage: proofreader-cli inspect <file> [--json]\n");
         return 2;
     }
-    DocumentReader reader;
+    AppConfig cfg = AppConfig::resolve();
+    DocumentReader reader(cfg.securityLimits());
     if (!reader.load(file.toStdString())) {
         if (json) {
             QJsonObject o;
@@ -249,8 +258,10 @@ struct RulesRun {
 
 static RulesRun runRules(const QString& file, const QString& rulesPath,
                          const QString& termsPath, const QString& dictDir,
-                         const QString& userDict) {
+                         const QString& userDict, const QString& configPath = QString()) {
+    AppConfig cfg = AppConfig::resolve(configPath.toStdString());
     RulesRun run;
+    run.reader = DocumentReader(cfg.securityLimits());
     if (!run.reader.load(file.toStdString())) {
         run.error = "读取失败: " + run.reader.lastError();
         return run;
@@ -258,9 +269,13 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
     const DocumentSnapshot& snap = run.reader.snapshot();
 
     std::vector<std::string> resWarns;
-    const std::string rulesJson = rulesPath.isEmpty()
+    QString effectiveRules = rulesPath;
+    if (effectiveRules.isEmpty() && !cfg.rulesPath.empty())
+        effectiveRules = QString::fromStdString(cfg.rulesPath);
+
+    const std::string rulesJson = effectiveRules.isEmpty()
                                        ? resolveRulesJson("", resWarns)
-                                       : resolveRulesJson(rulesPath.toStdString(),
+                                       : resolveRulesJson(effectiveRules.toStdString(),
                                                           resWarns);
     if (rulesJson.empty()) {
         run.error = "无法加载规则包";
@@ -276,23 +291,31 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
     const std::string termsJson = resolveTerminologyJson(termsPath, resWarns);
     const auto termDict = TermDictionary::load(termsJson);
     for (const auto& w : termDict.warnings()) resWarns.push_back(w);
-    const std::vector<std::string> userWords = loadUserDict(userDict, resWarns);
+    
+    QString effectiveUserDict = userDict;
+    if (effectiveUserDict.isEmpty() && !cfg.userDictionaryPath.empty())
+        effectiveUserDict = QString::fromStdString(cfg.userDictionaryPath);
+    const std::vector<std::string> userWords = loadUserDict(effectiveUserDict, resWarns);
 
     HunspellEngine hunspell;
     QString affPath, dicPath;
     std::string spellWarn;
-    if (!resolveHunspellPaths(dictDir, affPath, dicPath, spellWarn)) {
-        resWarns.push_back(spellWarn);
-    } else {
-        const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
-        if (loaded)
-            resWarns.push_back(QString("Hunspell 英文词典已加载：%1")
-                                   .arg(affPath)
-                                   .toStdString());
-        else {
-            spellWarn = hunspell.unavailableReason();
+    if (cfg.hunspellEnabled) {
+        if (!resolveHunspellPaths(dictDir, affPath, dicPath, spellWarn)) {
             resWarns.push_back(spellWarn);
+        } else {
+            const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
+            if (loaded)
+                resWarns.push_back(QString("Hunspell 英文词典已加载：%1")
+                                       .arg(affPath)
+                                       .toStdString());
+            else {
+                spellWarn = hunspell.unavailableReason();
+                resWarns.push_back(spellWarn);
+            }
         }
+    } else {
+        resWarns.push_back("配置已显式关闭 Hunspell 英文拼写检测");
     }
 
     rules::RuleEngine engine;
@@ -305,7 +328,10 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
     for (const auto& w : engine.warnings()) run.warnings.push_back(w);
 
     const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
-    run.issues = engine.check(snap.blocks, snap.kind, partHint);
+    const std::string docType = (!cfg.docType.empty() && cfg.docType != "all")
+                                    ? cfg.docType
+                                    : snap.kind;
+    run.issues = engine.check(snap.blocks, docType, partHint);
     run.ok = true;
     return run;
 }
@@ -320,7 +346,8 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
 static int cmdCheck(const QStringList& rest, const QString& mode,
                     const QString& format, const QString& output,
                     const QString& rulesPath, const QString& termsPath,
-                    const QString& dictDir, const QString& userDict) {
+                    const QString& dictDir, const QString& userDict,
+                    const QString& configPath) {
     QString file;
     for (const QString& a : rest) {
         if (a.startsWith("-")) {
@@ -336,7 +363,8 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         std::fprintf(stderr,
                      "usage: proofreader-cli check <file> [--mode rules] "
                      "[--format json|html] [--output <path>] [--rules <path>] "
-                     "[--terminology <path>] [--dict-dir <path>] [--user-dict <path>]\n");
+                     "[--terminology <path>] [--dict-dir <path>] [--user-dict <path>] "
+                     "[--config <path>]\n");
         return 2;
     }
     if (mode != "rules") {
@@ -351,7 +379,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(file).canonicalFilePath()) {
         std::fprintf(stderr, "输出路径不能与源文档相同\n"); return 2;
     }
-    RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict);
+    RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict, configPath);
     if (!run.ok) {
         std::fprintf(stderr, "check: %s\n", run.error.c_str());
         for (const auto& w : run.warnings) std::fprintf(stderr, "  %s\n", w.c_str());
@@ -410,7 +438,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
 static int cmdApply(const QStringList& rest, const QString& output,
                     const QStringList& ids, const QString& rulesPath,
                     const QString& termsPath, const QString& dictDir,
-                    const QString& userDict) {
+                    const QString& userDict, const QString& configPath) {
     QString file;
     for (const QString& a : rest) {
         if (a.startsWith("-")) {
@@ -425,13 +453,13 @@ static int cmdApply(const QStringList& rest, const QString& output,
     if (file.isEmpty() || output.isEmpty()) {
         std::fprintf(stderr,
                      "usage: proofreader-cli apply <file> --output <new.docx> "
-                     "[--id <issue_id>]...\n");
+                     "[--id <issue_id>]... [--config <path>]\n");
         return 2;
     }
     if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(file).canonicalFilePath()) {
         std::fprintf(stderr, "输出路径不能与源文档相同\n"); return 2;
     }
-    RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict);
+    RulesRun run = runRules(file, rulesPath, termsPath, dictDir, userDict, configPath);
     if (!run.ok) {
         std::fprintf(stderr, "apply: %s\n", run.error.c_str());
         for (const auto& w : run.warnings) std::fprintf(stderr, "  %s\n", w.c_str());
@@ -453,9 +481,10 @@ static int cmdApply(const QStringList& rest, const QString& output,
         decisions.push_back(std::move(d));
     }
 
+    const AppConfig cfg = AppConfig::resolve(configPath.toStdString());
     const exporter::WriteResult r =
         exporter::DocxCopyWriter::writeCopy(file.toStdString(), output.toStdString(),
-                                            decisions, snap, SecurityLimits{});
+                                            decisions, snap, cfg.securityLimits());
     if (!r.ok) {
         std::fprintf(stderr, "apply 失败: %s\n", r.error.c_str());
         return 1;
@@ -474,7 +503,8 @@ static int cmdApply(const QStringList& rest, const QString& output,
 // Repeated end-to-end measurements, including parsing, dictionary setup and rules.
 static int cmdBench(const QStringList& rest, const QString& iterations,
                     const QString& output, const QString& rulesPath,
-                    const QString& termsPath, const QString& dictDir, const QString& userDict) {
+                    const QString& termsPath, const QString& dictDir, const QString& userDict,
+                    const QString& configPath) {
     bool valid = false;
     const int count = iterations.toInt(&valid);
     if (rest.size() != 1 || !valid || count < 1 || count > 1000) {
@@ -490,7 +520,7 @@ static int cmdBench(const QStringList& rest, const QString& iterations,
     for (int i = 0; i < count; ++i) {
         QElapsedTimer timer;
         timer.start();
-        auto run = runRules(rest[0], rulesPath, termsPath, dictDir, userDict);
+        auto run = runRules(rest[0], rulesPath, termsPath, dictDir, userDict, configPath);
         if (!run.ok) { std::fprintf(stderr, "bench: %s\n", run.error.c_str()); return 1; }
         samples.push_back(timer.nsecsElapsed() / 1000000.0);
         issueCount = run.issues.size();
@@ -540,6 +570,7 @@ int main(int argc, char** argv) {
     QCommandLineOption dictDirOpt("dict-dir", "check: Hunspell 词典目录", "path");
     QCommandLineOption userDictOpt("user-dict", "check: 用户词典文件路径", "path");
     QCommandLineOption idOpt("id", "apply: 仅接受匹配的 issue_id（可多次）", "issue_id");
+    QCommandLineOption configOpt("config", "配置文件路径", "path");
     parser.addOption(modeOpt);
     parser.addOption(formatOpt);
     parser.addOption(outputOpt);
@@ -548,6 +579,7 @@ int main(int argc, char** argv) {
     parser.addOption(dictDirOpt);
     parser.addOption(userDictOpt);
     parser.addOption(idOpt);
+    parser.addOption(configOpt);
     QCommandLineOption iterationsOpt("iterations", "bench: 重复次数（1..1000）", "count", "5");
     parser.addOption(iterationsOpt);
     parser.addPositionalArgument("command", "doctor | inspect | check | apply | bench", "[command] [args...]");
@@ -565,15 +597,17 @@ int main(int argc, char** argv) {
         return cmdCheck(args.mid(1), parser.value(modeOpt), parser.value(formatOpt),
                         parser.value(outputOpt), parser.value(rulesOpt),
                         parser.value(termsOpt), parser.value(dictDirOpt),
-                        parser.value(userDictOpt));
+                        parser.value(userDictOpt), parser.value(configOpt));
     if (cmd == "apply")
         return cmdApply(args.mid(1), parser.value(outputOpt), parser.values(idOpt),
                         parser.value(rulesOpt), parser.value(termsOpt),
-                        parser.value(dictDirOpt), parser.value(userDictOpt));
+                        parser.value(dictDirOpt), parser.value(userDictOpt),
+                        parser.value(configOpt));
     if (cmd == "bench")
         return cmdBench(args.mid(1), parser.value(iterationsOpt), parser.value(outputOpt),
                         parser.value(rulesOpt), parser.value(termsOpt),
-                        parser.value(dictDirOpt), parser.value(userDictOpt));
+                        parser.value(dictDirOpt), parser.value(userDictOpt),
+                        parser.value(configOpt));
     std::fprintf(stderr, "unknown command: %s\n", cmd.c_str());
     return 2;
 }

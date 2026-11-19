@@ -1,9 +1,47 @@
 #include "common/config.h"
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+
 namespace proofreader {
 AppConfig AppConfig::defaults() { return AppConfig{}; }
+
+SecurityLimits AppConfig::securityLimits() const {
+    SecurityLimits lim;
+    lim.maxInputBytes = maxInputBytes;
+    lim.maxUnzippedBytes = maxUnzippedBytes;
+    lim.maxZipMembers = maxZipMembers;
+    lim.maxCompressionRatio = maxCompressionRatio;
+    return lim;
+}
+
+AppConfig AppConfig::resolve(const std::string& explicitPath) {
+    if (!explicitPath.empty()) {
+        auto cfg = load(explicitPath);
+        if (!cfg.error) return cfg;
+    }
+    const QByteArray envCfg = qgetenv("PROOF_CONFIG");
+    if (!envCfg.isEmpty()) {
+        auto cfg = load(envCfg.constData());
+        if (!cfg.error) return cfg;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString candidate = appDir + "/app.json";
+    if (QFileInfo::exists(candidate)) {
+        auto cfg = load(candidate.toStdString());
+        if (!cfg.error) return cfg;
+    }
+    const QString defConfig = appDir + "/../config/app.default.json";
+    if (QFileInfo::exists(defConfig)) {
+        auto cfg = load(defConfig.toStdString());
+        if (!cfg.error) return cfg;
+    }
+    return defaults();
+}
+
 AppConfig AppConfig::load(const std::string& jsonPath) {
     AppConfig cfg = defaults();
     QFile f(QString::fromStdString(jsonPath));

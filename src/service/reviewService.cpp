@@ -3,6 +3,7 @@
 // worker 运行于独立 QThread，不触碰任何 QWidget。完全离线，不修改原文。
 #include "service/reviewService.h"
 
+#include "common/config.h"
 #include "document/documentReader.h"
 #include "export/exportCommon.h"
 #include "inference/cscBackend.h"
@@ -86,7 +87,8 @@ void ReviewWorker::run() {
     }
 
     const auto sourceHash = exporter::fileSha256Hex(path_.toStdString());
-    DocumentReader reader;
+    const AppConfig cfg = AppConfig::resolve();
+    DocumentReader reader(cfg.securityLimits());
     if (!reader.load(path_.toStdString())) {
         emit failed(QString::fromStdString(reader.lastError()));
         return;
@@ -135,14 +137,18 @@ void ReviewWorker::run() {
     rules::HunspellEngine hunspell;
     QString affPath, dicPath;
     std::string spellWarn;
-    if (!resolveHunspellPaths(affPath, dicPath, spellWarn)) {
-        resWarns.push_back(spellWarn);
-    } else {
-        const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
-        if (!loaded) {
-            spellWarn = hunspell.unavailableReason();
+    if (cfg.hunspellEnabled) {
+        if (!resolveHunspellPaths(affPath, dicPath, spellWarn)) {
             resWarns.push_back(spellWarn);
+        } else {
+            const bool loaded = hunspell.load(affPath.toStdString(), dicPath.toStdString());
+            if (!loaded) {
+                spellWarn = hunspell.unavailableReason();
+                resWarns.push_back(spellWarn);
+            }
         }
+    } else {
+        resWarns.push_back("配置已显式关闭 Hunspell 英文拼写检测");
     }
 
     rules::RuleEngine engine;
@@ -174,7 +180,9 @@ void ReviewWorker::run() {
     };
     obs.shouldCancel = [this]() { return cancelled_(); };
 
-    const std::string docType = snap.kind;
+    const std::string docType = (!cfg.docType.empty() && cfg.docType != "all")
+                                     ? cfg.docType
+                                     : snap.kind;
     const auto issues = engine.check(snap.blocks, docType, result.partHint, obs);
     result.issues = issues;
 

@@ -419,3 +419,14 @@
 - 新包放 dist/release-0.2.0/，旧 dist 文件保留；生成 deb、tar.gz 和 SHA256SUMS。
 - 包解压后本机默认缺少 libzip.so.5；新增 PROOF_RUNTIME_PREFIX/CONDA_PREFIX 运行库入口，在匹配环境下 doctor/check 冒烟通过。该包未作干净系统安装验证。
 - Git 使用单次提交级作者 Codex <codex@localhost>，未修改全局身份配置。
+
+## 2026-11-19 0.3.0 功能优化与规则质量升级
+
+- **配置系统全链路接入 (U1)**：新增 `AppConfig::resolve()` 动态检索机制（`--config` 参数 > `$PROOF_CONFIG` 环境变量 > 可执行目录旁 `app.json` > `app.default.json` > 默认值）。CLI `inspect`、`check`、`apply`、`bench` 与 GUI `ReviewWorker` 均接入统一配置驱动，受限额 `limits`、`user_dictionary_path`、`doc_type` 与 `hunspell_enabled` 控制。
+- **R03 重复词保护扩充 (U3)**：新增亲属称谓（姐姐、哥哥、妈妈、爸爸、奶奶、爷爷等）与公文高频动词（协调、汇报、汇总、核查、梳理、推进、统筹、健全等），消除常见叠用误报。
+- **R06 标题编号识别扩展 (U3)**：扩展对“第X章/节/条/款/项”以及数字小节“1.1.”等编号格式识别与跳号检查。
+- **内置专名词典扩充至 25 条 (U4)**：覆盖国务院主要组成部门（发改委、工信部、教育部、科技部、财政部、人社部、生态环境部、住建部、卫健委等）及历史名称与规范简称映射。
+- **HTML 报告体验大幅提升 (U5)**：重构生成器，增加共计/错误/警告/建议分类数字摘要卡片、红/黄/蓝语义行背景、可应用与状态标识以及分类锚点快速导航。
+- **GUI 交互体验升级 (U6)**：支持从文件管理器拖拽打开 `.docx` 与 `.txt`；问题列表根据严重度进行软底色高亮展示；列表上方增加问题统计摘要。
+- **版本对齐 (F)**：工程版本升级为 `0.3.0`，内置规则包升级为 `1.2.0`。
+- **验证**：Release 编译成功；全量 10/10 CTest 通过（100% PASS，0 skipped，0 failed）。CLI `doctor`、`inspect`、`check`、`apply` 与 HTML 导出冒烟全部通过。

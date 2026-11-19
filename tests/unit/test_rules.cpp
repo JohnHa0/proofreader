@@ -281,6 +281,10 @@ private slots:
         // VV 动词重叠合法
         QCOMPARE(runRule({makeBlock("b", "先研究研究再说")}, "WORD.REPEATED").size(),
                  static_cast<size_t>(0));
+        QCOMPARE(runRule({makeBlock("b", "妈妈说得对")}, "WORD.REPEATED").size(),
+                 static_cast<size_t>(0));
+        QCOMPARE(runRule({makeBlock("b", "进一步推进推进这项工作")}, "WORD.REPEATED").size(),
+                 static_cast<size_t>(0));
     }
     void r03QuotedText() {
         const auto issues =
@@ -385,13 +389,19 @@ private slots:
                                  makeBlock("p2", "一、乙")},
                                 "HEAD.NUMBERING");
         QCOMPARE(i3.size(), static_cast<size_t>(1));
+        const auto i4 = runRule(
+            {makeBlock("p1", "第一章 总则"), makeBlock("p2", "第三章 实施")},
+            "HEAD.NUMBERING");
+        QCOMPARE(i4.size(), static_cast<size_t>(1));
+        QCOMPARE(i4[0].anchor.blockId, std::string("p2"));
     }
     void r06HardNegatives() {
         // 正常层级 + 重置
         QCOMPARE(
-            runRule({makeBlock("p1", "一、甲"), makeBlock("p2", "二、乙"),
-                     makeBlock("p3", "（一）丙"), makeBlock("p4", "（二）丁"),
-                     makeBlock("p5", "二、戊"), makeBlock("p6", "（一）己")},
+            runRule({makeBlock("p1", "第一章 总则"), makeBlock("p2", "第二章 细则"),
+                     makeBlock("p3", "一、甲"), makeBlock("p4", "二、乙"),
+                     makeBlock("p5", "（一）丙"), makeBlock("p6", "（二）丁"),
+                     makeBlock("p7", "二、戊"), makeBlock("p8", "（一）己")},
                     "HEAD.NUMBERING")
                 .size(),
             static_cast<size_t>(0));
@@ -434,9 +444,9 @@ private slots:
     void termDictLoadsBuiltIn() {
         const auto dict = TermDictionary::load(builtInTerminologyJson());
         QVERIFY(!dict.empty());
-        QCOMPARE(dict.version(), std::string("1.0.0"));
+        QCOMPARE(dict.version(), std::string("1.1.0"));
         QCOMPARE(dict.warnings().size(), static_cast<size_t>(0));
-        QCOMPARE(dict.entryCount(), static_cast<size_t>(3));
+        QCOMPARE(dict.entryCount(), static_cast<size_t>(25));
     }
     void termDictLoadsRealFile() {
         const QString p =
@@ -446,7 +456,7 @@ private slots:
         QVERIFY2(f.open(QIODevice::ReadOnly), "terminology.json 应存在");
         const auto dict = TermDictionary::load(f.readAll().toStdString());
         QVERIFY(!dict.empty());
-        QCOMPARE(dict.entryCount(), static_cast<size_t>(3));
+        QCOMPARE(dict.entryCount(), static_cast<size_t>(25));
     }
     void termDictMatchSpans() {
         const auto dict = TermDictionary::load(builtInTerminologyJson());

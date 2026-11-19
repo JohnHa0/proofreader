@@ -54,6 +54,8 @@ private slots:
         QVERIFY(!c.error.has_value());
         QCOMPARE(c.docType, std::string("notice"));
         QCOMPARE(c.maxZipMembers, size_t(42));
+        proofreader::SecurityLimits lim = c.securityLimits();
+        QCOMPARE(lim.maxZipMembers, size_t(42));
         QFile::remove(f.fileName());
     }
     void reviewModeAndNullBackend() {

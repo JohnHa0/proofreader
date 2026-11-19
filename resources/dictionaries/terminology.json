@@ -1,6 +1,6 @@
 {
   "package": "builtin-terminology",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "terms": [
     {
       "id": "org.samr",
@@ -32,6 +32,245 @@
         {"name": "国家能源局", "status": "current", "valid_from": "2013-03", "valid_to": ""}
       ],
       "protected": ["国家能源主管部门"]
+    },
+    {
+      "id": "org.ndrc",
+      "canonical": "国家发展和改革委员会",
+      "notes": "常用简称发改委",
+      "variants": [
+        {"name": "国家发展和改革委员会", "status": "current", "valid_from": "2003-03", "valid_to": ""},
+        {"name": "发改委", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "国家发展改革委", "status": "current", "valid_from": "2003-03", "valid_to": ""},
+        {"name": "计委", "status": "historical", "valid_from": "1952-11", "valid_to": "1998-03"},
+        {"name": "国家计委", "status": "historical", "valid_from": "1952-11", "valid_to": "1998-03"},
+        {"name": "国家计划委员会", "status": "historical", "valid_from": "1952-11", "valid_to": "1998-03"},
+        {"name": "国家发展计划委员会", "status": "historical", "valid_from": "1998-03", "valid_to": "2003-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.miit",
+      "canonical": "工业和信息化部",
+      "notes": "常用简称工信部",
+      "variants": [
+        {"name": "工业和信息化部", "status": "current", "valid_from": "2008-03", "valid_to": ""},
+        {"name": "工信部", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "信息产业部", "status": "historical", "valid_from": "1998-03", "valid_to": "2008-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.moe",
+      "canonical": "教育部",
+      "notes": "",
+      "variants": [
+        {"name": "教育部", "status": "current", "valid_from": "1949-10", "valid_to": ""},
+        {"name": "国家教委", "status": "historical", "valid_from": "1985-06", "valid_to": "1998-03"},
+        {"name": "国家教育委员会", "status": "historical", "valid_from": "1985-06", "valid_to": "1998-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.most",
+      "canonical": "科学技术部",
+      "notes": "常用简称科技部",
+      "variants": [
+        {"name": "科学技术部", "status": "current", "valid_from": "1998-03", "valid_to": ""},
+        {"name": "科技部", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "国家科委", "status": "historical", "valid_from": "1958-11", "valid_to": "1998-03"},
+        {"name": "国家科学技术委员会", "status": "historical", "valid_from": "1958-11", "valid_to": "1998-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mof",
+      "canonical": "财政部",
+      "notes": "",
+      "variants": [
+        {"name": "财政部", "status": "current", "valid_from": "1949-10", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mhr",
+      "canonical": "人力资源和社会保障部",
+      "notes": "常用简称人社部",
+      "variants": [
+        {"name": "人力资源和社会保障部", "status": "current", "valid_from": "2008-03", "valid_to": ""},
+        {"name": "人社部", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "劳动和社会保障部", "status": "historical", "valid_from": "1998-03", "valid_to": "2008-03"},
+        {"name": "劳动部", "status": "historical", "valid_from": "1949-10", "valid_to": "1998-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mee",
+      "canonical": "生态环境部",
+      "notes": "常用简称生态环境部或环境部",
+      "variants": [
+        {"name": "生态环境部", "status": "current", "valid_from": "2018-04", "valid_to": ""},
+        {"name": "环境保护部", "status": "historical", "valid_from": "2008-03", "valid_to": "2018-03"},
+        {"name": "环保部", "status": "historical", "valid_from": "2008-03", "valid_to": "2018-03"},
+        {"name": "国家环保局", "status": "historical", "valid_from": "1988-04", "valid_to": "2008-03"},
+        {"name": "国家环境保护局", "status": "historical", "valid_from": "1988-04", "valid_to": "2008-03"},
+        {"name": "国家环保总局", "status": "historical", "valid_from": "1998-03", "valid_to": "2008-03"},
+        {"name": "国家环境保护总局", "status": "historical", "valid_from": "1998-03", "valid_to": "2008-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mra",
+      "canonical": "农业农村部",
+      "notes": "2018 年重组",
+      "variants": [
+        {"name": "农业农村部", "status": "current", "valid_from": "2018-04", "valid_to": ""},
+        {"name": "农业部", "status": "historical", "valid_from": "1949-10", "valid_to": "2018-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mohurd",
+      "canonical": "住房和城乡建设部",
+      "notes": "常用简称住建部",
+      "variants": [
+        {"name": "住房和城乡建设部", "status": "current", "valid_from": "2008-03", "valid_to": ""},
+        {"name": "住建部", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "建设部", "status": "historical", "valid_from": "1988-04", "valid_to": "2008-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mot",
+      "canonical": "交通运输部",
+      "notes": "常用简称交通部",
+      "variants": [
+        {"name": "交通运输部", "status": "current", "valid_from": "2008-03", "valid_to": ""},
+        {"name": "交通部", "status": "historical", "valid_from": "1949-10", "valid_to": "2008-03"}
+      ],
+      "protected": ["交通运输主管部门"]
+    },
+    {
+      "id": "org.mwr",
+      "canonical": "水利部",
+      "notes": "",
+      "variants": [
+        {"name": "水利部", "status": "current", "valid_from": "1949-10", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mca",
+      "canonical": "民政部",
+      "notes": "",
+      "variants": [
+        {"name": "民政部", "status": "current", "valid_from": "1978-12", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.moj",
+      "canonical": "司法部",
+      "notes": "",
+      "variants": [
+        {"name": "司法部", "status": "current", "valid_from": "1979-09", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.nhsa",
+      "canonical": "国家卫生健康委员会",
+      "notes": "常用简称卫健委",
+      "variants": [
+        {"name": "国家卫生健康委员会", "status": "current", "valid_from": "2018-04", "valid_to": ""},
+        {"name": "卫健委", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "国家卫生和计划生育委员会", "status": "historical", "valid_from": "2013-03", "valid_to": "2018-03"},
+        {"name": "卫计委", "status": "historical", "valid_from": "2013-03", "valid_to": "2018-03"},
+        {"name": "卫生部", "status": "historical", "valid_from": "1949-10", "valid_to": "2013-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.nac",
+      "canonical": "国家审计署",
+      "notes": "",
+      "variants": [
+        {"name": "国家审计署", "status": "current", "valid_from": "1983-09", "valid_to": ""},
+        {"name": "审计署", "status": "abbreviation", "valid_from": "", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.sac",
+      "canonical": "国家标准化管理委员会",
+      "notes": "常用简称国标委",
+      "variants": [
+        {"name": "国家标准化管理委员会", "status": "current", "valid_from": "2001-10", "valid_to": ""},
+        {"name": "国标委", "status": "abbreviation", "valid_from": "", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.csrc",
+      "canonical": "中国证券监督管理委员会",
+      "notes": "常用简称证监会",
+      "variants": [
+        {"name": "中国证券监督管理委员会", "status": "current", "valid_from": "1998-04", "valid_to": ""},
+        {"name": "证监会", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "中国证监会", "status": "current", "valid_from": "1998-04", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.cbirc",
+      "canonical": "国家金融监督管理总局",
+      "notes": "2023年由银保监会重组为国家金融监督管理总局",
+      "variants": [
+        {"name": "国家金融监督管理总局", "status": "current", "valid_from": "2023-05", "valid_to": ""},
+        {"name": "银保监会", "status": "historical", "valid_from": "2018-04", "valid_to": "2023-04"},
+        {"name": "中国银行保险监督管理委员会", "status": "historical", "valid_from": "2018-04", "valid_to": "2023-04"},
+        {"name": "银监会", "status": "historical", "valid_from": "2003-04", "valid_to": "2018-03"},
+        {"name": "中国银行业监督管理委员会", "status": "historical", "valid_from": "2003-04", "valid_to": "2018-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.sipa",
+      "canonical": "国家知识产权局",
+      "notes": "",
+      "variants": [
+        {"name": "国家知识产权局", "status": "current", "valid_from": "2018-04", "valid_to": ""},
+        {"name": "专利局", "status": "abbreviation", "valid_from": "", "valid_to": ""},
+        {"name": "中国专利局", "status": "historical", "valid_from": "1980-01", "valid_to": "1998-03"}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mps",
+      "canonical": "公安部",
+      "notes": "",
+      "variants": [
+        {"name": "公安部", "status": "current", "valid_from": "1949-10", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.mss",
+      "canonical": "国家安全部",
+      "notes": "",
+      "variants": [
+        {"name": "国家安全部", "status": "current", "valid_from": "1983-07", "valid_to": ""}
+      ],
+      "protected": []
+    },
+    {
+      "id": "org.ccp_cdi",
+      "canonical": "中央纪律检查委员会",
+      "notes": "常用简称中纪委",
+      "variants": [
+        {"name": "中央纪律检查委员会", "status": "current", "valid_from": "1978-12", "valid_to": ""},
+        {"name": "中纪委", "status": "abbreviation", "valid_from": "", "valid_to": ""}
+      ],
+      "protected": []
     }
   ]
 }

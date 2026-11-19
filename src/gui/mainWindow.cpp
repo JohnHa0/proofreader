@@ -39,6 +39,10 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QUrl>
 
 namespace proofreader {
 
@@ -68,6 +72,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(&service_, &ReviewService::reviewCancelled, this, &MainWindow::onReviewCancelled);
 
     updateActions();
+    setAcceptDrops(true);
     resize(1200, 760);
     statusArch_->setText(QString::fromUtf8("架构：%1").arg(
         QSysInfo::currentCpuArchitecture()));
@@ -415,6 +420,7 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
     for (const QString& c : sorted)
         catFilter_->addItem(c, c);
 
+    int errCnt = 0, warnCnt = 0, sugCnt = 0;
     for (size_t i = 0; i < issues.size(); ++i) {
         const Issue& iss = issues[i];
         auto* item = new QTreeWidgetItem(issueTree_);
@@ -426,8 +432,22 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
         item->setData(0, Qt::UserRole, static_cast<int>(i));
         item->setData(0, Qt::UserRole + 1, QString::fromStdString(iss.severity));
         item->setData(0, Qt::UserRole + 2, QString::fromStdString(iss.category));
+        // 颜色标注
+        QColor rowColor;
+        if (iss.severity == "error") { rowColor = QColor(255, 240, 240); ++errCnt; }
+        else if (iss.severity == "warning") { rowColor = QColor(255, 253, 230); ++warnCnt; }
+        else { rowColor = QColor(240, 247, 255); ++sugCnt; }
+        for (int col = 0; col < 5; ++col)
+            item->setBackground(col, QBrush(rowColor));
     }
     issueTree_->setUpdatesEnabled(true);
+    // 更新统计摘要
+    if (issues.empty()) {
+        noticeLabel_->setText(QString::fromUtf8("未发现问题"));
+    } else {
+        noticeLabel_->setText(QString::fromUtf8("共 %1 条问题：错误 %2 / 警告 %3 / 建议 %4")
+            .arg(issues.size()).arg(errCnt).arg(warnCnt).arg(sugCnt));
+    }
     applyFilters();
 }
 
@@ -617,6 +637,40 @@ void MainWindow::onReviewCancelled() {
     setBusy(false);
     progressBar_->setValue(0);
     statusBar()->showMessage(QString::fromUtf8("已取消校审"), 3000);
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        const QList<QUrl> urls = event->mimeData()->urls();
+        for (const QUrl& url : urls) {
+            if (url.isLocalFile()) {
+                const QString path = url.toLocalFile();
+                if (path.endsWith(QString::fromUtf8(".docx"), Qt::CaseInsensitive) ||
+                    path.endsWith(QString::fromUtf8(".txt"), Qt::CaseInsensitive)) {
+                    event->acceptProposedAction();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+void MainWindow::dropEvent(QDropEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        const QList<QUrl> urls = event->mimeData()->urls();
+        for (const QUrl& url : urls) {
+            if (url.isLocalFile()) {
+                const QString path = url.toLocalFile();
+                if (path.endsWith(QString::fromUtf8(".docx"), Qt::CaseInsensitive) ||
+                    path.endsWith(QString::fromUtf8(".txt"), Qt::CaseInsensitive)) {
+                    if (openDocument(path)) {
+                        event->acceptProposedAction();
+                    }
+                    return;
+                }
+            }
+        }
+    }
 }
 
 }  // namespace proofreader

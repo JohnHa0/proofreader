@@ -97,6 +97,17 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
         int num = -1;
 
         if (const QRegularExpressionMatch m =
+                QRegularExpression(QStringLiteral("^第([一二三四五六七八九十百]+|\\d{1,3})[章节条款项]"))
+                    .match(text, 0);
+            m.hasMatch()) {
+            level = 1;
+            spanEnd = toCp(m.capturedEnd());
+            const QString numStr = m.captured(1);
+            bool ok = false;
+            int v = numStr.toInt(&ok);
+            if (ok) num = v;
+            else num = parseCnNumber(numStr.toStdString());
+        } else if (const QRegularExpressionMatch m =
                 QRegularExpression(QStringLiteral("^[一二三四五六七八九十百]+、"))
                     .match(text, 0);
             m.hasMatch()) {
@@ -110,6 +121,20 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             level = 2;
             spanEnd = toCp(m.capturedEnd());
             num = parseCnNumber(text.mid(1, m.capturedEnd() - 2).toStdString());
+        } else if (const QRegularExpressionMatch m =
+                       QRegularExpression(QStringLiteral("^\\d{1,3}\\.\\d{1,3}[.\\s　]"))
+                           .match(text, 0);
+                   m.hasMatch()) {
+            // 数字小节编号如"1.1."，作为第2级，提取最后一个数字
+            const QString cap = m.captured();
+            const int dotIdx = cap.lastIndexOf('.');
+            if (dotIdx > 0) {
+                level = 2;
+                spanEnd = toCp(m.capturedEnd());
+                bool ok = false;
+                num = cap.mid(cap.indexOf('.') + 1, dotIdx - cap.indexOf('.') - 1).toInt(&ok);
+                if (!ok || num <= 0) { level = 0; }
+            }
         } else if (const QRegularExpressionMatch m =
                        QRegularExpression(QStringLiteral("^(\\d{1,3})[.、]"))
                            .match(text, 0);
