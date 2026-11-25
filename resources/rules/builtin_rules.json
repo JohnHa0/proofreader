@@ -65,7 +65,7 @@
       "source_clause": "",
       "effective_from": "2026-11-07",
       "effective_to": null,
-      "autofix_safe": false,
+      "autofix_safe": true,
       "enabled": true
     },
     {
@@ -151,7 +151,7 @@
       "source_clause": "",
       "effective_from": "2026-11-07",
       "effective_to": null,
-      "autofix_safe": false,
+      "autofix_safe": true,
       "enabled": true
     },
     {

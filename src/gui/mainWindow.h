@@ -40,11 +40,13 @@ public:
 private slots:
     void onOpen();
     void onQuickReview();
+    void onFullReview();
     void onCancel();
     void onExportReport();
     void onExportCopy();
     void onOpenTermDict();
     void onOpenRuleSettings();
+    void onOpenModelConfig();
     void onOpenBatchReview();
     void onAcceptAllSafe();
     void onNextPending();
@@ -74,6 +76,7 @@ private:
 
     exporter::ReportMeta reportMeta() const;
     void updateActions();
+    void updateModelStatus();
     void buildUi();
     void setBusy(bool busy);
     void populatePreview(const std::vector<TextBlock>& blocks);
@@ -102,6 +105,7 @@ private:
     QAction* actExportCopy_ = nullptr;
     QAction* actTermDict_ = nullptr;
     QAction* actRuleSettings_ = nullptr;
+    QAction* actModelConfig_ = nullptr;
     QAction* actBatchReview_ = nullptr;
     QComboBox* docTypeCombo_ = nullptr;
 
@@ -134,6 +138,7 @@ private:
     ReviewResult result_;
     bool hasResult_ = false;
     bool busy_ = false;
+    bool modelAvailable_ = false;
     QString filePath_;
     bool lastFullMode_ = false;
     std::vector<TextBlock> blocks_;

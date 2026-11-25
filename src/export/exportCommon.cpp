@@ -24,10 +24,7 @@ std::string fileSha256Hex(const std::string& path) {
     return h.result().toHex().toStdString();
 }
 
-bool isApplySupported(const DocumentSnapshot& snap, const Issue& iss) {
-    // 规则层未标记可应用 / 无建议 → 不可回写。
-    if (!iss.safeToOfferApply) return false;
-    if (iss.suggestion.empty()) return false;
+bool isPatchLocationSafe(const DocumentSnapshot& snap, const Issue& iss) {
     // 块必须存在且非只读/保护区。
     const TextBlock* blk = nullptr;
     for (const auto& b : snap.blocks) {
@@ -49,6 +46,12 @@ bool isApplySupported(const DocumentSnapshot& snap, const Issue& iss) {
         if (p.cpOffset != p0.cpOffset + (i - s)) return false;
     }
     return true;
+}
+
+bool isApplySupported(const DocumentSnapshot& snap, const Issue& iss) {
+    if (!iss.safeToOfferApply) return false;
+    if (iss.suggestion.empty()) return false;
+    return isPatchLocationSafe(snap, iss);
 }
 
 std::vector<std::string> collectUncheckedStructures(const DocumentSnapshot& snap) {

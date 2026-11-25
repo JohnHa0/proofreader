@@ -29,7 +29,10 @@ struct ReportMeta {
     std::vector<std::string> uncheckedStructures;  // 未检查结构/例外（稳定去重）
 };
 
-// V1 白名单：该 issue 是否可安全回写到单一 w:t（连续码点、非只读/保护区）。
+// 仅校验位置安全性：块非只读/保护区，且跨度落在单一连续 w:t 内。
+bool isPatchLocationSafe(const DocumentSnapshot& snap, const Issue& iss);
+
+// V1 白名单：该 issue 是否可安全回写到单一 w:t（规则允许 + 有建议 + 位置安全）。
 // 跨 Run / 修订 / 域 / 超链接 / 图形等一律返回 false。
 bool isApplySupported(const DocumentSnapshot& snap, const Issue& iss);
 

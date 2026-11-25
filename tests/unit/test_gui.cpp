@@ -7,12 +7,15 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QFile>
+#include <QLineEdit>
 #include <QTextEdit>
 #include <QTest>
 #include "gui/mainWindow.h"
 #include "gui/termDictDialog.h"
 #include "gui/ruleSettingsDialog.h"
 #include "gui/batchReviewDialog.h"
+#include "gui/modelConfigDialog.h"
+#include "document/documentReader.h"
 #include "export/exportCommon.h"
 using namespace proofreader;
 
@@ -244,6 +247,112 @@ private slots:
         QVERIFY(jf.open(QIODevice::ReadOnly));
         const auto obj = QJsonDocument::fromJson(jf.readAll()).object();
         QCOMPARE(obj["files"].toArray().size(), 2);
+    }
+
+    void customEditSuggestionAndExportCopy() {
+        QTemporaryDir tmp;
+        const QString srcOrig = QString::fromUtf8(PROOF_TEST_FIXTURES) + "/copy_target.docx";
+        const QString doc = tmp.path() + "/custom_edit.docx";
+        QVERIFY(QFile::copy(srcOrig, doc));
+        const auto origHash = exporter::fileSha256Hex(doc.toStdString());
+
+        MainWindow w;
+        w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/user-rules-override.json");
+        w.service().setUserRulesPackPath(tmp.path() + "/user-rules-pack.json");
+        w.service().setUserModelConfigPath(tmp.path() + "/user-model-config.json");
+
+        QVERIFY(w.openDocument(doc));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+        QTreeWidgetItem* dup = nullptr;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            if (tree->topLevelItem(i)->text(2) == "，，") dup = tree->topLevelItem(i);
+        QVERIFY(dup);
+        tree->setCurrentItem(dup);
+
+        // 找到卡片中的 suggestionEdit_（placeholder 含“修改建议”）并修改为自定义文本
+        QLineEdit* sugEdit = nullptr;
+        for (auto* le : w.findChildren<QLineEdit*>()) {
+            if (le->placeholderText().contains(QString::fromUtf8("修改建议"))) {
+                sugEdit = le;
+                break;
+            }
+        }
+        QVERIFY(sugEdit);
+        QVERIFY(!sugEdit->isReadOnly());
+        sugEdit->setText(QString::fromUtf8("；"));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onAccept", Qt::DirectConnection));
+        QCOMPARE(dup->text(3), QString::fromUtf8("；"));
+
+        const QString copyPath = tmp.path() + "/custom_out.docx";
+        const auto wr = w.exportCopy(copyPath);
+        QVERIFY2(wr.ok, wr.error.c_str());
+        QCOMPARE(wr.applied, 1);
+        QCOMPARE(exporter::fileSha256Hex(doc.toStdString()), origHash);
+
+        DocumentReader checkReader;
+        QVERIFY(checkReader.load(copyPath.toStdString()));
+        bool foundCustom = false;
+        for (const auto& b : checkReader.snapshot().blocks) {
+            if (b.textUtf8.find("研究；决定部署") != std::string::npos)
+                foundCustom = true;
+        }
+        QVERIFY(foundCustom);
+    }
+
+    void rulePackImportAndReset() {
+        QTemporaryDir tmp;
+        const QString ovPath = tmp.path() + "/ov.json";
+        const QString packPath = tmp.path() + "/user-pack.json";
+        const QString extPack = tmp.path() + "/ext.json";
+        {
+            QFile f(extPack);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({
+                "package": "custom",
+                "package_version": "2.0.0",
+                "rules": [
+                    {
+                        "rule_id": "PUNCT.DUPLICATE",
+                        "version": "2.0.0",
+                        "category": "punctuation",
+                        "severity": "error",
+                        "detector": "duplicate-punct",
+                        "autofix_safe": true,
+                        "enabled": true
+                    }
+                ]
+            })");
+        }
+        RuleSettingsDialog dlg(ovPath, packPath);
+        QString err;
+        QVERIFY2(dlg.importRulePackFromFile(extPack, &err), qPrintable(err));
+        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("2.0.0"));
+        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(1));
+        QVERIFY(QFile::exists(packPath));
+
+        QVERIFY(dlg.resetToBuiltInPack());
+        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.2.0"));
+        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(12));
+    }
+
+    void modelConfigDialogValidationAndSave() {
+        QTemporaryDir tmp;
+        const QString cfgPath = tmp.path() + "/user-model-config.json";
+        const QString fakeModelDir = tmp.path() + "/fake-model";
+        QVERIFY(QDir().mkpath(fakeModelDir));
+        ModelConfigDialog dlg(cfgPath);
+        dlg.setModelPackDir(fakeModelDir, true);
+        QString err;
+        QVERIFY2(dlg.saveToFile(&err), qPrintable(err));
+        QVERIFY(QFile::exists(cfgPath));
+
+        ModelConfigDialog dlg2(cfgPath);
+        QCOMPARE(dlg2.modelPackDir(), fakeModelDir);
+        QCOMPARE(dlg2.isModelEnabled(), true);
     }
 };
 QTEST_MAIN(TestGui)

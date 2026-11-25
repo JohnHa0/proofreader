@@ -113,14 +113,16 @@ private slots:
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         int safeCount = 0;
         for (const auto& r : pack.rules) {
-            // 仅 PUNCT.DUPLICATE 标记 autofix_safe=true（P3.3 规则版回写 MVP）
-            const bool expectSafe = (r.ruleId == "PUNCT.DUPLICATE");
+            // 确定性单一替换规则标记 autofix_safe=true（PUNCT.DUPLICATE / WORD.REPEATED / TERM.PROPER_NAME）
+            const bool expectSafe = (r.ruleId == "PUNCT.DUPLICATE" ||
+                                     r.ruleId == "WORD.REPEATED" ||
+                                     r.ruleId == "TERM.PROPER_NAME");
             QCOMPARE(r.autofixSafe, expectSafe);
             if (r.autofixSafe) ++safeCount;
             QCOMPARE(r.enabled, true);
             QCOMPARE(QString::fromStdString(r.sourceType).isEmpty(), false);
         }
-        QCOMPARE(safeCount, 1);
+        QCOMPARE(safeCount, 3);
     }
     void rulePackSkipsInvalid() {
         const std::string json =

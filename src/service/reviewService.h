@@ -50,11 +50,15 @@ public:
                  std::atomic<bool>* cancelFlag, QObject* parent = nullptr,
                  const QString& userTermDictPath = QString(),
                  const QString& docTypeOverride = QString(),
-                 const QString& userRulesOverridePath = QString())
+                 const QString& userRulesOverridePath = QString(),
+                 const QString& userRulesPackPath = QString(),
+                 const QString& modelPackDir = QString())
         : QObject(parent), path_(path), fullMode_(fullMode),
           userDictPath_(userDictPath), userTermDictPath_(userTermDictPath),
           docTypeOverride_(docTypeOverride),
-          userRulesOverridePath_(userRulesOverridePath), cancelFlag_(cancelFlag) {}
+          userRulesOverridePath_(userRulesOverridePath),
+          userRulesPackPath_(userRulesPackPath),
+          modelPackDir_(modelPackDir), cancelFlag_(cancelFlag) {}
 
 public slots:
     void run();
@@ -73,6 +77,8 @@ private:
     QString userTermDictPath_;
     QString docTypeOverride_;
     QString userRulesOverridePath_;
+    QString userRulesPackPath_;
+    QString modelPackDir_;
     std::atomic<bool>* cancelFlag_ = nullptr;
 };
 
@@ -103,6 +109,15 @@ public:
     void setUserRulesOverridePath(const QString& path);
     QString userRulesOverridePath() const;
 
+    // 用户导入/更新的外部规则包（持久化于用户目录，优先于内置规则包）。
+    void setUserRulesPackPath(const QString& path);
+    QString userRulesPackPath() const;
+
+    // 离线模型配置（持久化于用户目录）。
+    void setUserModelConfigPath(const QString& path);
+    QString userModelConfigPath() const;
+    QString activeModelPackDir() const;
+
 signals:
     void progress(int percent, const QString& stage);
     void reviewFinished(ReviewResult result);
@@ -114,6 +129,8 @@ private:
     QString defaultUserDictPath() const;
     QString defaultUserTermDictPath() const;
     QString defaultUserRulesOverridePath() const;
+    QString defaultUserRulesPackPath() const;
+    QString defaultUserModelConfigPath() const;
 
     QThread* thread_ = nullptr;
     ReviewWorker* worker_ = nullptr;
@@ -122,6 +139,8 @@ private:
     QString userDictPath_;  // 空 = 使用默认用户目录路径
     QString userTermDictPath_;  // 空 = 使用默认用户目录路径
     QString userRulesOverridePath_;  // 空 = 使用默认用户目录路径
+    QString userRulesPackPath_;  // 空 = 使用默认用户目录路径
+    QString userModelConfigPath_;  // 空 = 使用默认用户目录路径
 };
 
 }  // namespace proofreader

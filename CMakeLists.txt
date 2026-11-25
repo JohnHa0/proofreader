@@ -150,7 +150,8 @@ if(PROOF_BUILD_GUI)
     src/gui/mainWindow.cpp
     src/gui/termDictDialog.cpp
     src/gui/ruleSettingsDialog.cpp
-    src/gui/batchReviewDialog.cpp)
+    src/gui/batchReviewDialog.cpp
+    src/gui/modelConfigDialog.cpp)
   target_link_libraries(proofreader-gui PRIVATE proofreader-core Qt5::Widgets)
 endif()
 
@@ -237,7 +238,8 @@ if(PROOF_BUILD_TESTS)
       src/gui/mainWindow.cpp
       src/gui/termDictDialog.cpp
       src/gui/ruleSettingsDialog.cpp
-      src/gui/batchReviewDialog.cpp)
+      src/gui/batchReviewDialog.cpp
+      src/gui/modelConfigDialog.cpp)
     target_compile_definitions(proofreader-tests-gui PRIVATE
       PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(proofreader-tests-gui PRIVATE proofreader-core Qt5::Widgets Qt5::Test)

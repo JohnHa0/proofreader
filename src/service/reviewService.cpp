@@ -17,6 +17,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
 #include <QThread>
 
@@ -114,9 +116,19 @@ void ReviewWorker::run() {
     result.blocks = snap.blocks;
     result.partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
 
-    // 规则包
+    // 规则包（用户导入更新包优先，否则走标准规则解析）
     std::vector<std::string> loadWarns;
-    const std::string rulesJson = rules::resolveRulesJson("", loadWarns);
+    std::string rulesJson;
+    if (!userRulesPackPath_.isEmpty() && QFileInfo::exists(userRulesPackPath_)) {
+        QFile upf(userRulesPackPath_);
+        if (upf.open(QIODevice::ReadOnly)) {
+            rulesJson = upf.readAll().toStdString();
+            loadWarns.push_back(QString("规则包来源：用户自定义规则包（%1）").arg(userRulesPackPath_).toStdString());
+        }
+    }
+    if (rulesJson.empty()) {
+        rulesJson = rules::resolveRulesJson("", loadWarns);
+    }
     if (rulesJson.empty()) {
         result.warnings.insert(result.warnings.end(), loadWarns.begin(), loadWarns.end());
         result.error = "无法加载规则包";
@@ -217,8 +229,12 @@ void ReviewWorker::run() {
     // 配置了模型包 → OnnxCscBackend，manifest 校验/哈希/兼容失败自动回退规则模式）。
     // 后端不可用时仅追加诚实告警，绝不伪造错字结果（implement.md 红线 / §P5.1 / T8）。
     if (fullMode_) {
-        const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
-        auto backend = makeCscBackend(envPack.constData());
+        QString packDir = modelPackDir_;
+        if (packDir.isEmpty()) {
+            const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
+            if (!envPack.isEmpty()) packDir = QString::fromUtf8(envPack);
+        }
+        auto backend = makeCscBackend(packDir.toStdString());
         if (!backend->available()) {
             result.warnings.push_back(
                 QString("模型模式不可用（后端 %1）：%2（当前为规则模式，模型为可选增强）")
@@ -314,6 +330,68 @@ QString ReviewService::userRulesOverridePath() const {
     return userRulesOverridePath_.isEmpty() ? defaultUserRulesOverridePath() : userRulesOverridePath_;
 }
 
+QString ReviewService::defaultUserRulesPackPath() const {
+    const QString cfg = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString base = cfg.isEmpty()
+                             ? QDir(QDir::homePath()).filePath(".proofreader")
+                             : cfg;
+    return base + "/user-rules-pack.json";
+}
+
+void ReviewService::setUserRulesPackPath(const QString& path) {
+    if (path.isEmpty()) {
+        userRulesPackPath_ = defaultUserRulesPackPath();
+    } else {
+        userRulesPackPath_ = path;
+    }
+}
+
+QString ReviewService::userRulesPackPath() const {
+    return userRulesPackPath_.isEmpty() ? defaultUserRulesPackPath() : userRulesPackPath_;
+}
+
+QString ReviewService::defaultUserModelConfigPath() const {
+    const QString cfg = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString base = cfg.isEmpty()
+                             ? QDir(QDir::homePath()).filePath(".proofreader")
+                             : cfg;
+    return base + "/user-model-config.json";
+}
+
+void ReviewService::setUserModelConfigPath(const QString& path) {
+    if (path.isEmpty()) {
+        userModelConfigPath_ = defaultUserModelConfigPath();
+    } else {
+        userModelConfigPath_ = path;
+    }
+}
+
+QString ReviewService::userModelConfigPath() const {
+    return userModelConfigPath_.isEmpty() ? defaultUserModelConfigPath() : userModelConfigPath_;
+}
+
+QString ReviewService::activeModelPackDir() const {
+    const QString cfgPath = userModelConfigPath();
+    if (!cfgPath.isEmpty() && QFileInfo::exists(cfgPath)) {
+        QFile f(cfgPath);
+        if (f.open(QIODevice::ReadOnly)) {
+            QJsonParseError err{};
+            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+            if (err.error == QJsonParseError::NoError && doc.isObject()) {
+                const QJsonObject o = doc.object();
+                if (o.value(QStringLiteral("enabled")).toBool(true)) {
+                    const QString dir = o.value(QStringLiteral("model_pack_path")).toString().trimmed();
+                    if (!dir.isEmpty()) return dir;
+                } else {
+                    return QString();  // 用户已主动禁用模型
+                }
+            }
+        }
+    }
+    const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
+    return envPack.isEmpty() ? QString() : QString::fromUtf8(envPack);
+}
+
 bool ReviewService::addToUserDict(const QString& term) {
     const QString trimmed = term.trimmed();
     if (trimmed.isEmpty() || trimmed.contains('\n') || trimmed.contains('\r') || trimmed.startsWith('#')) return false;
@@ -362,8 +440,11 @@ void ReviewService::startReview(const QString& path, bool fullMode,
         userDictPath_.isEmpty() ? defaultUserDictPath() : userDictPath_;
     const QString termDictPath = userTermDictPath();
     const QString rulesOverridePath = userRulesOverridePath();
+    const QString rulesPackPath = userRulesPackPath();
+    const QString modelPackDir = activeModelPackDir();
     worker_ = new ReviewWorker(path, fullMode, dictPath, &cancelFlag_, nullptr,
-                               termDictPath, docTypeOverride, rulesOverridePath);
+                               termDictPath, docTypeOverride, rulesOverridePath,
+                               rulesPackPath, modelPackDir);
 
     worker_->moveToThread(thread_);
 
