@@ -150,4 +150,59 @@ std::string resolveRulesJson(const std::string& explicitPath,
     return builtInRulesJson();
 }
 
+std::map<std::string, RuleOverride> loadRuleOverrides(const std::string& jsonText,
+                                                      std::vector<std::string>& warnings) {
+    std::map<std::string, RuleOverride> out;
+    if (jsonText.empty()) return out;
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(
+        QByteArray(jsonText.data(), static_cast<int>(jsonText.size())), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        warnings.push_back("用户规则配置 JSON 解析失败，已忽略");
+        return out;
+    }
+    const QJsonObject rulesObj = doc.object().value(QStringLiteral("overrides")).toObject();
+    for (auto it = rulesObj.begin(); it != rulesObj.end(); ++it) {
+        if (!it.value().isObject()) continue;
+        const QJsonObject o = it.value().toObject();
+        RuleOverride ov;
+        ov.enabled = o.value(QStringLiteral("enabled")).toBool(true);
+        const QString sev = o.value(QStringLiteral("severity")).toString();
+        if (sev == QStringLiteral("error") || sev == QStringLiteral("warning") ||
+            sev == QStringLiteral("suggestion")) {
+            ov.severity = sev.toStdString();
+        }
+        out[it.key().toStdString()] = std::move(ov);
+    }
+    return out;
+}
+
+void applyRuleOverrides(RulePack& pack, const std::map<std::string, RuleOverride>& overrides) {
+    if (overrides.empty()) return;
+    for (auto& r : pack.rules) {
+        const auto it = overrides.find(r.ruleId);
+        if (it == overrides.end()) continue;
+        r.enabled = it->second.enabled;
+        if (!it->second.severity.empty()) {
+            r.severity = it->second.severity;
+            r.severityOverridden = true;
+        }
+    }
+}
+
+std::string ruleOverridesToJson(const std::map<std::string, RuleOverride>& overrides) {
+    QJsonObject ovObj;
+    for (const auto& kv : overrides) {
+        QJsonObject o;
+        o.insert(QStringLiteral("enabled"), kv.second.enabled);
+        if (!kv.second.severity.empty())
+            o.insert(QStringLiteral("severity"), QString::fromStdString(kv.second.severity));
+        ovObj.insert(QString::fromStdString(kv.first), o);
+    }
+    QJsonObject root;
+    root.insert(QStringLiteral("schema"), QStringLiteral("proofreader-rules-override-v1"));
+    root.insert(QStringLiteral("overrides"), ovObj);
+    return QJsonDocument(root).toJson(QJsonDocument::Indented).toStdString();
+}
+
 }  // namespace proofreader::rules

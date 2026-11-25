@@ -104,7 +104,8 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
                 issue.anchor.blockId = block.id;
                 issue.anchor.part = partHint;
                 if (issue.category.empty()) issue.category = rule.category;
-                if (issue.severity.empty()) issue.severity = rule.severity;
+                if (rule.severityOverridden || issue.severity.empty())
+                    issue.severity = rule.severity;
                 issue.sourceKind = "rule";
                 issue.sourceId = rule.ruleId;
                 issue.sourceVersion = rule.version;

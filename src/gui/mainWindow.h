@@ -43,6 +43,8 @@ private slots:
     void onExportReport();
     void onExportCopy();
     void onOpenTermDict();
+    void onOpenRuleSettings();
+    void onOpenBatchReview();
     void onAcceptAllSafe();
     void onNextPending();
     void onIssueSelectionChanged();
@@ -58,14 +60,24 @@ private slots:
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    struct IssueU16Span {
+        int startU16 = 0;
+        int endU16 = 0;
+        int issueIndex = -1;
+    };
+
     exporter::ReportMeta reportMeta() const;
     void updateActions();
     void buildUi();
     void setBusy(bool busy);
     void populatePreview(const std::vector<TextBlock>& blocks);
     void populateIssues(const std::vector<Issue>& issues);
+    void buildIssueU16Spans();
+    void refreshPreviewHighlights(int focusedIssueIndex);
+    void selectIssueByIndex(int issueIndex);
     void applyFilters();
     void showIssueCard(const Issue& iss);
     void clearCard();
@@ -86,6 +98,8 @@ private:
     QAction* actExportReport_ = nullptr;
     QAction* actExportCopy_ = nullptr;
     QAction* actTermDict_ = nullptr;
+    QAction* actRuleSettings_ = nullptr;
+    QAction* actBatchReview_ = nullptr;
     QComboBox* docTypeCombo_ = nullptr;
 
     QPlainTextEdit* previewEdit_ = nullptr;
@@ -126,6 +140,7 @@ private:
     // 偏移，以便将 issue 的码点区间 [startCp, endCp) 换算为 QTextCursor 位置并高亮。
     std::vector<int> blockTextStartU16_;  // 与 blocks_ 并行
     std::map<std::string, int> blockIndexById_;
+    std::vector<IssueU16Span> issueU16Spans_;
     int currentIndex_ = -1;
 };
 

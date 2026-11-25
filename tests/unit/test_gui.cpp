@@ -7,8 +7,12 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QFile>
+#include <QPlainTextEdit>
+#include <QTest>
 #include "gui/mainWindow.h"
 #include "gui/termDictDialog.h"
+#include "gui/ruleSettingsDialog.h"
+#include "gui/batchReviewDialog.h"
 #include "export/exportCommon.h"
 using namespace proofreader;
 
@@ -144,6 +148,96 @@ private slots:
             }
         }
         QVERIFY(foundTerm);
+    }
+
+    void previewHighlightsAndReverseClick() {
+        QTemporaryDir tmp;
+        const QString srcOrig = QString::fromUtf8(PROOF_TEST_FIXTURES) + "/copy_target.docx";
+        const QString doc = tmp.path() + "/click.docx";
+        QVERIFY(QFile::copy(srcOrig, doc));
+        MainWindow w;
+        w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/user-rules-override.json");
+        QVERIFY(w.openDocument(doc));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        auto* preview = w.findChild<QPlainTextEdit*>();
+        QVERIFY(tree && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+        // 应已铺设全量问题底纹
+        QVERIFY(!preview->extraSelections().isEmpty());
+        // 验证在原文高亮处左键点击可反向选中右侧列表
+        const QString txt = preview->toPlainText();
+        const int pos = txt.indexOf(QString::fromUtf8("，，"));
+        QVERIFY(pos >= 0);
+        QTextCursor cur(preview->document());
+        cur.setPosition(pos);
+        const QRect rect = preview->cursorRect(cur);
+        QTest::mouseClick(preview->viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
+        QVERIFY(!tree->selectedItems().isEmpty());
+        QCOMPARE(tree->selectedItems().first()->text(2), QString::fromUtf8("，，"));
+    }
+
+    void ruleSettingsDialogAndService() {
+        QTemporaryDir tmp;
+        const QString ovPath = tmp.path() + "/user-rules-override.json";
+        RuleSettingsDialog dlg(ovPath);
+        dlg.setRuleOverride("PUNCT.DUPLICATE", false, "");
+        dlg.setRuleOverride("WORD.REPEATED", true, "suggestion");
+        QString err;
+        QVERIFY2(dlg.saveToFile(&err), qPrintable(err));
+        QVERIFY(QFile::exists(ovPath));
+
+        const QString doc = tmp.path() + "/rule_ov.txt";
+        {
+            QFile f(doc);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("研究，，进行进行工作。\n");
+        }
+        MainWindow w;
+        w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
+        w.service().setUserRulesOverridePath(ovPath);
+        QVERIFY(w.openDocument(doc));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+        bool sawDup = false;
+        bool sawRepeatedAsSug = false;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            auto* it = tree->topLevelItem(i);
+            if (it->text(2) == "，，") sawDup = true;
+            if (it->text(2) == "进行进行" && it->text(0) == "建议") sawRepeatedAsSug = true;
+        }
+        QVERIFY(!sawDup);
+        QVERIFY(sawRepeatedAsSug);
+    }
+
+    void batchReviewDialogAndReport() {
+        QTemporaryDir tmp;
+        QVERIFY(QFile::copy(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/copy_target.docx",
+                            tmp.path() + "/a.docx"));
+        QVERIFY(QFile::copy(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/simple.docx",
+                            tmp.path() + "/b.docx"));
+
+        BatchReviewDialog dlg(tmp.path() + "/user-dict.txt",
+                              tmp.path() + "/user-terminology.json",
+                              tmp.path() + "/user-rules-override.json");
+        QCOMPARE(dlg.addDirectory(tmp.path(), true), 2);
+        dlg.startBatch();
+        QTRY_VERIFY_WITH_TIMEOUT(!dlg.isRunning() && dlg.completedCount() == 2, 10000);
+
+        QString err;
+        const QString htmlOut = tmp.path() + "/batch.html";
+        const QString jsonOut = tmp.path() + "/batch.json";
+        QVERIFY2(dlg.exportSummaryReport(htmlOut, &err), qPrintable(err));
+        QVERIFY2(dlg.exportSummaryReport(jsonOut, &err), qPrintable(err));
+        QVERIFY(QFileInfo(htmlOut).size() > 100);
+        QFile jf(jsonOut);
+        QVERIFY(jf.open(QIODevice::ReadOnly));
+        const auto obj = QJsonDocument::fromJson(jf.readAll()).object();
+        QCOMPARE(obj["files"].toArray().size(), 2);
     }
 };
 QTEST_MAIN(TestGui)

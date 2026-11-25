@@ -49,10 +49,12 @@ public:
     ReviewWorker(const QString& path, bool fullMode, const QString& userDictPath,
                  std::atomic<bool>* cancelFlag, QObject* parent = nullptr,
                  const QString& userTermDictPath = QString(),
-                 const QString& docTypeOverride = QString())
+                 const QString& docTypeOverride = QString(),
+                 const QString& userRulesOverridePath = QString())
         : QObject(parent), path_(path), fullMode_(fullMode),
           userDictPath_(userDictPath), userTermDictPath_(userTermDictPath),
-          docTypeOverride_(docTypeOverride), cancelFlag_(cancelFlag) {}
+          docTypeOverride_(docTypeOverride),
+          userRulesOverridePath_(userRulesOverridePath), cancelFlag_(cancelFlag) {}
 
 public slots:
     void run();
@@ -70,6 +72,7 @@ private:
     QString userDictPath_;
     QString userTermDictPath_;
     QString docTypeOverride_;
+    QString userRulesOverridePath_;
     std::atomic<bool>* cancelFlag_ = nullptr;
 };
 
@@ -96,6 +99,10 @@ public:
     void setUserTermDictPath(const QString& path);
     QString userTermDictPath() const;
 
+    // 用户自定义规则启停与严重度覆盖配置（持久化于用户目录）。
+    void setUserRulesOverridePath(const QString& path);
+    QString userRulesOverridePath() const;
+
 signals:
     void progress(int percent, const QString& stage);
     void reviewFinished(ReviewResult result);
@@ -106,6 +113,7 @@ signals:
 private:
     QString defaultUserDictPath() const;
     QString defaultUserTermDictPath() const;
+    QString defaultUserRulesOverridePath() const;
 
     QThread* thread_ = nullptr;
     ReviewWorker* worker_ = nullptr;
@@ -113,6 +121,7 @@ private:
     bool running_ = false;
     QString userDictPath_;  // 空 = 使用默认用户目录路径
     QString userTermDictPath_;  // 空 = 使用默认用户目录路径
+    QString userRulesOverridePath_;  // 空 = 使用默认用户目录路径
 };
 
 }  // namespace proofreader

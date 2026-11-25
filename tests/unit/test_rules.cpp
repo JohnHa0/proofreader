@@ -634,6 +634,30 @@ private slots:
         QCOMPARE(issues[0].original, std::string("市数据局"));
         QCOMPARE(issues[0].suggestion, std::string("某市大数据管理局"));
     }
+
+    void ruleOverridesApplyAndSerialize() {
+        auto pack = loadRulePack(builtInRulesJson());
+        std::map<std::string, RuleOverride> ovs;
+        ovs["PUNCT.DUPLICATE"] = RuleOverride{false, ""};
+        ovs["WORD.REPEATED"] = RuleOverride{true, "suggestion"};
+        const std::string json = ruleOverridesToJson(ovs);
+        std::vector<std::string> warns;
+        const auto parsed = loadRuleOverrides(json, warns);
+        QCOMPARE(warns.size(), static_cast<size_t>(0));
+        QCOMPARE(parsed.size(), static_cast<size_t>(2));
+        applyRuleOverrides(pack, parsed);
+
+        RuleEngine engine;
+        for (auto& det : makeBuiltInDetectors()) engine.registerDetector(std::move(det));
+        engine.loadRules(pack);
+        const auto issues = engine.check({makeBlock("p1", "研究，，进行进行工作。")}, "all", "doc");
+        for (const auto& iss : issues) {
+            QVERIFY(iss.sourceId != "PUNCT.DUPLICATE");
+            if (iss.sourceId == "WORD.REPEATED") {
+                QCOMPARE(iss.severity, std::string("suggestion"));
+            }
+        }
+    }
 };
 
 QTEST_MAIN(TestRules)

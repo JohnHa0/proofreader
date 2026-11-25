@@ -124,7 +124,16 @@ void ReviewWorker::run() {
         emit failed(QString::fromStdString(result.error));
         return;
     }
-    const auto pack = rules::loadRulePack(rulesJson);
+    auto pack = rules::loadRulePack(rulesJson);
+    if (!userRulesOverridePath_.isEmpty() && QFileInfo::exists(userRulesOverridePath_)) {
+        QFile rof(userRulesOverridePath_);
+        if (rof.open(QIODevice::ReadOnly)) {
+            const auto overrides = rules::loadRuleOverrides(rof.readAll().toStdString(), loadWarns);
+            rules::applyRuleOverrides(pack, overrides);
+        } else {
+            loadWarns.push_back(QString("无法读取用户规则配置：%1").arg(userRulesOverridePath_).toStdString());
+        }
+    }
     result.rulesPackVersion = pack.packageVersion;
 
     // 专名词典（内置 + 用户自定义合并） + 用户英文词典 + Hunspell
@@ -285,6 +294,26 @@ QString ReviewService::userTermDictPath() const {
     return userTermDictPath_.isEmpty() ? defaultUserTermDictPath() : userTermDictPath_;
 }
 
+QString ReviewService::defaultUserRulesOverridePath() const {
+    const QString cfg = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString base = cfg.isEmpty()
+                             ? QDir(QDir::homePath()).filePath(".proofreader")
+                             : cfg;
+    return base + "/user-rules-override.json";
+}
+
+void ReviewService::setUserRulesOverridePath(const QString& path) {
+    if (path.isEmpty()) {
+        userRulesOverridePath_ = defaultUserRulesOverridePath();
+    } else {
+        userRulesOverridePath_ = path;
+    }
+}
+
+QString ReviewService::userRulesOverridePath() const {
+    return userRulesOverridePath_.isEmpty() ? defaultUserRulesOverridePath() : userRulesOverridePath_;
+}
+
 bool ReviewService::addToUserDict(const QString& term) {
     const QString trimmed = term.trimmed();
     if (trimmed.isEmpty() || trimmed.contains('\n') || trimmed.contains('\r') || trimmed.startsWith('#')) return false;
@@ -332,8 +361,9 @@ void ReviewService::startReview(const QString& path, bool fullMode,
     const QString dictPath =
         userDictPath_.isEmpty() ? defaultUserDictPath() : userDictPath_;
     const QString termDictPath = userTermDictPath();
+    const QString rulesOverridePath = userRulesOverridePath();
     worker_ = new ReviewWorker(path, fullMode, dictPath, &cancelFlag_, nullptr,
-                               termDictPath, docTypeOverride);
+                               termDictPath, docTypeOverride, rulesOverridePath);
 
     worker_->moveToThread(thread_);
 

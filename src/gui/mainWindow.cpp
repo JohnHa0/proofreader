@@ -1,6 +1,8 @@
 // 五区审阅工作区实现（implement.md §P3.1 / T5）。
 // 完全离线；校审经 ReviewService 工作线程，本文件只在主线程更新 UI，不触碰 worker。
 #include "gui/mainWindow.h"
+#include "gui/batchReviewDialog.h"
+#include "gui/ruleSettingsDialog.h"
 #include "gui/termDictDialog.h"
 
 #include "common/unicode.h"
@@ -12,9 +14,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMouseEvent>
 #include <QSaveFile>
 #include <QKeySequence>
 #include <QSignalBlocker>
+#include <QTextCharFormat>
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -69,6 +73,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QString::fromUtf8("公文校审工作台"));
     service_.setUserDictPath(QString());  // 使用默认用户目录
     service_.setUserTermDictPath(QString());
+    service_.setUserRulesOverridePath(QString());
     buildUi();
 
     connect(&service_, &ReviewService::progress, this, &MainWindow::onProgress);
@@ -147,6 +152,10 @@ void MainWindow::buildUi() {
     bar->addSeparator();
     actTermDict_ = bar->addAction(QString::fromUtf8("专名词典…"));
     actTermDict_->setToolTip(QString::fromUtf8("管理自定义机构名、简称/历史旧称映射及保护词"));
+    actRuleSettings_ = bar->addAction(QString::fromUtf8("规则设置…"));
+    actRuleSettings_->setToolTip(QString::fromUtf8("按场景启停检查规则或调整严重度级别"));
+    actBatchReview_ = bar->addAction(QString::fromUtf8("批量校审…"));
+    actBatchReview_->setToolTip(QString::fromUtf8("扫描文件夹或多文档进行批量校审并导出汇总报告"));
 
     connect(actOpen_, &QAction::triggered, this, &MainWindow::onOpen);
     connect(actQuick_, &QAction::triggered, this, &MainWindow::onQuickReview);
@@ -154,6 +163,8 @@ void MainWindow::buildUi() {
     connect(actExportReport_, &QAction::triggered, this, &MainWindow::onExportReport);
     connect(actExportCopy_, &QAction::triggered, this, &MainWindow::onExportCopy);
     connect(actTermDict_, &QAction::triggered, this, &MainWindow::onOpenTermDict);
+    connect(actRuleSettings_, &QAction::triggered, this, &MainWindow::onOpenRuleSettings);
+    connect(actBatchReview_, &QAction::triggered, this, &MainWindow::onOpenBatchReview);
 
     // ---- 中央：左(预览+卡片) / 右(问题列表) ----
     QSplitter* root = new QSplitter(Qt::Horizontal, this);
@@ -167,6 +178,7 @@ void MainWindow::buildUi() {
     QFont previewFont = previewEdit_->font();
     previewFont.setPointSize(11);
     previewEdit_->setFont(previewFont);
+    previewEdit_->viewport()->installEventFilter(this);
 
     // (4) 问题卡片
     QGroupBox* card = new QGroupBox(QString::fromUtf8("问题详情"));
@@ -346,6 +358,7 @@ bool MainWindow::openDocument(const QString& file) {
     sessionNotice_.clear();
     blockTextStartU16_.clear();
     blockIndexById_.clear();
+    issueU16Spans_.clear();
     currentIndex_ = -1;
     previewEdit_->clear();
     issueTree_->clear();
@@ -457,6 +470,8 @@ void MainWindow::updateActions() {
     actOpen_->setEnabled(!busy_);
     if (docTypeCombo_) docTypeCombo_->setEnabled(!busy_);
     if (actTermDict_) actTermDict_->setEnabled(!busy_);
+    if (actRuleSettings_) actRuleSettings_->setEnabled(!busy_);
+    if (actBatchReview_) actBatchReview_->setEnabled(!busy_);
     actQuick_->setEnabled(!busy_ && !filePath_.isEmpty());
     actExportReport_->setEnabled(!busy_ && hasResult_);
     bool canCopy = false;
@@ -656,31 +671,124 @@ void MainWindow::clearCard() {
     addDictBtn_->setEnabled(false);
 }
 
+void MainWindow::buildIssueU16Spans() {
+    issueU16Spans_.clear();
+    issueU16Spans_.reserve(issues_.size());
+    for (int i = 0; i < static_cast<int>(issues_.size()); ++i) {
+        const Issue& iss = issues_[i];
+        auto it = blockIndexById_.find(iss.anchor.blockId);
+        if (it == blockIndexById_.end()) continue;
+        const int bi = it->second;
+        const std::string& btxt = blocks_[bi].textUtf8;
+        const int base = blockTextStartU16_[bi];
+        const int startU16 = base + cpToU16(btxt, iss.anchor.span.startCp);
+        const int endU16 = base + cpToU16(btxt, iss.anchor.span.endCp);
+        if (endU16 > startU16) {
+            issueU16Spans_.push_back({startU16, endU16, i});
+        }
+    }
+}
+
+void MainWindow::refreshPreviewHighlights(int focusedIssueIndex) {
+    QList<QTextEdit::ExtraSelection> extra;
+    constexpr int kMaxBackgroundHighlights = 1500;
+    int bgCount = 0;
+
+    for (const auto& sp : issueU16Spans_) {
+        if (sp.issueIndex == focusedIssueIndex) continue;
+        if (bgCount >= kMaxBackgroundHighlights) break;
+        const Issue& iss = issues_[sp.issueIndex];
+        // 已处理的问题不再铺底色，保持原文视觉清爽
+        if (decisionMap_.find(iss.id) != decisionMap_.end()) continue;
+
+        QTextEdit::ExtraSelection sel;
+        sel.cursor = QTextCursor(previewEdit_->document());
+        sel.cursor.setPosition(sp.startU16);
+        sel.cursor.setPosition(sp.endU16, QTextCursor::KeepAnchor);
+        if (iss.severity == "error") {
+            sel.format.setBackground(QBrush(QColor(254, 226, 226)));
+            sel.format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            sel.format.setUnderlineColor(QColor(220, 38, 38));
+        } else if (iss.severity == "warning") {
+            sel.format.setBackground(QBrush(QColor(254, 243, 199)));
+            sel.format.setUnderlineStyle(QTextCharFormat::SingleUnderline);
+            sel.format.setUnderlineColor(QColor(217, 119, 6));
+        } else {
+            sel.format.setBackground(QBrush(QColor(219, 234, 254)));
+            sel.format.setUnderlineStyle(QTextCharFormat::SingleUnderline);
+            sel.format.setUnderlineColor(QColor(37, 99, 235));
+        }
+        extra.append(sel);
+        ++bgCount;
+    }
+
+    if (focusedIssueIndex >= 0 && focusedIssueIndex < static_cast<int>(issues_.size())) {
+        for (const auto& sp : issueU16Spans_) {
+            if (sp.issueIndex == focusedIssueIndex) {
+                QTextEdit::ExtraSelection sel;
+                sel.cursor = QTextCursor(previewEdit_->document());
+                sel.cursor.setPosition(sp.startU16);
+                sel.cursor.setPosition(sp.endU16, QTextCursor::KeepAnchor);
+                sel.format.setBackground(QBrush(QColor(253, 224, 71)));
+                sel.format.setForeground(QBrush(QColor(17, 24, 39)));
+                extra.append(sel);
+                break;
+            }
+        }
+    }
+    previewEdit_->setExtraSelections(extra);
+}
+
 void MainWindow::highlightIssue(int issueIndex) {
     if (issueIndex < 0 || issueIndex >= static_cast<int>(issues_.size())) return;
-    const Issue& iss = issues_[issueIndex];
-    auto it = blockIndexById_.find(iss.anchor.blockId);
-    if (it == blockIndexById_.end()) return;
-    const int bi = it->second;
-    const std::string& btxt = blocks_[bi].textUtf8;
-    const int base = blockTextStartU16_[bi];
-    const int startU16 = base + cpToU16(btxt, iss.anchor.span.startCp);
-    const int endU16 = base + cpToU16(btxt, iss.anchor.span.endCp);
+    refreshPreviewHighlights(issueIndex);
+    for (const auto& sp : issueU16Spans_) {
+        if (sp.issueIndex == issueIndex) {
+            QTextCursor cur(previewEdit_->document());
+            cur.setPosition(sp.startU16);
+            previewEdit_->setTextCursor(cur);
+            previewEdit_->ensureCursorVisible();
+            break;
+        }
+    }
+}
 
-    // 清除既有高亮，标记当前问题。
-    QList<QTextEdit::ExtraSelection> extra;
-    QTextEdit::ExtraSelection sel;
-    sel.cursor = QTextCursor(previewEdit_->document());
-    sel.cursor.setPosition(startU16);
-    sel.cursor.setPosition(endU16, QTextCursor::KeepAnchor);
-    sel.format.setBackground(QBrush(QColor(255, 235, 120)));
-    extra.append(sel);
-    previewEdit_->setExtraSelections(extra);
+void MainWindow::selectIssueByIndex(int issueIndex) {
+    if (issueIndex < 0 || issueIndex >= static_cast<int>(issues_.size())) return;
+    for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
+        auto* item = issueTree_->topLevelItem(i);
+        if (item->data(0, Qt::UserRole).toInt() == issueIndex) {
+            if (item->isHidden()) {
+                // 若被当前筛选隐藏，则重置筛选以展现该问题
+                QSignalBlocker b1(sevFilter_), b2(catFilter_), b3(stateFilter_), b4(searchEdit_);
+                sevFilter_->setCurrentIndex(0);
+                catFilter_->setCurrentIndex(0);
+                stateFilter_->setCurrentIndex(0);
+                searchEdit_->clear();
+                applyFilters();
+            }
+            issueTree_->setCurrentItem(item);
+            issueTree_->scrollToItem(item);
+            return;
+        }
+    }
+}
 
-    QTextCursor cur(previewEdit_->document());
-    cur.setPosition(startU16);
-    previewEdit_->setTextCursor(cur);
-    previewEdit_->ensureCursorVisible();
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (previewEdit_ && watched == previewEdit_->viewport() &&
+        event->type() == QEvent::MouseButtonRelease) {
+        auto* me = static_cast<QMouseEvent*>(event);
+        if (me->button() == Qt::LeftButton && !previewEdit_->textCursor().hasSelection()) {
+            const int pos = previewEdit_->cursorForPosition(me->pos()).position();
+            for (const auto& sp : issueU16Spans_) {
+                if (pos >= sp.startU16 && pos < sp.endU16) {
+                    selectIssueByIndex(sp.issueIndex);
+                    break;
+                }
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::recordDecision(const Issue& iss, ReviewDecision::Action action, bool save) {
@@ -696,6 +804,7 @@ void MainWindow::recordDecision(const Issue& iss, ReviewDecision::Action action,
     }
     updateNoticeSummary();
     applyFilters();
+    refreshPreviewHighlights(currentIndex_);
     updateActions();
     if (save) saveSession();
 }
@@ -798,6 +907,27 @@ void MainWindow::onOpenTermDict() {
     }
 }
 
+void MainWindow::onOpenRuleSettings() {
+    RuleSettingsDialog dlg(service_.userRulesOverridePath(), this);
+    if (dlg.exec() == QDialog::Accepted) {
+        statusBar()->showMessage(
+            QString::fromUtf8("规则设置已保存，将在下次校审时生效"), 4000);
+    }
+}
+
+void MainWindow::onOpenBatchReview() {
+    const QString docType = docTypeCombo_ ? docTypeCombo_->currentData().toString() : QStringLiteral("all");
+    BatchReviewDialog dlg(service_.userDictPath(), service_.userTermDictPath(),
+                          service_.userRulesOverridePath(), docType, this);
+    connect(&dlg, &BatchReviewDialog::openFileRequested, this, [this, &dlg](const QString& path) {
+        if (openDocument(path)) {
+            dlg.accept();
+            onQuickReview();
+        }
+    });
+    dlg.exec();
+}
+
 int MainWindow::acceptAllSafe() {
     if (!hasResult_ || busy_) return 0;
     int count = 0;
@@ -818,6 +948,7 @@ int MainWindow::acceptAllSafe() {
     if (count > 0) {
         updateNoticeSummary();
         applyFilters();
+        refreshPreviewHighlights(currentIndex_);
         updateActions();
         saveSession();
     }
@@ -904,10 +1035,12 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     sessionNotice_.clear();
     populatePreview(blocks_);
     populateIssues(issues_);
+    buildIssueU16Spans();
     const int restored = loadSession();
     if (restored > 0) {
         applyFilters();
     }
+    refreshPreviewHighlights(-1);
     updateNoticeSummary();
     clearCard();
     currentIndex_ = -1;
