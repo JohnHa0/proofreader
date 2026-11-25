@@ -237,6 +237,8 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
     bool curReadOnly = false;
     bool curProtected = false;
     bool curInTable = false;
+    bool curCentered = false;
+    int curMaxSz = 0;
     bool curHadIns = false, curHadDel = false, curHadLink = false;
     std::vector<std::string> curNotes;
     std::vector<std::string> tcNotes;  // 单元格级备注（tcPr 先于 w:p 出现）
@@ -266,8 +268,17 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             blk.textUtf8 = curText.toUtf8().toStdString();
             blk.role = curInTable ? "table" : "body";
             auto it = styles.find(curStyle);
-            if (it != styles.end() && looksLikeTitle(it->second) && !curInTable)
+            if (it != styles.end() && looksLikeTitle(it->second) && !curInTable) {
                 blk.role = "title";
+            } else if (!curInTable && (curCentered || curMaxSz >= 32)) {
+                // 常见公文主标题常直接用正文样式+居中/大字号（≥16pt，即 w:sz>=32），
+                // 未设 Heading 样式时轻量启发式识别为 title，改善显示与结构校审。
+                const QString trimmed = curText.trimmed();
+                if (trimmed.size() >= 2 && trimmed.size() <= 80 &&
+                    !trimmed.endsWith(QChar(0x3002)) && !trimmed.contains('\n')) {
+                    blk.role = "title";
+                }
+            }
             blk.readOnly = curReadOnly;
             blk.unsupportedForPatch = curProtected;
             blk.notes = curNotes;
@@ -282,6 +293,8 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
         curReadOnly = false;
         curProtected = false;
         curInTable = false;
+        curCentered = false;
+        curMaxSz = 0;
         curHadIns = false;
         curHadDel = false;
         curHadLink = false;
@@ -312,6 +325,19 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             }
             if (ln == "pStyle") {
                 curStyle = a.value("w:val").toString().toStdString();
+                continue;
+            }
+            if (ln == "jc") {
+                if (haveCur && a.value("w:val") == QStringLiteral("center"))
+                    curCentered = true;
+                continue;
+            }
+            if (ln == "sz" || ln == "szCs") {
+                if (haveCur) {
+                    bool ok = false;
+                    const int sz = a.value("w:val").toInt(&ok);
+                    if (ok && sz > curMaxSz) curMaxSz = sz;
+                }
                 continue;
             }
             if (ln == "ins") {

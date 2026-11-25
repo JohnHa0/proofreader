@@ -23,8 +23,10 @@
 #include <QAbstractItemView>
 #include <QAction>
 #include <QBrush>
+#include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -34,7 +36,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
@@ -42,8 +43,9 @@
 #include <QStringList>
 #include <QStatusBar>
 #include <QSysInfo>
+#include <QTextBlockFormat>
 #include <QTextCursor>
-#include <QTextEdit>  // QTextExtraSelection
+#include <QTextEdit>  // QTextEdit & QTextExtraSelection
 #include <QToolBar>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -102,8 +104,8 @@ void MainWindow::buildUi() {
         "QGroupBox { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
         "  margin-top: 10px; padding-top: 10px; font-weight: 600; color: #1F2937; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
-        "QPlainTextEdit { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
-        "  padding: 8px; selection-background-color: #BFDBFE; color: #1E293B; }"
+        "QTextEdit { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
+        "  padding: 12px 16px; selection-background-color: #BFDBFE; color: #1E293B; }"
         "QTreeWidget { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
         "  alternate-background-color: #F8FAFC; }"
         "QTreeWidget::item { padding: 4px 2px; }"
@@ -171,10 +173,29 @@ void MainWindow::buildUi() {
     root->setContentsMargins(10, 10, 10, 10);
     root->setHandleWidth(8);
 
-    // (2) 只读预览
-    previewEdit_ = new QPlainTextEdit;
+    // (2) 只读预览 + 阅读辅助条
+    QWidget* previewToolbar = new QWidget;
+    QHBoxLayout* ptLay = new QHBoxLayout(previewToolbar);
+    ptLay->setContentsMargins(2, 0, 2, 0);
+    ptLay->setSpacing(10);
+    showBlockTagsChk_ = new QCheckBox(QString::fromUtf8("显示段落/ID 标记"));
+    showBlockTagsChk_->setChecked(false);
+    showBlockTagsChk_->setToolTip(QString::fromUtf8("默认以干净公文排版预览；勾选后可查看各块 XML ID 与角色"));
+    openExternalBtn_ = new QPushButton(QString::fromUtf8("用默认软件打开原件"));
+    openExternalBtn_->setToolTip(QString::fromUtf8("使用系统默认办公软件（如 WPS/LibreOffice）打开原件对照版式"));
+    openExternalBtn_->setEnabled(false);
+    auto* previewTip = new QLabel(QString::fromUtf8("点击高亮问题可反向定位右侧卡片"));
+    previewTip->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
+    ptLay->addWidget(showBlockTagsChk_);
+    ptLay->addWidget(openExternalBtn_);
+    ptLay->addStretch(1);
+    ptLay->addWidget(previewTip);
+    connect(showBlockTagsChk_, &QCheckBox::toggled, this, &MainWindow::onToggleBlockTags);
+    connect(openExternalBtn_, &QPushButton::clicked, this, &MainWindow::onOpenExternal);
+
+    previewEdit_ = new QTextEdit;
     previewEdit_->setReadOnly(true);
-    previewEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    previewEdit_->setLineWrapMode(QTextEdit::WidgetWidth);
     QFont previewFont = previewEdit_->font();
     previewFont.setPointSize(11);
     previewEdit_->setFont(previewFont);
@@ -228,7 +249,8 @@ void MainWindow::buildUi() {
     QWidget* leftCol = new QWidget;
     QVBoxLayout* lv = new QVBoxLayout(leftCol);
     lv->setContentsMargins(0, 0, 0, 0);
-    lv->setSpacing(8);
+    lv->setSpacing(6);
+    lv->addWidget(previewToolbar);
     lv->addWidget(previewEdit_, 3);
     lv->addWidget(card, 1);
 
@@ -472,6 +494,7 @@ void MainWindow::updateActions() {
     if (actTermDict_) actTermDict_->setEnabled(!busy_);
     if (actRuleSettings_) actRuleSettings_->setEnabled(!busy_);
     if (actBatchReview_) actBatchReview_->setEnabled(!busy_);
+    if (openExternalBtn_) openExternalBtn_->setEnabled(!busy_ && !filePath_.isEmpty());
     actQuick_->setEnabled(!busy_ && !filePath_.isEmpty());
     actExportReport_->setEnabled(!busy_ && hasResult_);
     bool canCopy = false;
@@ -516,24 +539,108 @@ QString MainWindow::roleLabel(const std::string& role) {
 void MainWindow::populatePreview(const std::vector<TextBlock>& blocks) {
     blockTextStartU16_.clear();
     blockIndexById_.clear();
-    QString doc;
+    previewEdit_->clear();
+
+    const bool showTags = showBlockTagsChk_ && showBlockTagsChk_->isChecked();
+    QTextCursor cur(previewEdit_->document());
+    cur.beginEditBlock();
+
+    QTextCharFormat tagFmt;
+    tagFmt.setForeground(QBrush(QColor(100, 116, 139)));
+    tagFmt.setFontPointSize(9);
+
+    QTextCharFormat titleCharFmt;
+    titleCharFmt.setFontWeight(QFont::Bold);
+    titleCharFmt.setFontPointSize(14);
+    titleCharFmt.setForeground(QBrush(QColor(15, 23, 42)));
+
+    QTextCharFormat bodyCharFmt;
+    bodyCharFmt.setFontPointSize(11);
+    bodyCharFmt.setForeground(QBrush(QColor(30, 41, 59)));
+
+    QTextCharFormat tableCharFmt;
+    tableCharFmt.setFontPointSize(10.5);
+    tableCharFmt.setForeground(QBrush(QColor(51, 65, 85)));
+
+    QTextCharFormat auxCharFmt;
+    auxCharFmt.setFontPointSize(9.5);
+    auxCharFmt.setForeground(QBrush(QColor(100, 116, 139)));
+
     int off = 0;
     for (size_t i = 0; i < blocks.size(); ++i) {
         const TextBlock& b = blocks[i];
-        const QString header = QString("[%1] (id=%2)\n")
-            .arg(roleLabel(b.role))
-            .arg(QString::fromStdString(b.id));
         blockIndexById_[b.id] = static_cast<int>(i);
-        blockTextStartU16_.push_back(off + header.size());
-        doc += header;
-        off += header.size();
+
+        QTextBlockFormat bfmt;
+        bfmt.setTopMargin(4);
+        bfmt.setBottomMargin(6);
+        bfmt.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+
+        if (b.role == "title") {
+            bfmt.setAlignment(Qt::AlignHCenter);
+            bfmt.setTopMargin(10);
+            bfmt.setBottomMargin(10);
+        } else if (b.role == "table") {
+            bfmt.setBackground(QBrush(QColor(248, 250, 252)));
+            bfmt.setLeftMargin(14);
+            bfmt.setRightMargin(14);
+            bfmt.setTopMargin(2);
+            bfmt.setBottomMargin(2);
+        } else if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
+            bfmt.setBackground(QBrush(QColor(241, 245, 249)));
+            bfmt.setLeftMargin(8);
+            bfmt.setTopMargin(2);
+            bfmt.setBottomMargin(2);
+        }
+
+        if (i > 0) {
+            cur.insertBlock(bfmt);
+            ++off;
+        } else {
+            cur.setBlockFormat(bfmt);
+        }
+
+        if (showTags) {
+            const QString header = QString("[%1] (id=%2)\n")
+                .arg(roleLabel(b.role))
+                .arg(QString::fromStdString(b.id));
+            cur.insertText(header, tagFmt);
+            off += header.size();
+        } else if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
+            const QString prefix = QString("[%1] ").arg(roleLabel(b.role));
+            cur.insertText(prefix, tagFmt);
+            off += prefix.size();
+        }
+
+        blockTextStartU16_.push_back(off);
         const QString txt = QString::fromStdString(b.textUtf8);
-        doc += txt;
+        const QTextCharFormat& cf =
+            (b.role == "title") ? titleCharFmt :
+            (b.role == "table") ? tableCharFmt :
+            (b.role == "header" || b.role == "footer" || b.role == "footnote") ? auxCharFmt :
+            bodyCharFmt;
+        cur.insertText(txt, cf);
         off += txt.size();
-        doc += "\n";
-        off += 1;
     }
-    previewEdit_->setPlainText(doc);
+    cur.endEditBlock();
+
+    QTextCursor top(previewEdit_->document());
+    top.setPosition(0);
+    previewEdit_->setTextCursor(top);
+}
+
+void MainWindow::onToggleBlockTags() {
+    if (blocks_.empty()) return;
+    populatePreview(blocks_);
+    buildIssueU16Spans();
+    refreshPreviewHighlights(currentIndex_);
+}
+
+void MainWindow::onOpenExternal() {
+    if (filePath_.isEmpty() || !QFileInfo::exists(filePath_)) return;
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(filePath_))) {
+        statusBar()->showMessage(QString::fromUtf8("未能调起系统默认办公软件打开该文件"), 3500);
+    }
 }
 
 void MainWindow::populateIssues(const std::vector<Issue>& issues) {

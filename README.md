@@ -88,3 +88,41 @@ config/app.default.json    默认配置（限额、路径、文档类型）
 scripts/probe_system.sh    只读环境探测 → docs/system-profile-<arch>.txt
 docs/                      状态、架构、测试报告、已知限制
 ```
+
+
+# 如何测试和体验软件
+
+你可以在项目根目录 /home/junyao/文档/Code/proofreader 通过以下几种方式测试软件：
+
+1. 启动桌面 GUI 工作台（推荐交互体验）
+
+在有图形界面的终端中运行（使用 conda proofreader 环境）：
+
+bash
+cd /home/junyao/文档/Code/proofreader
+/home/junyao/miniconda3/bin/conda run -n proofreader ./build/release/proofreader-gui
+
+推荐手测流程：
+
+打开与拖拽：点击 打开…（或直接把 tests/fixtures/copy_target.docx 拖入窗口），在工具栏切换不同文种（如 通知），按 F5 或点击 快速校审。
+双向联动与批量采纳：观察原文的红/黄/蓝底纹标注，直接点击原文中的高亮词查看右侧联动；点击 全部接受安全建议 或逐条接受/忽略，然后点击 导出副本 生成新 .docx（原文件字节不变）。
+会话恢复：关闭窗口再重新打开同一文档并按 F5，观察状态栏提示“已从会话文件恢复 N 条历史决策”。
+专名词典与规则设置：点击 专名词典… 新增一条自定义机构简称映射；点击 规则设置… 关闭某条规则或调整严重度，再次按 F5 即可生效。
+批量校审：点击 批量校审…，选择 tests/fixtures/ 目录，点击 开始批量校审，完成后双击任意一行跳转精审，或导出汇总报告。
+2. 运行全套自动化单元测试与集成测试
+bash
+cd /home/junyao/文档/Code/proofreader
+ctest --test-dir build/release --output-on-failure
+
+(提示：如果更改了源码需要重新编译，先运行：export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig" && cmake --build build/release --parallel 4)
+
+3. 命令行（CLI）快速测试
+bash
+# 1. 环境与配置自检
+./build/release/proofreader-cli doctor
+# 2. 校审文档并输出增强版 HTML 报告（可在浏览器中离线打开）
+./build/release/proofreader-cli check tests/fixtures/copy_target.docx --mode rules --format html --output /tmp/report.html
+# 3. 安全回写新副本（绝不改动原文件）
+./build/release/proofreader-cli apply tests/fixtures/copy_target.docx --output /tmp/fixed_copy.docx
+# 4. 性能基准测试（重复运行 5 次统计 min/p50/p95）
+./build/release/proofreader-cli bench tests/fixtures/simple.docx --iterations 5

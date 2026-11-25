@@ -11,14 +11,15 @@
 #include <vector>
 
 class QAction;
+class QCheckBox;
 class QComboBox;
 class QDragEnterEvent;
 class QDropEvent;
 class QLabel;
 class QLineEdit;
-class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
+class QTextEdit;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -47,6 +48,8 @@ private slots:
     void onOpenBatchReview();
     void onAcceptAllSafe();
     void onNextPending();
+    void onToggleBlockTags();
+    void onOpenExternal();
     void onIssueSelectionChanged();
     void onFilterChanged();
     void onAccept();
@@ -102,7 +105,9 @@ private:
     QAction* actBatchReview_ = nullptr;
     QComboBox* docTypeCombo_ = nullptr;
 
-    QPlainTextEdit* previewEdit_ = nullptr;
+    QTextEdit* previewEdit_ = nullptr;
+    QCheckBox* showBlockTagsChk_ = nullptr;
+    QPushButton* openExternalBtn_ = nullptr;
     QTreeWidget* issueTree_ = nullptr;
     QComboBox* sevFilter_ = nullptr;
     QComboBox* catFilter_ = nullptr;

@@ -7,7 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QFile>
-#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QTest>
 #include "gui/mainWindow.h"
 #include "gui/termDictDialog.h"
@@ -134,6 +134,8 @@ private slots:
             f.write("请市数局牵头落实。\n");
         }
         MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
         w.service().setUserTermDictPath(termPath);
         QVERIFY(w.openDocument(doc));
@@ -156,13 +158,15 @@ private slots:
         const QString doc = tmp.path() + "/click.docx";
         QVERIFY(QFile::copy(srcOrig, doc));
         MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
         w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
         w.service().setUserRulesOverridePath(tmp.path() + "/user-rules-override.json");
         QVERIFY(w.openDocument(doc));
         QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
         auto* tree = w.findChild<QTreeWidget*>();
-        auto* preview = w.findChild<QPlainTextEdit*>();
+        auto* preview = w.findChild<QTextEdit*>();
         QVERIFY(tree && preview);
         QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
         // 应已铺设全量问题底纹
@@ -196,6 +200,8 @@ private slots:
             f.write("研究，，进行进行工作。\n");
         }
         MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
         w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
         w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
         w.service().setUserRulesOverridePath(ovPath);
