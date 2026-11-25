@@ -35,11 +35,18 @@ public:
     };
 
     static TermDictionary load(const std::string& jsonText);
+    static std::string toJson(const std::vector<TermEntry>& entries,
+                              const std::string& packageName = "user-terminology",
+                              const std::string& version = "1.0.0");
+
+    // 合并另一词典（同 canonical/id 合并变体，新词条追加），并重建 AC 自动机。
+    void merge(const TermDictionary& other);
 
     bool empty() const { return entries_.empty(); }
     std::size_t entryCount() const { return entries_.size(); }
     const std::string& version() const { return version_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
+    const std::vector<TermEntry>& entries() const { return entries_; }
     const TermEntry& entry(int i) const { return entries_.at(i); }
     const TermVariant& variant(int e, int v) const { return entries_.at(e).variants.at(v); }
 

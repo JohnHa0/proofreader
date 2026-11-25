@@ -145,7 +145,7 @@ add_custom_command(TARGET proofreader-cli POST_BUILD
           $<TARGET_FILE_DIR:proofreader-cli>/terminology.json)
 
 if(PROOF_BUILD_GUI)
-  add_executable(proofreader-gui src/gui/main.cpp src/gui/mainWindow.cpp)
+  add_executable(proofreader-gui src/gui/main.cpp src/gui/mainWindow.cpp src/gui/termDictDialog.cpp)
   target_link_libraries(proofreader-gui PRIVATE proofreader-core Qt5::Widgets)
 endif()
 
@@ -227,7 +227,7 @@ if(PROOF_BUILD_TESTS)
   add_test(NAME unit.model COMMAND proofreader-tests-model)
 
   if(PROOF_BUILD_GUI)
-    add_executable(proofreader-tests-gui tests/unit/test_gui.cpp src/gui/mainWindow.cpp)
+    add_executable(proofreader-tests-gui tests/unit/test_gui.cpp src/gui/mainWindow.cpp src/gui/termDictDialog.cpp)
     target_compile_definitions(proofreader-tests-gui PRIVATE
       PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(proofreader-tests-gui PRIVATE proofreader-core Qt5::Widgets Qt5::Test)

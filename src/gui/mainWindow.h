@@ -7,6 +7,7 @@
 
 #include <QMainWindow>
 #include <map>
+#include <unordered_map>
 #include <vector>
 
 class QAction;
@@ -30,6 +31,10 @@ public:
     bool openDocument(const QString& path);
     bool exportReport(const QString& path, QString& error) const;
     exporter::WriteResult exportCopy(const QString& path) const;
+    QString sessionFilePath() const;
+    ReviewService& service() { return service_; }
+    int acceptAllSafe();
+    int decisionCount() const { return static_cast<int>(decisions_.size()); }
 
 private slots:
     void onOpen();
@@ -37,6 +42,9 @@ private slots:
     void onCancel();
     void onExportReport();
     void onExportCopy();
+    void onOpenTermDict();
+    void onAcceptAllSafe();
+    void onNextPending();
     void onIssueSelectionChanged();
     void onFilterChanged();
     void onAccept();
@@ -62,7 +70,10 @@ private:
     void showIssueCard(const Issue& iss);
     void clearCard();
     void highlightIssue(int issueIndex);
-    void recordDecision(const Issue& iss, ReviewDecision::Action action);
+    void recordDecision(const Issue& iss, ReviewDecision::Action action, bool save = true);
+    void updateNoticeSummary();
+    bool saveSession() const;
+    int loadSession();
     int currentIndex() const;
     static QString roleLabel(const std::string& role);
 
@@ -74,6 +85,8 @@ private:
     QAction* actCancel_ = nullptr;
     QAction* actExportReport_ = nullptr;
     QAction* actExportCopy_ = nullptr;
+    QAction* actTermDict_ = nullptr;
+    QComboBox* docTypeCombo_ = nullptr;
 
     QPlainTextEdit* previewEdit_ = nullptr;
     QTreeWidget* issueTree_ = nullptr;
@@ -82,6 +95,8 @@ private:
     QComboBox* stateFilter_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
     QLabel* noticeLabel_ = nullptr;
+    QPushButton* acceptAllSafeBtn_ = nullptr;
+    QPushButton* nextPendingBtn_ = nullptr;
 
     QLineEdit* originalEdit_ = nullptr;
     QLineEdit* suggestionEdit_ = nullptr;
@@ -105,6 +120,8 @@ private:
     std::vector<TextBlock> blocks_;
     std::vector<Issue> issues_;
     std::vector<ReviewDecision> decisions_;
+    std::unordered_map<std::string, ReviewDecision::Action> decisionMap_;
+    QString sessionNotice_;
     // 预览采用单个只读 QPlainTextEdit，记录每个块正文在预览文本中的起始 UTF-16
     // 偏移，以便将 issue 的码点区间 [startCp, endCp) 换算为 QTextCursor 位置并高亮。
     std::vector<int> blockTextStartU16_;  // 与 blocks_ 并行

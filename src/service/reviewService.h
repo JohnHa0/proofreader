@@ -47,9 +47,12 @@ class ReviewWorker : public QObject {
     Q_OBJECT
 public:
     ReviewWorker(const QString& path, bool fullMode, const QString& userDictPath,
-                 std::atomic<bool>* cancelFlag, QObject* parent = nullptr)
+                 std::atomic<bool>* cancelFlag, QObject* parent = nullptr,
+                 const QString& userTermDictPath = QString(),
+                 const QString& docTypeOverride = QString())
         : QObject(parent), path_(path), fullMode_(fullMode),
-          userDictPath_(userDictPath), cancelFlag_(cancelFlag) {}
+          userDictPath_(userDictPath), userTermDictPath_(userTermDictPath),
+          docTypeOverride_(docTypeOverride), cancelFlag_(cancelFlag) {}
 
 public slots:
     void run();
@@ -65,6 +68,8 @@ private:
     QString path_;
     bool fullMode_ = false;
     QString userDictPath_;
+    QString userTermDictPath_;
+    QString docTypeOverride_;
     std::atomic<bool>* cancelFlag_ = nullptr;
 };
 
@@ -75,7 +80,8 @@ public:
     ~ReviewService() override;
 
     // 启动一次校审（快速=规则；全面=规则+模型，无模型时模型部分降级为说明）。
-    void startReview(const QString& path, bool fullMode);
+    void startReview(const QString& path, bool fullMode,
+                     const QString& docTypeOverride = QString());
     // 请求取消当前校审（尽快生效，结果标记 cancelled）。
     void cancel();
     bool isRunning() const { return running_; }
@@ -86,6 +92,10 @@ public:
     // 追加一个词到用户词典（去重、建目录）；成功返回 true。
     bool addToUserDict(const QString& term);
 
+    // 用户自定义中文专名词典（GUI 可视化管理，持久化于用户目录）。
+    void setUserTermDictPath(const QString& path);
+    QString userTermDictPath() const;
+
 signals:
     void progress(int percent, const QString& stage);
     void reviewFinished(ReviewResult result);
@@ -95,12 +105,14 @@ signals:
 
 private:
     QString defaultUserDictPath() const;
+    QString defaultUserTermDictPath() const;
 
     QThread* thread_ = nullptr;
     ReviewWorker* worker_ = nullptr;
     std::atomic<bool> cancelFlag_{false};
     bool running_ = false;
     QString userDictPath_;  // 空 = 使用默认用户目录路径
+    QString userTermDictPath_;  // 空 = 使用默认用户目录路径
 };
 
 }  // namespace proofreader

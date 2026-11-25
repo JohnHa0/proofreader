@@ -122,6 +122,7 @@ TermDictionary TermDictionary::load(const std::string& jsonText)
 
 void TermDictionary::buildAc()
 {
+    ac_.clear();
     acReady_ = false;
     if (entries_.empty())
         return;
@@ -222,6 +223,83 @@ std::vector<TermDictionary::Match> TermDictionary::match(const std::string& text
 const char* builtInTerminologyJson()
 {
     return kBuiltInTerminologyJson;
+}
+
+void TermDictionary::merge(const TermDictionary& other)
+{
+    for (const auto& w : other.warnings_)
+        warnings_.push_back(w);
+    if (other.entries_.empty())
+        return;
+    for (const auto& oe : other.entries_) {
+        int found = -1;
+        for (int i = 0; i < static_cast<int>(entries_.size()); ++i) {
+            if ((!oe.id.empty() && entries_[i].id == oe.id) ||
+                entries_[i].canonical == oe.canonical) {
+                found = i;
+                break;
+            }
+        }
+        if (found < 0) {
+            entries_.push_back(oe);
+        } else {
+            TermEntry& dst = entries_[found];
+            if (!oe.notes.empty())
+                dst.notes = oe.notes;
+            for (const auto& ov : oe.variants) {
+                bool vFound = false;
+                for (auto& dv : dst.variants) {
+                    if (dv.name == ov.name) {
+                        dv = ov;  // 用户词典变体优先级更高
+                        vFound = true;
+                        break;
+                    }
+                }
+                if (!vFound)
+                    dst.variants.push_back(ov);
+            }
+        }
+    }
+    buildAc();
+}
+
+std::string TermDictionary::toJson(const std::vector<TermEntry>& entries,
+                                   const std::string& packageName,
+                                   const std::string& version)
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("package"), QString::fromUtf8(packageName.c_str()));
+    root.insert(QStringLiteral("version"), QString::fromUtf8(version.c_str()));
+    QJsonArray arr;
+    for (const auto& e : entries) {
+        if (e.canonical.empty())
+            continue;
+        QJsonObject eo;
+        eo.insert(QStringLiteral("id"), QString::fromUtf8(e.id.c_str()));
+        eo.insert(QStringLiteral("canonical"), QString::fromUtf8(e.canonical.c_str()));
+        eo.insert(QStringLiteral("notes"), QString::fromUtf8(e.notes.c_str()));
+        QJsonArray vs;
+        QJsonArray ps;
+        for (const auto& v : e.variants) {
+            if (v.name.empty())
+                continue;
+            if (v.status == "protected") {
+                ps.append(QString::fromUtf8(v.name.c_str()));
+            } else {
+                QJsonObject vo;
+                vo.insert(QStringLiteral("name"), QString::fromUtf8(v.name.c_str()));
+                vo.insert(QStringLiteral("status"), QString::fromUtf8(v.status.c_str()));
+                vo.insert(QStringLiteral("valid_from"), QString::fromUtf8(v.validFrom.c_str()));
+                vo.insert(QStringLiteral("valid_to"), QString::fromUtf8(v.validTo.c_str()));
+                vs.append(vo);
+            }
+        }
+        eo.insert(QStringLiteral("variants"), vs);
+        eo.insert(QStringLiteral("protected"), ps);
+        arr.append(eo);
+    }
+    root.insert(QStringLiteral("terms"), arr);
+    return QJsonDocument(root).toJson(QJsonDocument::Indented).toStdString();
 }
 
 } // namespace rules

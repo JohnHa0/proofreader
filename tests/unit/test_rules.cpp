@@ -602,6 +602,38 @@ private slots:
         QVERIFY(!hasSubstr(html, "警告 <x>"));
         QVERIFY(hasSubstr(html, "警告 &lt;x&gt;"));
     }
+
+    void termDictMergeAndSerialize() {
+        auto base = TermDictionary::load(builtInTerminologyJson());
+        const size_t baseCount = base.entryCount();
+        TermEntry custom;
+        custom.id = "user.1";
+        custom.canonical = "某市大数据管理局";
+        custom.notes = "测试自定义机构";
+        custom.variants.push_back(TermVariant{"市数据局", "abbreviation", "", ""});
+        custom.variants.push_back(TermVariant{"市信息中心", "historical", "2010-01", "2023-12"});
+        custom.variants.push_back(TermVariant{"大数据主管部门", "protected", "", ""});
+
+        const std::string json = TermDictionary::toJson({custom}, "user-terminology", "1.0.0");
+        const auto userDict = TermDictionary::load(json);
+        QCOMPARE(userDict.entryCount(), static_cast<size_t>(1));
+        QCOMPARE(userDict.warnings().size(), static_cast<size_t>(0));
+
+        base.merge(userDict);
+        QCOMPARE(base.entryCount(), baseCount + 1);
+
+        // 验证合并后 AC 自动机生效（命中简称与保护词共 2 处，R09 仅对非保护词报 1 条提示）
+        auto m1 = base.match("由市数据局负责落实，市大数据主管部门协同。");
+        QCOMPARE(m1.size(), static_cast<size_t>(2));
+        QCOMPARE(base.entry(m1[0].entryIndex).canonical, std::string("某市大数据管理局"));
+        QCOMPARE(base.variant(m1[0].entryIndex, m1[0].variantIndex).name, std::string("市数据局"));
+        QCOMPARE(base.variant(m1[1].entryIndex, m1[1].variantIndex).status, std::string("protected"));
+        auto r09 = makeTermDetector(base);
+        const auto issues = r09->check(makeBlock("p1", "由市数据局负责落实，市大数据主管部门协同。"), {});
+        QCOMPARE(issues.size(), static_cast<size_t>(1));
+        QCOMPARE(issues[0].original, std::string("市数据局"));
+        QCOMPARE(issues[0].suggestion, std::string("某市大数据管理局"));
+    }
 };
 
 QTEST_MAIN(TestRules)

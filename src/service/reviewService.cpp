@@ -127,10 +127,19 @@ void ReviewWorker::run() {
     const auto pack = rules::loadRulePack(rulesJson);
     result.rulesPackVersion = pack.packageVersion;
 
-    // 专名词典 + 用户词典 + Hunspell
+    // 专名词典（内置 + 用户自定义合并） + 用户英文词典 + Hunspell
     std::vector<std::string> resWarns;
     const std::string termsJson = rules::builtInTerminologyJson();
-    const auto termDict = rules::TermDictionary::load(termsJson);
+    auto termDict = rules::TermDictionary::load(termsJson);
+    if (!userTermDictPath_.isEmpty() && QFileInfo::exists(userTermDictPath_)) {
+        QFile utf(userTermDictPath_);
+        if (utf.open(QIODevice::ReadOnly)) {
+            const auto userDict = rules::TermDictionary::load(utf.readAll().toStdString());
+            termDict.merge(userDict);
+        } else {
+            resWarns.push_back(QString("无法读取用户专名词典：%1").arg(userTermDictPath_).toStdString());
+        }
+    }
     for (const auto& w : termDict.warnings()) resWarns.push_back(w);
     std::vector<std::string> userWords = loadUserWords(userDictPath_, resWarns);
 
@@ -180,9 +189,11 @@ void ReviewWorker::run() {
     };
     obs.shouldCancel = [this]() { return cancelled_(); };
 
-    const std::string docType = (!cfg.docType.empty() && cfg.docType != "all")
-                                     ? cfg.docType
-                                     : snap.kind;
+    std::string docType = snap.kind;
+    if (!docTypeOverride_.isEmpty() && docTypeOverride_ != QStringLiteral("all"))
+        docType = docTypeOverride_.toStdString();
+    else if (!cfg.docType.empty() && cfg.docType != "all")
+        docType = cfg.docType;
     const auto issues = engine.check(snap.blocks, docType, result.partHint, obs);
     result.issues = issues;
 
@@ -246,12 +257,32 @@ QString ReviewService::defaultUserDictPath() const {
     return base + "/user-dict.txt";
 }
 
+QString ReviewService::defaultUserTermDictPath() const {
+    const QString cfg = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString base = cfg.isEmpty()
+                             ? QDir(QDir::homePath()).filePath(".proofreader")
+                             : cfg;
+    return base + "/user-terminology.json";
+}
+
 void ReviewService::setUserDictPath(const QString& path) {
     if (path.isEmpty()) {
         userDictPath_ = defaultUserDictPath();
     } else {
         userDictPath_ = path;
     }
+}
+
+void ReviewService::setUserTermDictPath(const QString& path) {
+    if (path.isEmpty()) {
+        userTermDictPath_ = defaultUserTermDictPath();
+    } else {
+        userTermDictPath_ = path;
+    }
+}
+
+QString ReviewService::userTermDictPath() const {
+    return userTermDictPath_.isEmpty() ? defaultUserTermDictPath() : userTermDictPath_;
 }
 
 bool ReviewService::addToUserDict(const QString& term) {
@@ -292,14 +323,17 @@ bool ReviewService::addToUserDict(const QString& term) {
     return true;
 }
 
-void ReviewService::startReview(const QString& path, bool fullMode) {
+void ReviewService::startReview(const QString& path, bool fullMode,
+                                const QString& docTypeOverride) {
     if (running_) return;  // 同一时刻仅一次校审
     cancelFlag_.store(false);
 
     thread_ = new QThread(this);
     const QString dictPath =
         userDictPath_.isEmpty() ? defaultUserDictPath() : userDictPath_;
-    worker_ = new ReviewWorker(path, fullMode, dictPath, &cancelFlag_, nullptr);
+    const QString termDictPath = userTermDictPath();
+    worker_ = new ReviewWorker(path, fullMode, dictPath, &cancelFlag_, nullptr,
+                               termDictPath, docTypeOverride);
 
     worker_->moveToThread(thread_);
 

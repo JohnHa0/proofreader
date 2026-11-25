@@ -1,12 +1,17 @@
 // 五区审阅工作区实现（implement.md §P3.1 / T5）。
 // 完全离线；校审经 ReviewService 工作线程，本文件只在主线程更新 UI，不触碰 worker。
 #include "gui/mainWindow.h"
+#include "gui/termDictDialog.h"
 
 #include "common/unicode.h"
 #include "export/reportJson.h"
 #include "export/reportHtml.h"
 #include "version.h"
 #include <QDateTime>
+#include <QFont>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSaveFile>
 #include <QKeySequence>
 #include <QSignalBlocker>
@@ -63,6 +68,7 @@ int cpToU16(const std::string& utf8, uint32_t cp) {
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QString::fromUtf8("公文校审工作台"));
     service_.setUserDictPath(QString());  // 使用默认用户目录
+    service_.setUserTermDictPath(QString());
     buildUi();
 
     connect(&service_, &ReviewService::progress, this, &MainWindow::onProgress);
@@ -73,7 +79,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     updateActions();
     setAcceptDrops(true);
-    resize(1200, 760);
+    resize(1280, 800);
     statusArch_->setText(QString::fromUtf8("架构：%1").arg(
         QSysInfo::currentCpuArchitecture()));
     statusModel_->setText(QString::fromUtf8("模型：未安装（规则模式）"));
@@ -81,11 +87,53 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 }
 
 void MainWindow::buildUi() {
+    // 专业清爽办公风格 QSS
+    setStyleSheet(QString::fromUtf8(
+        "QMainWindow { background: #F5F7FA; }"
+        "QToolBar { background: #FFFFFF; border-bottom: 1px solid #DCE3EC; spacing: 6px; padding: 4px 8px; }"
+        "QToolButton { padding: 5px 10px; border-radius: 4px; color: #1E293B; }"
+        "QToolButton:hover { background: #EEF2F6; }"
+        "QToolButton:disabled { color: #94A3B8; }"
+        "QGroupBox { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
+        "  margin-top: 10px; padding-top: 10px; font-weight: 600; color: #1F2937; }"
+        "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
+        "QPlainTextEdit { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
+        "  padding: 8px; selection-background-color: #BFDBFE; color: #1E293B; }"
+        "QTreeWidget { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
+        "  alternate-background-color: #F8FAFC; }"
+        "QTreeWidget::item { padding: 4px 2px; }"
+        "QTreeWidget::item:selected { background: #DBEAFE; color: #1E3A8A; }"
+        "QHeaderView::section { background: #F1F5F9; border: none; border-bottom: 1px solid #DCE3EC; "
+        "  padding: 5px 6px; font-weight: 600; color: #334155; }"
+        "QLineEdit, QComboBox { background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 4px; "
+        "  padding: 4px 8px; min-height: 22px; }"
+        "QLineEdit:focus, QComboBox:focus { border-color: #2563EB; }"
+        "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; "
+        "  padding: 5px 12px; color: #1E293B; }"
+        "QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }"
+        "QPushButton:disabled { color: #94A3B8; background: #F8FAFC; }"
+        "QPushButton#primaryBtn { background: #2563EB; color: #FFFFFF; border-color: #1D4ED8; font-weight: 600; }"
+        "QPushButton#primaryBtn:hover { background: #1D4ED8; }"
+        "QPushButton#primaryBtn:disabled { background: #93C5FD; border-color: #93C5FD; color: #FFFFFF; }"
+        "QStatusBar { background: #FFFFFF; border-top: 1px solid #DCE3EC; color: #475569; }"
+        "QProgressBar { border: 1px solid #CBD5E1; border-radius: 4px; text-align: center; background: #F1F5F9; height: 14px; }"
+        "QProgressBar::chunk { background: #2563EB; border-radius: 3px; }"));
+
     // ---- (1) 工具栏 ----
     QToolBar* bar = addToolBar(QString::fromUtf8("工具栏"));
     bar->setMovable(false);
     actOpen_ = bar->addAction(QString::fromUtf8("打开…"));
     actOpen_->setShortcut(QKeySequence::Open);
+    bar->addWidget(new QLabel(QString::fromUtf8(" 文种：")));
+    docTypeCombo_ = new QComboBox;
+    docTypeCombo_->addItem(QString::fromUtf8("通用 (自动)"), "all");
+    docTypeCombo_->addItem(QString::fromUtf8("通知"), "notice");
+    docTypeCombo_->addItem(QString::fromUtf8("请示"), "request");
+    docTypeCombo_->addItem(QString::fromUtf8("报告"), "report");
+    docTypeCombo_->addItem(QString::fromUtf8("函"), "letter");
+    docTypeCombo_->setToolTip(QString::fromUtf8("选择公文文种以启用对应格式要素检查（R08）"));
+    bar->addWidget(docTypeCombo_);
+
     actQuick_ = bar->addAction(QString::fromUtf8("快速校审"));
     actQuick_->setShortcut(QKeySequence(Qt::Key_F5));
     actFull_ = bar->addAction(QString::fromUtf8("全面校审"));
@@ -96,37 +144,50 @@ void MainWindow::buildUi() {
     bar->addSeparator();
     actExportReport_ = bar->addAction(QString::fromUtf8("导出报告"));
     actExportCopy_ = bar->addAction(QString::fromUtf8("导出副本"));
+    bar->addSeparator();
+    actTermDict_ = bar->addAction(QString::fromUtf8("专名词典…"));
+    actTermDict_->setToolTip(QString::fromUtf8("管理自定义机构名、简称/历史旧称映射及保护词"));
 
     connect(actOpen_, &QAction::triggered, this, &MainWindow::onOpen);
     connect(actQuick_, &QAction::triggered, this, &MainWindow::onQuickReview);
     connect(actCancel_, &QAction::triggered, this, &MainWindow::onCancel);
     connect(actExportReport_, &QAction::triggered, this, &MainWindow::onExportReport);
     connect(actExportCopy_, &QAction::triggered, this, &MainWindow::onExportCopy);
+    connect(actTermDict_, &QAction::triggered, this, &MainWindow::onOpenTermDict);
 
     // ---- 中央：左(预览+卡片) / 右(问题列表) ----
     QSplitter* root = new QSplitter(Qt::Horizontal, this);
+    root->setContentsMargins(10, 10, 10, 10);
+    root->setHandleWidth(8);
 
     // (2) 只读预览
     previewEdit_ = new QPlainTextEdit;
     previewEdit_->setReadOnly(true);
     previewEdit_->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    QFont previewFont = previewEdit_->font();
+    previewFont.setPointSize(11);
+    previewEdit_->setFont(previewFont);
 
     // (4) 问题卡片
     QGroupBox* card = new QGroupBox(QString::fromUtf8("问题详情"));
     QGridLayout* cg = new QGridLayout(card);
+    cg->setSpacing(8);
     originalEdit_ = new QLineEdit;
     originalEdit_->setReadOnly(true);
     originalEdit_->setPlaceholderText(QString::fromUtf8("原文（点击右侧问题定位）"));
+    originalEdit_->setStyleSheet(QString::fromUtf8("background: #FEF2F2; color: #991B1B;"));
     suggestionEdit_ = new QLineEdit;
     suggestionEdit_->setReadOnly(true);
     suggestionEdit_->setPlaceholderText(QString::fromUtf8("建议"));
+    suggestionEdit_->setStyleSheet(QString::fromUtf8("background: #F0FDF4; color: #166534;"));
     explainLabel_ = new QLabel;
     explainLabel_->setWordWrap(true);
-    explainLabel_->setStyleSheet("color:#444;");
+    explainLabel_->setStyleSheet("color:#334155;");
     sourceLabel_ = new QLabel;
     sourceLabel_->setWordWrap(true);
-    sourceLabel_->setStyleSheet("color:#666;");
+    sourceLabel_->setStyleSheet("color:#64748B; font-size:12px;");
     acceptBtn_ = new QPushButton(QString::fromUtf8("接受"));
+    acceptBtn_->setObjectName(QStringLiteral("primaryBtn"));
     ignoreBtn_ = new QPushButton(QString::fromUtf8("忽略"));
     addDictBtn_ = new QPushButton(QString::fromUtf8("加入词典"));
     acceptBtn_->setEnabled(false);
@@ -142,6 +203,7 @@ void MainWindow::buildUi() {
     cg->addWidget(sourceLabel_, 3, 1);
     QWidget* btnRow = new QWidget;
     QHBoxLayout* bl = new QHBoxLayout(btnRow);
+    bl->setContentsMargins(0, 2, 0, 0);
     bl->addWidget(acceptBtn_);
     bl->addWidget(ignoreBtn_);
     bl->addWidget(addDictBtn_);
@@ -154,6 +216,7 @@ void MainWindow::buildUi() {
     QWidget* leftCol = new QWidget;
     QVBoxLayout* lv = new QVBoxLayout(leftCol);
     lv->setContentsMargins(0, 0, 0, 0);
+    lv->setSpacing(8);
     lv->addWidget(previewEdit_, 3);
     lv->addWidget(card, 1);
 
@@ -161,9 +224,11 @@ void MainWindow::buildUi() {
     QWidget* rightCol = new QWidget;
     QVBoxLayout* rv = new QVBoxLayout(rightCol);
     rv->setContentsMargins(0, 0, 0, 0);
+    rv->setSpacing(6);
     QWidget* filterRow = new QWidget;
     QHBoxLayout* fl = new QHBoxLayout(filterRow);
     fl->setContentsMargins(0, 0, 0, 0);
+    fl->setSpacing(6);
     fl->addWidget(new QLabel(QString::fromUtf8("级别")));
     sevFilter_ = new QComboBox;
     sevFilter_->addItem(QString::fromUtf8("全部"), "all");
@@ -175,33 +240,60 @@ void MainWindow::buildUi() {
     catFilter_ = new QComboBox;
     catFilter_->addItem(QString::fromUtf8("全部"), "all");
     fl->addWidget(catFilter_);
+    fl->addWidget(new QLabel(QString::fromUtf8("状态")));
+    stateFilter_ = new QComboBox;
+    stateFilter_->addItem(QString::fromUtf8("全部"), "all");
+    stateFilter_->addItem(QString::fromUtf8("待处理"), "pending");
+    stateFilter_->addItem(QString::fromUtf8("已接受"), "accepted");
+    stateFilter_->addItem(QString::fromUtf8("已忽略"), "ignored");
+    stateFilter_->addItem(QString::fromUtf8("已加入词典"), "added_to_dict");
+    fl->addWidget(stateFilter_);
     fl->addStretch(1);
     rv->addWidget(filterRow);
-    stateFilter_ = new QComboBox;
-    stateFilter_->addItem("全部状态", "all");
-    stateFilter_->addItem("待处理", "pending");
-    stateFilter_->addItem("已接受", "accepted");
-    stateFilter_->addItem("已忽略", "ignored");
-    stateFilter_->addItem("已加入词典", "added_to_dict");
-    rv->addWidget(stateFilter_);
+
     searchEdit_ = new QLineEdit;
-    searchEdit_->setPlaceholderText("搜索原文、建议或解释");
+    searchEdit_->setPlaceholderText(QString::fromUtf8("搜索原文、建议或解释…"));
     searchEdit_->setClearButtonEnabled(true);
     rv->addWidget(searchEdit_);
+
+    QWidget* batchRow = new QWidget;
+    QHBoxLayout* batchLay = new QHBoxLayout(batchRow);
+    batchLay->setContentsMargins(0, 0, 0, 0);
+    batchLay->setSpacing(6);
+    acceptAllSafeBtn_ = new QPushButton(QString::fromUtf8("全部接受安全建议"));
+    acceptAllSafeBtn_->setToolTip(QString::fromUtf8("仅批量接受确定性可安全回写的建议（如连续重复标点）"));
+    acceptAllSafeBtn_->setEnabled(false);
+    nextPendingBtn_ = new QPushButton(QString::fromUtf8("下一条待处理 (Alt+↓)"));
+    nextPendingBtn_->setShortcut(QKeySequence(Qt::ALT + Qt::Key_Down));
+    nextPendingBtn_->setEnabled(false);
+    batchLay->addWidget(acceptAllSafeBtn_);
+    batchLay->addWidget(nextPendingBtn_);
+    batchLay->addStretch(1);
+    rv->addWidget(batchRow);
+    connect(acceptAllSafeBtn_, &QPushButton::clicked, this, &MainWindow::onAcceptAllSafe);
+    connect(nextPendingBtn_, &QPushButton::clicked, this, &MainWindow::onNextPending);
+
     noticeLabel_ = new QLabel;
     noticeLabel_->setWordWrap(true);
     noticeLabel_->setTextFormat(Qt::PlainText);
+    noticeLabel_->setStyleSheet(QString::fromUtf8(
+        "background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 4px; "
+        "padding: 6px 8px; color: #334155; font-size: 12px;"));
     rv->addWidget(noticeLabel_);
     connect(stateFilter_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onFilterChanged);
     connect(searchEdit_, &QLineEdit::textChanged, this, &MainWindow::onFilterChanged);
     issueTree_ = new QTreeWidget;
     issueTree_->setHeaderLabels(QStringList()
         << QString::fromUtf8("级别") << QString::fromUtf8("类别")
-        << QString::fromUtf8("原文") << QString::fromUtf8("建议") << "状态");
+        << QString::fromUtf8("原文") << QString::fromUtf8("建议") << QString::fromUtf8("状态"));
     issueTree_->setRootIsDecorated(false);
     issueTree_->setSelectionBehavior(QAbstractItemView::SelectRows);
     issueTree_->setSelectionMode(QAbstractItemView::SingleSelection);
     issueTree_->header()->setStretchLastSection(true);
+    issueTree_->setColumnWidth(0, 56);
+    issueTree_->setColumnWidth(1, 90);
+    issueTree_->setColumnWidth(2, 110);
+    issueTree_->setColumnWidth(3, 110);
     rv->addWidget(issueTree_, 1);
     connect(issueTree_, &QTreeWidget::itemSelectionChanged,
             this, &MainWindow::onIssueSelectionChanged);
@@ -250,6 +342,8 @@ bool MainWindow::openDocument(const QString& file) {
     blocks_.clear();
     issues_.clear();
     decisions_.clear();
+    decisionMap_.clear();
+    sessionNotice_.clear();
     blockTextStartU16_.clear();
     blockIndexById_.clear();
     currentIndex_ = -1;
@@ -271,7 +365,8 @@ void MainWindow::onQuickReview() {
     }
     lastFullMode_ = false;
     setBusy(true);
-    service_.startReview(filePath_, false);
+    const QString docType = docTypeCombo_ ? docTypeCombo_->currentData().toString() : QStringLiteral("all");
+    service_.startReview(filePath_, false, docType);
 }
 
 void MainWindow::onCancel() {
@@ -325,10 +420,13 @@ exporter::WriteResult MainWindow::exportCopy(const QString& path) const {
         failure.error = "源文档已变化，请重新校审后再导出副本"; return failure;
     }
     std::vector<exporter::ApplyDecision> accepted;
-    for (const auto& i : issues_)
-        for (const auto& d : decisions_)
-            if (d.issueId == i.id && d.action == ReviewDecision::Action::Accepted &&
-                exporter::isApplySupported(result_.snapshot, i)) accepted.push_back({i, true});
+    for (const auto& i : issues_) {
+        auto it = decisionMap_.find(i.id);
+        if (it != decisionMap_.end() && it->second == ReviewDecision::Action::Accepted &&
+            exporter::isApplySupported(result_.snapshot, i)) {
+            accepted.push_back({i, true});
+        }
+    }
     if (accepted.empty()) { failure.error = "请先接受可自动应用的建议"; return failure; }
     return exporter::DocxCopyWriter::writeCopy(result_.file, path.toStdString(), accepted, result_.snapshot, {});
 }
@@ -357,15 +455,30 @@ void MainWindow::onExportCopy() {
 
 void MainWindow::updateActions() {
     actOpen_->setEnabled(!busy_);
+    if (docTypeCombo_) docTypeCombo_->setEnabled(!busy_);
+    if (actTermDict_) actTermDict_->setEnabled(!busy_);
     actQuick_->setEnabled(!busy_ && !filePath_.isEmpty());
     actExportReport_->setEnabled(!busy_ && hasResult_);
     bool canCopy = false;
-    if (hasResult_ && result_.kind == "docx")
-        for (const auto& d : decisions_)
-            if (d.action == ReviewDecision::Action::Accepted)
-                for (const auto& i : issues_)
-                    if (i.id == d.issueId && exporter::isApplySupported(result_.snapshot, i)) canCopy = true;
+    bool hasSafePending = false;
+    bool hasPending = false;
+    if (hasResult_) {
+        for (const auto& i : issues_) {
+            const auto it = decisionMap_.find(i.id);
+            const bool isPending = (it == decisionMap_.end());
+            if (isPending) {
+                hasPending = true;
+                if (exporter::isApplySupported(result_.snapshot, i))
+                    hasSafePending = true;
+            } else if (result_.kind == "docx" && it->second == ReviewDecision::Action::Accepted &&
+                       exporter::isApplySupported(result_.snapshot, i)) {
+                canCopy = true;
+            }
+        }
+    }
     actExportCopy_->setEnabled(!busy_ && canCopy);
+    if (acceptAllSafeBtn_) acceptAllSafeBtn_->setEnabled(!busy_ && hasSafePending);
+    if (nextPendingBtn_) nextPendingBtn_->setEnabled(!busy_ && hasPending);
     actCancel_->setEnabled(busy_);
     if (busy_) clearCard();
 }
@@ -420,7 +533,6 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
     for (const QString& c : sorted)
         catFilter_->addItem(c, c);
 
-    int errCnt = 0, warnCnt = 0, sugCnt = 0;
     for (size_t i = 0; i < issues.size(); ++i) {
         const Issue& iss = issues[i];
         auto* item = new QTreeWidgetItem(issueTree_);
@@ -428,32 +540,51 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
         item->setText(1, QString::fromStdString(iss.category));
         item->setText(2, QString::fromStdString(iss.original));
         item->setText(3, QString::fromStdString(iss.suggestion));
-        item->setText(4, "待处理");
+        item->setText(4, QString::fromUtf8("待处理"));
         item->setData(0, Qt::UserRole, static_cast<int>(i));
         item->setData(0, Qt::UserRole + 1, QString::fromStdString(iss.severity));
         item->setData(0, Qt::UserRole + 2, QString::fromStdString(iss.category));
         // 颜色标注
         QColor rowColor;
-        if (iss.severity == "error") { rowColor = QColor(255, 240, 240); ++errCnt; }
-        else if (iss.severity == "warning") { rowColor = QColor(255, 253, 230); ++warnCnt; }
-        else { rowColor = QColor(240, 247, 255); ++sugCnt; }
+        if (iss.severity == "error") rowColor = QColor(255, 240, 240);
+        else if (iss.severity == "warning") rowColor = QColor(255, 253, 230);
+        else rowColor = QColor(240, 247, 255);
         for (int col = 0; col < 5; ++col)
             item->setBackground(col, QBrush(rowColor));
     }
     issueTree_->setUpdatesEnabled(true);
-    // 更新统计摘要
-    if (issues.empty()) {
-        noticeLabel_->setText(QString::fromUtf8("未发现问题"));
-    } else {
-        noticeLabel_->setText(QString::fromUtf8("共 %1 条问题：错误 %2 / 警告 %3 / 建议 %4")
-            .arg(issues.size()).arg(errCnt).arg(warnCnt).arg(sugCnt));
-    }
+    updateNoticeSummary();
     applyFilters();
+}
+
+void MainWindow::updateNoticeSummary() {
+    int errCnt = 0, warnCnt = 0, sugCnt = 0, pendingCnt = 0;
+    for (const auto& iss : issues_) {
+        if (iss.severity == "error") ++errCnt;
+        else if (iss.severity == "warning") ++warnCnt;
+        else ++sugCnt;
+        if (decisionMap_.find(iss.id) == decisionMap_.end())
+            ++pendingCnt;
+    }
+    QStringList lines;
+    if (issues_.empty()) {
+        lines << QString::fromUtf8("未发现问题。");
+    } else {
+        lines << QString::fromUtf8("共 %1 条：错误 %2 / 警告 %3 / 建议 %4 ｜ 待处理 %5")
+                     .arg(issues_.size()).arg(errCnt).arg(warnCnt).arg(sugCnt).arg(pendingCnt);
+    }
+    if (!sessionNotice_.isEmpty())
+        lines << sessionNotice_;
+    for (const auto& w : result_.warnings)
+        lines << QString::fromStdString(w);
+    noticeLabel_->setText(lines.join("\n"));
 }
 
 void MainWindow::applyFilters() {
     const QString sev = sevFilter_->currentData().toString();
     const QString cat = catFilter_->currentData().toString();
+    const QString targetState = stateFilter_->currentData().toString();
+    const QString query = searchEdit_->text().trimmed();
     const int n = issueTree_->topLevelItemCount();
     for (int i = 0; i < n; ++i) {
         QTreeWidgetItem* it = issueTree_->topLevelItem(i);
@@ -461,15 +592,20 @@ void MainWindow::applyFilters() {
         const QString icat = it->data(0, Qt::UserRole + 2).toString();
         const int idx = it->data(0, Qt::UserRole).toInt();
         const auto& issue = issues_[idx];
-        QString state = "pending";
-        for (const auto& d : decisions_) if (d.issueId == issue.id)
-            state = d.action == ReviewDecision::Action::Accepted ? "accepted" :
-                d.action == ReviewDecision::Action::Ignored ? "ignored" : "added_to_dict";
-        const auto query = searchEdit_->text().trimmed();
-        const QString hay = QString::fromStdString(issue.original + " " + issue.suggestion + " " + issue.explanation);
+        QString state = QStringLiteral("pending");
+        const auto dit = decisionMap_.find(issue.id);
+        if (dit != decisionMap_.end()) {
+            state = dit->second == ReviewDecision::Action::Accepted ? QStringLiteral("accepted") :
+                    dit->second == ReviewDecision::Action::Ignored ? QStringLiteral("ignored") :
+                    QStringLiteral("added_to_dict");
+        }
+        bool matchQuery = query.isEmpty();
+        if (!matchQuery) {
+            const QString hay = QString::fromStdString(issue.original + " " + issue.suggestion + " " + issue.explanation);
+            matchQuery = hay.contains(query, Qt::CaseInsensitive);
+        }
         const bool ok = (sev == "all" || sev == isev) && (cat == "all" || cat == icat) &&
-            (stateFilter_->currentData() == "all" || stateFilter_->currentData() == state) &&
-            (query.isEmpty() || hay.contains(query, Qt::CaseInsensitive));
+            (targetState == "all" || targetState == state) && matchQuery;
         it->setHidden(!ok);
     }
 }
@@ -547,18 +683,176 @@ void MainWindow::highlightIssue(int issueIndex) {
     previewEdit_->ensureCursorVisible();
 }
 
-void MainWindow::recordDecision(const Issue& iss, ReviewDecision::Action action) {
+void MainWindow::recordDecision(const Issue& iss, ReviewDecision::Action action, bool save) {
+    decisionMap_[iss.id] = action;
     bool found = false;
     for (auto& d : decisions_) if (d.issueId == iss.id) { d.action = action; found = true; break; }
     if (!found) decisions_.push_back({iss.id, action});
-    const QString label = action == ReviewDecision::Action::Accepted ? "已接受" :
-        action == ReviewDecision::Action::Ignored ? "已忽略" : "已加入词典";
+    const QString label = action == ReviewDecision::Action::Accepted ? QString::fromUtf8("已接受") :
+        action == ReviewDecision::Action::Ignored ? QString::fromUtf8("已忽略") : QString::fromUtf8("已加入词典");
     for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
         auto* item = issueTree_->topLevelItem(i);
         if (issues_[item->data(0, Qt::UserRole).toInt()].id == iss.id) item->setText(4, label);
     }
+    updateNoticeSummary();
     applyFilters();
     updateActions();
+    if (save) saveSession();
+}
+
+QString MainWindow::sessionFilePath() const {
+    if (filePath_.isEmpty()) return {};
+    const QFileInfo fi(filePath_);
+    return fi.absolutePath() + "/" + fi.completeBaseName() + ".proofreader-session.json";
+}
+
+bool MainWindow::saveSession() const {
+    if (!hasResult_ || filePath_.isEmpty()) return false;
+    const QString path = sessionFilePath();
+    if (path.isEmpty()) return false;
+
+    QJsonObject root;
+    root.insert(QStringLiteral("schema"), QStringLiteral("proofreader-session-v1"));
+    root.insert(QStringLiteral("source_file"), QFileInfo(filePath_).fileName());
+    root.insert(QStringLiteral("source_sha256"), QString::fromStdString(result_.sourceSha256));
+    root.insert(QStringLiteral("updated_at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+
+    QJsonArray arr;
+    for (const auto& d : decisions_) {
+        QJsonObject o;
+        o.insert(QStringLiteral("issue_id"), QString::fromStdString(d.issueId));
+        o.insert(QStringLiteral("action"),
+                 d.action == ReviewDecision::Action::Accepted ? QStringLiteral("accepted") :
+                 d.action == ReviewDecision::Action::Ignored ? QStringLiteral("ignored") :
+                 QStringLiteral("added_to_dict"));
+        arr.append(o);
+    }
+    root.insert(QStringLiteral("decisions"), arr);
+
+    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    QSaveFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
+}
+
+int MainWindow::loadSession() {
+    const QString path = sessionFilePath();
+    if (path.isEmpty() || !QFileInfo::exists(path)) return 0;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return 0;
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) return 0;
+
+    const QJsonObject root = doc.object();
+    if (root.value(QStringLiteral("schema")).toString() != QStringLiteral("proofreader-session-v1"))
+        return 0;
+    const std::string savedHash = root.value(QStringLiteral("source_sha256")).toString().toStdString();
+    if (savedHash.empty() || savedHash != result_.sourceSha256) {
+        sessionNotice_ = QString::fromUtf8("提示：检测到文档内容已修改，未恢复旧版审阅会话记录。");
+        return 0;
+    }
+
+    std::unordered_map<std::string, ReviewDecision::Action> loaded;
+    const QJsonArray arr = root.value(QStringLiteral("decisions")).toArray();
+    for (const QJsonValue& v : arr) {
+        if (!v.isObject()) continue;
+        const QJsonObject o = v.toObject();
+        const std::string id = o.value(QStringLiteral("issue_id")).toString().toStdString();
+        const QString act = o.value(QStringLiteral("action")).toString();
+        if (id.empty()) continue;
+        ReviewDecision::Action action = ReviewDecision::Action::Ignored;
+        if (act == QStringLiteral("accepted")) action = ReviewDecision::Action::Accepted;
+        else if (act == QStringLiteral("added_to_dict")) action = ReviewDecision::Action::AddedToDict;
+        else if (act != QStringLiteral("ignored")) continue;
+        loaded[id] = action;
+    }
+
+    int restored = 0;
+    issueTree_->setUpdatesEnabled(false);
+    for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
+        auto* item = issueTree_->topLevelItem(i);
+        const int idx = item->data(0, Qt::UserRole).toInt();
+        const auto it = loaded.find(issues_[idx].id);
+        if (it != loaded.end()) {
+            decisionMap_[issues_[idx].id] = it->second;
+            decisions_.push_back({issues_[idx].id, it->second});
+            const QString label = it->second == ReviewDecision::Action::Accepted ? QString::fromUtf8("已接受") :
+                it->second == ReviewDecision::Action::Ignored ? QString::fromUtf8("已忽略") :
+                QString::fromUtf8("已加入词典");
+            item->setText(4, label);
+            ++restored;
+        }
+    }
+    issueTree_->setUpdatesEnabled(true);
+    if (restored > 0) {
+        sessionNotice_ = QString::fromUtf8("已从会话文件恢复 %1 条历史审阅决策。").arg(restored);
+    }
+    return restored;
+}
+
+void MainWindow::onOpenTermDict() {
+    TermDictDialog dlg(service_.userTermDictPath(), this);
+    if (dlg.exec() == QDialog::Accepted) {
+        statusBar()->showMessage(
+            QString::fromUtf8("自定义专名词典已保存，将在下次校审时生效"), 4000);
+    }
+}
+
+int MainWindow::acceptAllSafe() {
+    if (!hasResult_ || busy_) return 0;
+    int count = 0;
+    issueTree_->setUpdatesEnabled(false);
+    for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
+        auto* item = issueTree_->topLevelItem(i);
+        const int idx = item->data(0, Qt::UserRole).toInt();
+        const Issue& iss = issues_[idx];
+        if (decisionMap_.find(iss.id) == decisionMap_.end() &&
+            exporter::isApplySupported(result_.snapshot, iss)) {
+            decisionMap_[iss.id] = ReviewDecision::Action::Accepted;
+            decisions_.push_back({iss.id, ReviewDecision::Action::Accepted});
+            item->setText(4, QString::fromUtf8("已接受"));
+            ++count;
+        }
+    }
+    issueTree_->setUpdatesEnabled(true);
+    if (count > 0) {
+        updateNoticeSummary();
+        applyFilters();
+        updateActions();
+        saveSession();
+    }
+    return count;
+}
+
+void MainWindow::onAcceptAllSafe() {
+    const int n = acceptAllSafe();
+    if (n > 0) {
+        statusBar()->showMessage(QString::fromUtf8("已批量接受 %1 条可安全回写的建议").arg(n), 3500);
+    } else {
+        statusBar()->showMessage(QString::fromUtf8("没有待处理的可安全回写建议"), 2500);
+    }
+}
+
+void MainWindow::onNextPending() {
+    const int total = issueTree_->topLevelItemCount();
+    if (total == 0) return;
+    int startRow = 0;
+    const QList<QTreeWidgetItem*> sel = issueTree_->selectedItems();
+    if (!sel.isEmpty())
+        startRow = issueTree_->indexOfTopLevelItem(sel.first()) + 1;
+
+    for (int step = 0; step < total; ++step) {
+        const int r = (startRow + step) % total;
+        auto* item = issueTree_->topLevelItem(r);
+        if (item->isHidden()) continue;
+        const int idx = item->data(0, Qt::UserRole).toInt();
+        if (decisionMap_.find(issues_[idx].id) == decisionMap_.end()) {
+            issueTree_->setCurrentItem(item);
+            issueTree_->scrollToItem(item);
+            return;
+        }
+    }
+    statusBar()->showMessage(QString::fromUtf8("当前筛选范围内已无待处理问题"), 2500);
 }
 
 void MainWindow::onAccept() {
@@ -606,8 +900,15 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     blocks_ = result.blocks;
     issues_ = result.issues;
     decisions_.clear();
+    decisionMap_.clear();
+    sessionNotice_.clear();
     populatePreview(blocks_);
     populateIssues(issues_);
+    const int restored = loadSession();
+    if (restored > 0) {
+        applyFilters();
+    }
+    updateNoticeSummary();
     clearCard();
     currentIndex_ = -1;
     statusMode_->setText(QString::fromUtf8("模式：%1 · %2")
@@ -616,14 +917,12 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     statusElapsed_->setText(QString::fromUtf8("耗时：%1 ms · 问题 %2").arg(result.elapsedMs)
         .arg(static_cast<qulonglong>(issues_.size())));
     progressBar_->setValue(100);
-    statusBar()->showMessage(QString::fromUtf8("校审完成"), 3000);
-    noticeLabel_->clear();
+    statusBar()->showMessage(
+        restored > 0
+            ? QString::fromUtf8("校审完成，已恢复 %1 条历史决策").arg(restored)
+            : QString::fromUtf8("校审完成"),
+        3500);
     updateActions();
-    if (!result.warnings.empty()) {
-        QStringList warns;
-        for (const auto& s : result.warnings) warns << QString::fromStdString(s);
-        noticeLabel_->setText(warns.join("\n"));
-    }
 }
 
 void MainWindow::onReviewFailed(const QString& error) {
