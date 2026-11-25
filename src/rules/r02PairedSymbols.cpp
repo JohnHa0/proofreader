@@ -34,6 +34,25 @@ const PairInfo* findPair(uint32_t cp, bool wantOpen) {
     }
     return nullptr;
 }
+std::string cpToUtf8(uint32_t cp) {
+    std::string s;
+    if (cp < 0x80) {
+        s.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        s.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        s.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        s.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+    return s;
+}
 }  // namespace
 
 std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
@@ -65,36 +84,43 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
                     matched = true;
                 }
             }
+            uint32_t mismatchedOpenCp = 0;
+            uint32_t mismatchedOpenIdx = 0;
+            bool hasMismatchedOpen = false;
             if (!matched && !pc->isQuote && !stack.empty()) {
                 // 与栈顶左括号错配：错配本身已说明问题，弹出该左括号，
                 // 避免段末再重复报一条“未闭合”（控制误报/重复提示）。
+                mismatchedOpenCp = stack.back().first;
+                mismatchedOpenIdx = stack.back().second;
+                hasMismatchedOpen = true;
                 stack.pop_back();
             }
             if (matched) continue;
             if (pc->isQuote && i == 0) continue;  // 段首右引号：引用层级例外（跨段引用）
             Issue it;
             it.category = "punctuation";
+            it.anchor.span = {i, i + 1};
+            it.original = index.slice(i, i + 1);
             if (pc->isQuote) {
                 it.severity = "warning";
                 it.explanation = "右引号未找到对应左引号（若非跨段引用请检查）";
+                it.suggestion = "确认是否缺少左引号或删去多余“" + it.original + "”";
             } else {
                 it.severity = "error";
-                std::string opener = "对应左括号";
-                if (!stack.empty()) {
-                    const uint32_t topCp = stack.back().first;
+                if (hasMismatchedOpen) {
+                    const PairInfo* op = findPair(mismatchedOpenCp, true);
+                    const std::string expectedClose = op ? cpToUtf8(op->close) : "";
                     it.explanation = "括号不匹配：最近的未闭合左括号为“" +
-                                     index.slice(stack.back().second,
-                                                stack.back().second + 1) +
-                                     "”，此处出现“" +
-                                     index.slice(i, i + 1) + "”";
-                    (void)topCp;
-                    opener = it.explanation;
+                                     index.slice(mismatchedOpenIdx, mismatchedOpenIdx + 1) +
+                                     "”，此处出现“" + it.original + "”";
+                    it.suggestion = expectedClose.empty()
+                        ? "核对括号配对"
+                        : ("改为“" + expectedClose + "”");
                 } else {
                     it.explanation = "右括号没有对应的左括号";
+                    it.suggestion = "删除多余“" + it.original + "”或补充左括号";
                 }
             }
-            it.anchor.span = {i, i + 1};
-            it.original = index.slice(i, i + 1);
             out.push_back(std::move(it));
         }
     }
@@ -107,12 +133,17 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
         it.severity = quote ? "suggestion" : "warning";
         it.anchor.span = {op.second, op.second + 1};
         it.original = index.slice(op.second, op.second + 1);
+        const std::string closeChar = po ? cpToUtf8(po->close) : "";
         if (quote) {
             it.explanation = "左引号在本段内未闭合（若为跨段引用请忽略）";
-            it.suggestion = "确认引用是否延续到下一段";
+            it.suggestion = closeChar.empty()
+                ? "确认引用是否延续到下一段"
+                : ("补充“" + closeChar + "”（若跨段引用可忽略）");
         } else {
             it.explanation = "左括号未闭合";
-            it.suggestion = "补充对应右括号";
+            it.suggestion = closeChar.empty()
+                ? "补充对应右括号"
+                : ("在对应位置补充“" + closeChar + "”");
         }
         out.push_back(std::move(it));
     }

@@ -51,6 +51,26 @@ int parseCnNumber(const std::string& s) {
     }
     return total + current;
 }
+
+std::string formatCnNumber(int v) {
+    if (v <= 0 || v >= 1000) return std::to_string(v);
+    static const char* kDigits[] = {"", "一", "二", "三", "四", "五", "六", "七", "八", "九"};
+    std::string res;
+    int h = v / 100;
+    int t = (v % 100) / 10;
+    int o = v % 10;
+    if (h > 0) {
+        res += kDigits[h];
+        res += "百";
+        if (t == 0 && o > 0) res += "零";
+    }
+    if (t > 0) {
+        if (!(h == 0 && t == 1)) res += kDigits[t];
+        res += "十";
+    }
+    if (o > 0) res += kDigits[o];
+    return res;
+}
 }  // namespace
 
 std::vector<Issue> R06HeadingNumber::check(const TextBlock& block, const std::vector<TextBlock>& doc) const {
@@ -68,13 +88,14 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
         for (int l = level + 1; l <= 3; ++l) lastNum[l] = 0;
     };
     auto report = [&](const TextBlock& b, uint32_t s, uint32_t e,
-                      const std::string& msg) {
+                      const std::string& msg, const std::string& sug) {
         Issue it;
         it.category = "structure";
         it.severity = "warning";
         it.anchor.blockId = b.id;
         it.anchor.span = {s, e};
         it.original = blockSlice(b, s, e);
+        it.suggestion = sug;
         it.explanation = msg;
         out.push_back(std::move(it));
     };
@@ -95,18 +116,24 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
         int level = 0;
         uint32_t spanEnd = 0;
         int num = -1;
+        enum class Style { None, ChapterCn, ChapterNum, CnDun, CnParen, SubSec, NumDot };
+        Style style = Style::None;
+        QString unitChar;
+        QString subPrefix;
+        QString tailSep;
 
         if (const QRegularExpressionMatch m =
-                QRegularExpression(QStringLiteral("^第([一二三四五六七八九十百]+|\\d{1,3})[章节条款项]"))
+                QRegularExpression(QStringLiteral("^第([一二三四五六七八九十百]+|\\d{1,3})([章节条款项])"))
                     .match(text, 0);
             m.hasMatch()) {
             level = 1;
             spanEnd = toCp(m.capturedEnd());
             const QString numStr = m.captured(1);
+            unitChar = m.captured(2);
             bool ok = false;
             int v = numStr.toInt(&ok);
-            if (ok) num = v;
-            else num = parseCnNumber(numStr.toStdString());
+            if (ok) { num = v; style = Style::ChapterNum; }
+            else { num = parseCnNumber(numStr.toStdString()); style = Style::ChapterCn; }
         } else if (const QRegularExpressionMatch m =
                 QRegularExpression(QStringLiteral("^[一二三四五六七八九十百]+、"))
                     .match(text, 0);
@@ -114,6 +141,7 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             level = 1;
             spanEnd = toCp(m.capturedEnd());
             num = parseCnNumber(text.left(m.capturedEnd() - 1).toStdString());
+            style = Style::CnDun;
         } else if (const QRegularExpressionMatch m =
                        QRegularExpression(QStringLiteral("^（[一二三四五六七八九十百]+）"))
                            .match(text, 0);
@@ -121,31 +149,51 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             level = 2;
             spanEnd = toCp(m.capturedEnd());
             num = parseCnNumber(text.mid(1, m.capturedEnd() - 2).toStdString());
+            style = Style::CnParen;
         } else if (const QRegularExpressionMatch m =
-                       QRegularExpression(QStringLiteral("^\\d{1,3}\\.\\d{1,3}[.\\s　]"))
+                       QRegularExpression(QStringLiteral("^(\\d{1,3}\\.)(\\d{1,3})([.\\s　])"))
                            .match(text, 0);
                    m.hasMatch()) {
-            // 数字小节编号如"1.1."，作为第2级，提取最后一个数字
-            const QString cap = m.captured();
-            const int dotIdx = cap.lastIndexOf('.');
-            if (dotIdx > 0) {
-                level = 2;
-                spanEnd = toCp(m.capturedEnd());
-                bool ok = false;
-                num = cap.mid(cap.indexOf('.') + 1, dotIdx - cap.indexOf('.') - 1).toInt(&ok);
-                if (!ok || num <= 0) { level = 0; }
-            }
+            level = 2;
+            spanEnd = toCp(m.capturedEnd());
+            subPrefix = m.captured(1);
+            tailSep = m.captured(3);
+            bool ok = false;
+            num = m.captured(2).toInt(&ok);
+            style = Style::SubSec;
+            if (!ok || num <= 0) { level = 0; }
         } else if (const QRegularExpressionMatch m =
-                       QRegularExpression(QStringLiteral("^(\\d{1,3})[.、]"))
+                       QRegularExpression(QStringLiteral("^(\\d{1,3})([.、])"))
                            .match(text, 0);
                    m.hasMatch()) {
             level = 3;
             spanEnd = toCp(m.capturedEnd());
             num = m.captured(1).toInt();
+            tailSep = m.captured(2);
+            style = Style::NumDot;
         }
         if (level == 0 || num <= 0) {
             continue;
         }
+
+        auto makeSuggestion = [&](int expected) -> std::string {
+            switch (style) {
+                case Style::ChapterCn:
+                    return "第" + formatCnNumber(expected) + unitChar.toStdString();
+                case Style::ChapterNum:
+                    return "第" + std::to_string(expected) + unitChar.toStdString();
+                case Style::CnDun:
+                    return formatCnNumber(expected) + "、";
+                case Style::CnParen:
+                    return "（" + formatCnNumber(expected) + "）";
+                case Style::SubSec:
+                    return subPrefix.toStdString() + std::to_string(expected) + tailSep.toStdString();
+                case Style::NumDot:
+                    return std::to_string(expected) + tailSep.toStdString();
+                default:
+                    return "";
+            }
+        };
 
         // 先读取“该级之后是否出现过更深层”（用于判定编号重复是否实为层级返回）
         const bool repeatAfterDeeper = deeperSeen[level];
@@ -157,14 +205,15 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
         for (int l = level + 1; l <= 3; ++l) deeperSeen[l] = false;
 
         if (lastNum[level] > 0) {
+            const std::string sug = makeSuggestion(lastNum[level] + 1);
             if (num == lastNum[level] && !repeatAfterDeeper)
-                report(b, 0, spanEnd, "编号重复，请检查");
+                report(b, 0, spanEnd, "编号重复，请检查", sug);
             else if (num > lastNum[level] + 1)
                 report(b, 0, spanEnd,
                        "编号跳号（前一个为第" + std::to_string(lastNum[level]) +
-                           "项），请检查");
+                           "项），请检查", sug);
             else if (level == 2 && num < lastNum[level])
-                report(b, 0, spanEnd, "编号回退，请检查");
+                report(b, 0, spanEnd, "编号回退，请检查", sug);
         }
         lastNum[level] = num;
     }

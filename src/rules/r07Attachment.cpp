@@ -158,7 +158,9 @@ std::optional<std::vector<Issue>> R07Attachment::checkDocument(const std::vector
         issue.anchor.span = {scan.refPos[i].second.first,
                             scan.refPos[i].second.second};
         issue.original = scan.refSpans[i].second;
-        issue.suggestion = "";
+        issue.suggestion = (refNo == 0)
+            ? "在落款前补充“附件：……”清单或核对附件"
+            : ("补充第 " + std::to_string(refNo) + " 项附件清单或核对序号");
         if (refNo == 0)
             issue.explanation = "正文提及附件，但全文未找到附件条目，请核对";
         else if (itemCount == 0)

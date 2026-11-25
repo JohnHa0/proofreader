@@ -703,7 +703,9 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
         item->setText(0, severityLabel(iss.severity));
         item->setText(1, QString::fromStdString(iss.category));
         item->setText(2, QString::fromStdString(iss.original));
-        item->setText(3, QString::fromStdString(iss.suggestion));
+        item->setText(3, iss.suggestion.empty()
+                           ? QString::fromUtf8("需人工核对")
+                           : QString::fromStdString(iss.suggestion));
         item->setText(4, QString::fromUtf8("待处理"));
         item->setData(0, Qt::UserRole, static_cast<int>(i));
         item->setData(0, Qt::UserRole + 1, QString::fromStdString(iss.severity));
@@ -795,7 +797,9 @@ void MainWindow::onIssueSelectionChanged() {
 
 void MainWindow::showIssueCard(const Issue& iss) {
     originalEdit_->setText(QString::fromStdString(iss.original));
-    suggestionEdit_->setText(QString::fromStdString(iss.suggestion));
+    suggestionEdit_->setText(iss.suggestion.empty()
+                                 ? QString::fromUtf8("需人工核对（见下方解释）")
+                                 : QString::fromStdString(iss.suggestion));
     explainLabel_->setText(QString::fromStdString(iss.explanation));
     const QString src = QString("%1 / %2 · v%3")
         .arg(QString::fromStdString(iss.sourceKind),

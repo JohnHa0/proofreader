@@ -57,7 +57,9 @@ std::optional<std::vector<Issue>> R12NameConsistency::checkDocument(const std::v
             issue.anchor.blockId = m.blockId;
             issue.anchor.span = {m.startCp, m.endCp};
             issue.original = m.name;
-            issue.suggestion = "";
+            issue.suggestion = (m.name == *shorter)
+                ? ("建议统一为全称“" + *longer + "”")
+                : ("核对是否与前文“" + *shorter + "”一致");
             issue.explanation =
                 "名称“" + other + "”与“" + m.name +
                 "”同时出现（一方为另一方前缀），请核对是否为同一实体的"

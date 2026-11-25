@@ -22,7 +22,7 @@ std::vector<Issue> R04SpaceWidth::check(const TextBlock& block,
             it.severity = isTitle ? "warning" : "suggestion";
             it.anchor.span = {i, i + 1};
             it.original = " ";
-            it.suggestion = "";
+            it.suggestion = "删除多余空格";
             it.explanation = isTitle ? "标题首尾不应有空格" : "段落首尾存在多余空格";
             out.push_back(std::move(it));
             continue;
@@ -54,7 +54,7 @@ std::vector<Issue> R04SpaceWidth::check(const TextBlock& block,
                 it.severity = "warning";
                 it.anchor.span = {i, i + 1};
                 it.original = " ";
-                it.suggestion = "";
+                it.suggestion = "删除空格（改为：" + index.slice(i - 1, i) + index.slice(i + 1, i + 2) + "）";
                 it.explanation = "中文之间不应有空格";
                 out.push_back(std::move(it));
                 continue;

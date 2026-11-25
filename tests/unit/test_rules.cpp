@@ -381,6 +381,7 @@ private slots:
             "HEAD.NUMBERING");
         QCOMPARE(i1.size(), static_cast<size_t>(1));
         QCOMPARE(i1[0].anchor.blockId, std::string("p2"));
+        QCOMPARE(i1[0].suggestion, std::string("二、"));
         const auto i2 = runRule({makeBlock("p1", "（一）内容"),
                                  makeBlock("p2", "（三）内容")},
                                 "HEAD.NUMBERING");
@@ -394,6 +395,7 @@ private slots:
             "HEAD.NUMBERING");
         QCOMPARE(i4.size(), static_cast<size_t>(1));
         QCOMPARE(i4[0].anchor.blockId, std::string("p2"));
+        QCOMPARE(i4[0].suggestion, std::string("第二章"));
     }
     void r06HardNegatives() {
         // 正常层级 + 重置
