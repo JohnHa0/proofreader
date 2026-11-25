@@ -5,12 +5,15 @@
 #include "gui/ruleSettingsDialog.h"
 #include "gui/termDictDialog.h"
 
+#include "common/config.h"
 #include "common/unicode.h"
+#include "document/documentReader.h"
 #include "export/reportJson.h"
 #include "export/reportHtml.h"
 #include "version.h"
 #include <QDateTime>
 #include <QFont>
+#include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,6 +22,7 @@
 #include <QKeySequence>
 #include <QSignalBlocker>
 #include <QTextCharFormat>
+#include <QToolTip>
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -196,9 +200,11 @@ void MainWindow::buildUi() {
     previewEdit_ = new QTextEdit;
     previewEdit_->setReadOnly(true);
     previewEdit_->setLineWrapMode(QTextEdit::WidgetWidth);
+    previewEdit_->document()->setDocumentMargin(32);
     QFont previewFont = previewEdit_->font();
     previewFont.setPointSize(11);
     previewEdit_->setFont(previewFont);
+    previewEdit_->viewport()->setMouseTracking(true);
     previewEdit_->viewport()->installEventFilter(this);
 
     // (4) 问题卡片
@@ -372,8 +378,9 @@ bool MainWindow::openDocument(const QString& file) {
     hasResult_ = false;
     result_ = {};
     noticeLabel_->clear();
-    // 打开新文件：清空既有结果。
+    // 打开新文件：清空既有校审结果，同时轻量预读并展示 Word 原生风格预览。
     blocks_.clear();
+    previewStyles_.clear();
     issues_.clear();
     decisions_.clear();
     decisionMap_.clear();
@@ -387,8 +394,19 @@ bool MainWindow::openDocument(const QString& file) {
     catFilter_->clear();
     catFilter_->addItem(QString::fromUtf8("全部"), "all");
     clearCard();
-    statusMode_->setText(QString::fromUtf8("已打开：%1").arg(QFileInfo(file).fileName()));
-    statusBar()->showMessage(QString::fromUtf8("已打开，点击“快速校审”或按 F5 开始"), 4000);
+
+    DocumentReader quickReader(AppConfig::resolve().securityLimits());
+    if (quickReader.load(filePath_.toStdString())) {
+        const auto& snap = quickReader.snapshot();
+        blocks_ = snap.blocks;
+        previewStyles_ = snap.styles;
+        populatePreview(blocks_);
+        statusMode_->setText(QString::fromUtf8("已加载：%1").arg(QFileInfo(file).fileName()));
+        statusBar()->showMessage(QString::fromUtf8("文档已预览，点击“快速校审”或按 F5 开始检查"), 4000);
+    } else {
+        statusMode_->setText(QString::fromUtf8("已打开：%1").arg(QFileInfo(file).fileName()));
+        statusBar()->showMessage(QString::fromUtf8("预读失败：%1").arg(QString::fromStdString(quickReader.lastError())), 5000);
+    }
     updateActions();
     return true;
 }
@@ -574,23 +592,38 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks) {
         QTextBlockFormat bfmt;
         bfmt.setTopMargin(4);
         bfmt.setBottomMargin(6);
-        bfmt.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+        bfmt.setLineHeight(140, QTextBlockFormat::ProportionalHeight);
+
+        const auto stIt = previewStyles_.find(b.id);
+        const BlockStyle* bs = (stIt == previewStyles_.end()) ? nullptr : &stIt->second;
+
+        if (bs && bs->align == "center") {
+            bfmt.setAlignment(Qt::AlignHCenter);
+        } else if (bs && bs->align == "right") {
+            bfmt.setAlignment(Qt::AlignRight);
+        } else if (bs && (bs->align == "both" || bs->align == "justify")) {
+            bfmt.setAlignment(Qt::AlignJustify);
+        } else if (b.role == "title") {
+            bfmt.setAlignment(Qt::AlignHCenter);
+        }
 
         if (b.role == "title") {
-            bfmt.setAlignment(Qt::AlignHCenter);
-            bfmt.setTopMargin(10);
-            bfmt.setBottomMargin(10);
+            bfmt.setTopMargin(12);
+            bfmt.setBottomMargin(12);
         } else if (b.role == "table") {
             bfmt.setBackground(QBrush(QColor(248, 250, 252)));
-            bfmt.setLeftMargin(14);
-            bfmt.setRightMargin(14);
-            bfmt.setTopMargin(2);
-            bfmt.setBottomMargin(2);
+            bfmt.setLeftMargin(16);
+            bfmt.setRightMargin(16);
+            bfmt.setTopMargin(3);
+            bfmt.setBottomMargin(3);
         } else if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
             bfmt.setBackground(QBrush(QColor(241, 245, 249)));
-            bfmt.setLeftMargin(8);
+            bfmt.setLeftMargin(10);
             bfmt.setTopMargin(2);
             bfmt.setBottomMargin(2);
+        } else if (bs && bs->firstLineIndent && bfmt.alignment() != Qt::AlignHCenter &&
+                   bfmt.alignment() != Qt::AlignRight) {
+            bfmt.setTextIndent(24);
         }
 
         if (i > 0) {
@@ -614,11 +647,20 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks) {
 
         blockTextStartU16_.push_back(off);
         const QString txt = QString::fromStdString(b.textUtf8);
-        const QTextCharFormat& cf =
+        QTextCharFormat cf =
             (b.role == "title") ? titleCharFmt :
             (b.role == "table") ? tableCharFmt :
             (b.role == "header" || b.role == "footer" || b.role == "footnote") ? auxCharFmt :
             bodyCharFmt;
+        if (bs) {
+            if (bs->bold) cf.setFontWeight(QFont::Bold);
+            if (bs->fontSizePt > 0.0) {
+                double pt = bs->fontSizePt;
+                if (pt < 9.5) pt = 9.5;
+                if (pt > 20.0) pt = 20.0;
+                cf.setFontPointSize(pt);
+            }
+        }
         cur.insertText(txt, cf);
         off += txt.size();
     }
@@ -882,17 +924,36 @@ void MainWindow::selectIssueByIndex(int issueIndex) {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-    if (previewEdit_ && watched == previewEdit_->viewport() &&
-        event->type() == QEvent::MouseButtonRelease) {
-        auto* me = static_cast<QMouseEvent*>(event);
-        if (me->button() == Qt::LeftButton && !previewEdit_->textCursor().hasSelection()) {
-            const int pos = previewEdit_->cursorForPosition(me->pos()).position();
-            for (const auto& sp : issueU16Spans_) {
-                if (pos >= sp.startU16 && pos < sp.endU16) {
-                    selectIssueByIndex(sp.issueIndex);
-                    break;
+    if (previewEdit_ && watched == previewEdit_->viewport()) {
+        if (event->type() == QEvent::MouseButtonRelease) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton && !previewEdit_->textCursor().hasSelection()) {
+                const int pos = previewEdit_->cursorForPosition(me->pos()).position();
+                for (const auto& sp : issueU16Spans_) {
+                    if (pos >= sp.startU16 && pos < sp.endU16) {
+                        selectIssueByIndex(sp.issueIndex);
+                        break;
+                    }
                 }
             }
+        } else if (event->type() == QEvent::ToolTip) {
+            auto* he = static_cast<QHelpEvent*>(event);
+            const int pos = previewEdit_->cursorForPosition(he->pos()).position();
+            for (const auto& sp : issueU16Spans_) {
+                if (pos >= sp.startU16 && pos < sp.endU16) {
+                    const Issue& iss = issues_[sp.issueIndex];
+                    QString tip = QString::fromUtf8("【%1】%2")
+                        .arg(severityLabel(iss.severity), QString::fromStdString(iss.original));
+                    if (!iss.suggestion.empty())
+                        tip += QString::fromUtf8(" → %1").arg(QString::fromStdString(iss.suggestion));
+                    if (!iss.explanation.empty())
+                        tip += QString::fromUtf8("\n%1").arg(QString::fromStdString(iss.explanation));
+                    tip += QString::fromUtf8("\n（点击定位并处理）");
+                    QToolTip::showText(he->globalPos(), tip, previewEdit_->viewport());
+                    return true;
+                }
+            }
+            QToolTip::hideText();
         }
     }
     return QMainWindow::eventFilter(watched, event);
@@ -1136,6 +1197,7 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     hasResult_ = true;
     setBusy(false);
     blocks_ = result.blocks;
+    previewStyles_ = result.snapshot.styles;
     issues_ = result.issues;
     decisions_.clear();
     decisionMap_.clear();

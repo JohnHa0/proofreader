@@ -137,6 +137,7 @@ private:
     QString filePath_;
     bool lastFullMode_ = false;
     std::vector<TextBlock> blocks_;
+    std::map<std::string, BlockStyle> previewStyles_;
     std::vector<Issue> issues_;
     std::vector<ReviewDecision> decisions_;
     std::unordered_map<std::string, ReviewDecision::Action> decisionMap_;

@@ -214,6 +214,7 @@ void appendCodePoints(QString& text, SourceMap& smap, const std::string& part,
 struct PartResult {
     std::vector<TextBlock> blocks;
     std::map<std::string, SourceMap> maps;
+    std::map<std::string, BlockStyle> styles;
     std::vector<std::string> warnings;
 };
 
@@ -238,6 +239,9 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
     bool curProtected = false;
     bool curInTable = false;
     bool curCentered = false;
+    std::string curAlign;
+    bool curBold = false;
+    bool curFirstIndent = false;
     int curMaxSz = 0;
     bool curHadIns = false, curHadDel = false, curHadLink = false;
     std::vector<std::string> curNotes;
@@ -282,6 +286,14 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             blk.readOnly = curReadOnly;
             blk.unsupportedForPatch = curProtected;
             blk.notes = curNotes;
+
+            BlockStyle bs;
+            bs.align = curAlign;
+            bs.bold = curBold || (blk.role == "title");
+            bs.fontSizePt = curMaxSz > 0 ? (curMaxSz / 2.0) : 0.0;
+            bs.firstLineIndent = curFirstIndent;
+            res.styles[blk.id] = std::move(bs);
+
             res.maps[blk.id] = curMap;
             res.blocks.push_back(std::move(blk));
         }
@@ -294,6 +306,9 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
         curProtected = false;
         curInTable = false;
         curCentered = false;
+        curAlign.clear();
+        curBold = false;
+        curFirstIndent = false;
         curMaxSz = 0;
         curHadIns = false;
         curHadDel = false;
@@ -328,8 +343,28 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                 continue;
             }
             if (ln == "jc") {
-                if (haveCur && a.value("w:val") == QStringLiteral("center"))
-                    curCentered = true;
+                if (haveCur) {
+                    const QString v = a.value("w:val").toString();
+                    curAlign = v.toStdString();
+                    if (v == QStringLiteral("center"))
+                        curCentered = true;
+                }
+                continue;
+            }
+            if (ln == "b") {
+                if (haveCur) {
+                    const QString v = a.value("w:val").toString();
+                    if (v.isEmpty() || v == QStringLiteral("1") || v == QStringLiteral("true"))
+                        curBold = true;
+                }
+                continue;
+            }
+            if (ln == "ind") {
+                if (haveCur) {
+                    const int fl = a.value("w:firstLine").toInt();
+                    const int flc = a.value("w:firstLineChars").toInt();
+                    if (fl > 0 || flc > 0) curFirstIndent = true;
+                }
                 continue;
             }
             if (ln == "sz" || ln == "szCs") {
@@ -522,6 +557,7 @@ bool DocxReader::read(const std::string& path, const SecurityLimits& lim,
             out.blocks.push_back(std::move(blk));
         }
         for (auto& kv : pr.maps) out.maps[kv.first] = std::move(kv.second);
+        for (auto& kv : pr.styles) out.styles[kv.first] = std::move(kv.second);
     };
 
     PartResult main = walkPart(docM->data, "word/document.xml", "", styles);
