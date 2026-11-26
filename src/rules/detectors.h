@@ -150,7 +150,15 @@ public:
                              const std::vector<TextBlock>& doc) const override;
 };
 
-// 构造全部内置检测器（R01–R08、R11–R12，无外部依赖）。
+// R13 中文错别字、漏字与公文常见语病检查（纯本地 AC 自动机 + 上下文边界守卫，无需大模型）
+class R13ChineseTypo : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "chinese-typo"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// 构造全部内置检测器（R01–R08、R11–R13，无外部依赖）。
 std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors();
 
 // R09/R10 需要外部资源（词典/Hunspell），由调用方构造后单独注册。

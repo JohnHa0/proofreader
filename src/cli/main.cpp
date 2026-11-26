@@ -42,6 +42,7 @@ static int cmdDoctor() {
     std::printf("proofreader doctor\n");
     std::printf("  version      : %s\n", PROOFREADER_VERSION);
     std::printf("  build_date   : %s\n", PROOFREADER_BUILD_DATE);
+    std::printf("  copyright    : %s\n", PROOFREADER_COPYRIGHT);
     std::printf("  arch         : %s\n", QSysInfo::currentCpuArchitecture().toStdString().c_str());
     std::printf("  os           : %s\n", QSysInfo::prettyProductName().toStdString().c_str());
 #ifdef __GLIBC__
@@ -585,7 +586,8 @@ int main(int argc, char** argv) {
     parser.addPositionalArgument("command", "doctor | inspect | check | apply | bench", "[command] [args...]");
     parser.process(app);
     if (parser.isSet(versionOpt)) {
-        std::printf("proofreader %s\n", PROOFREADER_VERSION);
+        std::printf("proofreader %s (%s)\n%s\n",
+                    PROOFREADER_VERSION, PROOFREADER_BUILD_DATE, PROOFREADER_COPYRIGHT);
         return 0;
     }
     QStringList args = parser.positionalArguments();

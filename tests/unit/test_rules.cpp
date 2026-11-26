@@ -108,21 +108,22 @@ private slots:
     // ---------- 规则包 ----------
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
-        // T4 后内置规则包共 12 条（R01–R06、TERM、SPELL、R07/R08/R11/R12）
-        QCOMPARE(pack.rules.size(), static_cast<size_t>(12));
+        // v1.3.0 内置规则包共 13 条（R01–R13）
+        QCOMPARE(pack.rules.size(), static_cast<size_t>(13));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         int safeCount = 0;
         for (const auto& r : pack.rules) {
-            // 确定性单一替换规则标记 autofix_safe=true（PUNCT.DUPLICATE / WORD.REPEATED / TERM.PROPER_NAME）
+            // 确定性单一替换规则标记 autofix_safe=true（PUNCT.DUPLICATE / WORD.REPEATED / TERM.PROPER_NAME / SPELL.CHINESE）
             const bool expectSafe = (r.ruleId == "PUNCT.DUPLICATE" ||
                                      r.ruleId == "WORD.REPEATED" ||
-                                     r.ruleId == "TERM.PROPER_NAME");
+                                     r.ruleId == "TERM.PROPER_NAME" ||
+                                     r.ruleId == "SPELL.CHINESE");
             QCOMPARE(r.autofixSafe, expectSafe);
             if (r.autofixSafe) ++safeCount;
             QCOMPARE(r.enabled, true);
             QCOMPARE(QString::fromStdString(r.sourceType).isEmpty(), false);
         }
-        QCOMPARE(safeCount, 3);
+        QCOMPARE(safeCount, 4);
     }
     void rulePackSkipsInvalid() {
         const std::string json =
@@ -434,7 +435,7 @@ private slots:
             QJsonDocument::fromJson(builtInRulesJson()).object();
         QVERIFY(root.contains("package_version"));
         const auto rules = root["rules"].toArray();
-        QCOMPARE(rules.size(), 12);
+        QCOMPARE(rules.size(), 13);
         static const char* kRequired[] = {"rule_id", "version", "category",
                                           "severity", "document_types", "scope",
                                           "detector", "source_type", "enabled"};
@@ -661,6 +662,84 @@ private slots:
                 QCOMPARE(iss.severity, std::string("suggestion"));
             }
         }
+    }
+
+    // ---------- R13 中文错别字、漏字与公文语病检查 ----------
+    void r13ChineseTypoPositives() {
+        // 1) 公文动宾搭配与规范用字
+        {
+            const auto b = makeBlock("p1", "研究做出决定并统一布署，截止2026年5月报帐。");
+            const auto issues = runRule({b}, "SPELL.CHINESE");
+            QCOMPARE(issues.size(), static_cast<size_t>(4));
+            QCOMPARE(issues[0].original, std::string("做出决定"));
+            QCOMPARE(issues[0].suggestion, std::string("作出决定"));
+            QCOMPARE(issues[1].original, std::string("布署"));
+            QCOMPARE(issues[1].suggestion, std::string("部署"));
+            QCOMPARE(issues[2].original, std::string("截止"));
+            QCOMPARE(issues[2].suggestion, std::string("截至"));
+            QCOMPARE(issues[3].original, std::string("报帐"));
+            QCOMPARE(issues[3].suggestion, std::string("报账"));
+            for (const auto& is : issues) {
+                QCOMPARE(is.safeToOfferApply, true);
+                QCOMPARE(unicode::sliceCp(b.textUtf8, is.anchor.span.startCp, is.anchor.span.endCp),
+                         is.original);
+            }
+        }
+        // 2) 高频同音/形近错别字与成语
+        {
+            const auto b = makeBlock("p2", "事情以经发生，应当再接再励、按步就班推进。");
+            const auto issues = runRule({b}, "SPELL.CHINESE");
+            QCOMPARE(issues.size(), static_cast<size_t>(3));
+            QCOMPARE(issues[0].original, std::string("以经"));
+            QCOMPARE(issues[0].suggestion, std::string("已经"));
+            QCOMPARE(issues[1].original, std::string("再接再励"));
+            QCOMPARE(issues[1].suggestion, std::string("再接再厉"));
+            QCOMPARE(issues[2].original, std::string("按步就班"));
+            QCOMPARE(issues[2].suggestion, std::string("按部就班"));
+        }
+        // 3) 公文核心词组中字脱落与句末尾字漏字
+        {
+            const auto b = makeBlock("p3", "中华人民国始终坚持以人民中心，认真贯彻落，维护人民群的利益。");
+            const auto issues = runRule({b}, "SPELL.CHINESE");
+            QCOMPARE(issues.size(), static_cast<size_t>(4));
+            QCOMPARE(issues[0].original, std::string("中华人民国"));
+            QCOMPARE(issues[0].suggestion, std::string("中华人民共和国"));
+            QCOMPARE(issues[1].original, std::string("以人民中心"));
+            QCOMPARE(issues[1].suggestion, std::string("以人民为中心"));
+            QCOMPARE(issues[2].original, std::string("贯彻落"));
+            QCOMPARE(issues[2].suggestion, std::string("贯彻落实"));
+            QCOMPARE(issues[3].original, std::string("人民群"));
+            QCOMPARE(issues[3].suggestion, std::string("人民群众"));
+        }
+        // 4) 语义赘余、双重否定失当与数词量词误用
+        {
+            const auto b = makeBlock("p4", "目前的当务之急是防止不再发生事故，大约50人左右分二个小组排查。");
+            const auto issues = runRule({b}, "SPELL.CHINESE");
+            QCOMPARE(issues.size(), static_cast<size_t>(4));
+            QCOMPARE(issues[0].original, std::string("目前的当务之急"));
+            QCOMPARE(issues[0].suggestion, std::string("当务之急"));
+            QCOMPARE(issues[1].original, std::string("防止不再发生"));
+            QCOMPARE(issues[1].suggestion, std::string("防止再次发生"));
+            QCOMPARE(issues[2].original, std::string("大约50人左右"));
+            QCOMPARE(issues[2].suggestion, std::string("大约50人"));
+            QCOMPARE(issues[3].original, std::string("二个"));
+            QCOMPARE(issues[3].suggestion, std::string("两个"));
+        }
+    }
+
+    void r13ChineseTypoHardNegatives() {
+        // 规范公文与边界混淆项均不应误报
+        QCOMPARE(runRule({makeBlock("n1",
+            "中华人民共和国始终坚持以人民为中心，认真贯彻落实部署，切实维护人民群众和人民群体的合法权利。")},
+            "SPELL.CHINESE").size(), static_cast<size_t>(0));
+        // 右边界守卫：高度重要、高度重合、贯彻落地、实事求是、坚定不移、报名截止、截止到年底均合法
+        QCOMPARE(runRule({makeBlock("n2",
+            "高度重要、高度重合、贯彻落地的工作已经完成，坚持实事求是、坚定不移，报名工作今日截止，截止到年底前结账。")},
+            "SPELL.CHINESE").size(), static_cast<size_t>(0));
+        // 数词前缀守卫：第二个、十二个、二十二名、一、二个、大约50人均合法
+        QCOMPARE(runRule({makeBlock("n3",
+            "第二个阶段共有十二个部门、二十二名干部参加，一、二个细节再核对，大约50人参加。")},
+            "SPELL.CHINESE").size(), static_cast<size_t>(0));
     }
 };
 

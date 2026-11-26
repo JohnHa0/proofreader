@@ -6,6 +6,8 @@ models/
 __pycache__/
 *.pyc
 .claude/
+.vscode/
+*.proofreader-session.json
 claude-lmstudio-qwen-upgrade-v3/
 
 dist/

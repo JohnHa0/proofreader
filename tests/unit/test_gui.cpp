@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QLineEdit>
 #include <QTextEdit>
+#include <QCheckBox>
 #include <QTest>
 #include "gui/mainWindow.h"
 #include "gui/termDictDialog.h"
@@ -335,8 +336,67 @@ private slots:
         QVERIFY(QFile::exists(packPath));
 
         QVERIFY(dlg.resetToBuiltInPack());
-        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.2.0"));
-        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(12));
+        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.3.0"));
+        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(13));
+    }
+
+    void acceptAllAndLivePreviewUpdate() {
+        QTemporaryDir tmp;
+        const QString doc = tmp.path() + "/live_preview.txt";
+        {
+            QFile f(doc);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("各单位要认真贯彻落，，防止不再发生问题，抓好工作布署。\n");
+        }
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/user-rules-override.json");
+        w.service().setUserRulesPackPath(tmp.path() + "/user-rules-pack.json");
+        w.service().setUserModelConfigPath(tmp.path() + "/user-model-config.json");
+
+        QVERIFY(w.openDocument(doc));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        auto* preview = w.findChild<QTextEdit*>();
+        QVERIFY(tree && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() >= 4, 10000);
+
+        // 接受前预览为原稿内容
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("贯彻落，，")));
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("防止不再发生")));
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("布署")));
+
+        // 一键全部接受：实时预览应立即呈现修改后正文
+        const int accepted = w.acceptAll(true);
+        QVERIFY(accepted >= 4);
+        QVERIFY(w.liveAppliedCount() >= 4);
+        const QString revised = preview->toPlainText();
+        QVERIFY2(revised.contains(QString::fromUtf8("各单位要认真贯彻落实，防止再次发生问题，抓好工作部署。")),
+                 qPrintable(revised));
+
+        // 取消勾选“实时显示修改后结果”可随时对照原稿，重新勾选恢复修改预览
+        QCheckBox* revChk = nullptr;
+        for (auto* cb : w.findChildren<QCheckBox*>()) {
+            if (cb->text().contains(QString::fromUtf8("实时显示修改后结果"))) {
+                revChk = cb;
+                break;
+            }
+        }
+        QVERIFY(revChk);
+        revChk->setChecked(false);
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("贯彻落，，")));
+        revChk->setChecked(true);
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("贯彻落实，")));
+
+        // 重置全部决策应恢复原貌
+        const int resetCnt = w.resetAllDecisions();
+        QCOMPARE(resetCnt, accepted);
+        QCOMPARE(w.decisionCount(), 0);
+        QCOMPARE(w.liveAppliedCount(), 0);
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("贯彻落，，")));
     }
 
     void modelConfigDialogValidationAndSave() {

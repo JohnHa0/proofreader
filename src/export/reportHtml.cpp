@@ -1,4 +1,5 @@
 #include "export/reportHtml.h"
+#include "version.h"
 
 #include <QString>
 
@@ -73,6 +74,9 @@ std::string renderHtmlReport(const std::string& file,
         h += "</tbody>\n</table>\n";
     }
     h += "<p class=\"warn\">本报告仅含候选建议，不修改原文。完全离线生成。</p>\n";
+    h += "<p style=\"margin-top:2rem;padding-top:.8rem;border-top:1px solid #e5e7eb;color:#64748b;font-size:.82rem;\">"
+      + escapeHtml(PROOFREADER_APP_NAME) + " v" + escapeHtml(PROOFREADER_VERSION)
+      + " · " + escapeHtml(PROOFREADER_COPYRIGHT) + "</p>\n";
     h += "</body>\n</html>\n";
     return h;
 }
@@ -224,6 +228,9 @@ std::string renderHtmlReport(const ReportMeta& meta,
         }
     }
     h += "<p class=\"warn\">本报告仅含候选建议，不修改原文。完全离线生成。</p>\n";
+    h += "<p style=\"margin-top:2rem;padding-top:.8rem;border-top:1px solid #e5e7eb;color:#64748b;font-size:.82rem;\">"
+      + escapeHtml(PROOFREADER_APP_NAME) + " v" + escapeHtml(PROOFREADER_VERSION)
+      + " · " + escapeHtml(PROOFREADER_COPYRIGHT) + "</p>\n";
     h += "</body>\n</html>\n";
     return h;
 }
