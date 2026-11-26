@@ -38,10 +38,12 @@ std::optional<std::vector<Issue>> R11NumericUnit::checkDocument(const std::vecto
                     Issue issue;
                     issue.category = "consistency";
                     issue.severity = "warning";
+                    issue.fixKind = FixKind::ReviewOnly;
                     issue.anchor.blockId = b.blockId;
                     issue.anchor.span = {b.startCp, b.endCp};
                     issue.original = b.surface + b.unit;
                     issue.suggestion = "";
+                    issue.advisoryHint = "核对前后文数值（前文为“" + a.surface + a.unit + "”）";
                     issue.explanation =
                         "同一主体/指标/期间（" + a.subject + " " + a.indicator +
                         " " + a.period + "）数值不一致：前文为“" + a.surface + a.unit +

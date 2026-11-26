@@ -54,12 +54,14 @@ std::optional<std::vector<Issue>> R12NameConsistency::checkDocument(const std::v
             Issue issue;
             issue.category = "consistency";
             issue.severity = "suggestion";
+            issue.fixKind = FixKind::ReviewOnly;
             issue.anchor.blockId = m.blockId;
             issue.anchor.span = {m.startCp, m.endCp};
             issue.original = m.name;
-            issue.suggestion = (m.name == *shorter)
-                ? ("建议统一为全称“" + *longer + "”")
-                : ("核对是否与前文“" + *shorter + "”一致");
+            issue.suggestion = "";
+            issue.advisoryHint = (m.name == *shorter)
+                ? ("核对是否统一为“" + *longer + "”")
+                : ("核对是否与前文“" + *shorter + "”为同一实体");
             issue.explanation =
                 "名称“" + other + "”与“" + m.name +
                 "”同时出现（一方为另一方前缀），请核对是否为同一实体的"

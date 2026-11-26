@@ -29,18 +29,26 @@ struct TextBlock {
     std::vector<std::string> notes;      // 结构备注（图形/域代码/合并单元格等，不丢失信息）
 };
 
+enum class FixKind : uint8_t {
+    Replace = 0,     // 字面替换：将 original 直接替换为 suggestion（纯目标文本）
+    Delete = 1,      // 字面删除：将 original 直接删除（suggestion 为空串）
+    ReviewOnly = 2,  // 人工核阅提示：不自动替换正文，指引文案存于 advisoryHint
+};
+
 struct Issue {
     std::string id;
     std::string category;
     std::string severity;      // error / warning / suggestion
     SourceAnchor anchor;
     std::string original;
-    std::string suggestion;
+    std::string suggestion;    // 仅存放纯替换文本（Delete/ReviewOnly 时为空）
+    std::string advisoryHint;  // 人工核阅指引或删除说明（绝不直接写入正文）
     std::string explanation;
     std::string sourceKind;    // rule / model / consistency
     std::string sourceId;
     std::string sourceVersion;
     std::string evidence;
+    FixKind fixKind = FixKind::Replace;
     bool safeToOfferApply = false;
 };
 

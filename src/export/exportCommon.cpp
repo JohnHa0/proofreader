@@ -50,7 +50,8 @@ bool isPatchLocationSafe(const DocumentSnapshot& snap, const Issue& iss) {
 
 bool isApplySupported(const DocumentSnapshot& snap, const Issue& iss) {
     if (!iss.safeToOfferApply) return false;
-    if (iss.suggestion.empty()) return false;
+    if (iss.fixKind == FixKind::ReviewOnly) return false;
+    if (iss.fixKind == FixKind::Replace && iss.suggestion.empty()) return false;
     return isPatchLocationSafe(snap, iss);
 }
 

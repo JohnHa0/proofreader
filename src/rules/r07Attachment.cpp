@@ -154,11 +154,13 @@ std::optional<std::vector<Issue>> R07Attachment::checkDocument(const std::vector
         Issue issue;
         issue.category = "consistency";
         issue.severity = "warning";
+        issue.fixKind = FixKind::ReviewOnly;
         issue.anchor.blockId = scan.refs[i].first;
         issue.anchor.span = {scan.refPos[i].second.first,
                             scan.refPos[i].second.second};
         issue.original = scan.refSpans[i].second;
-        issue.suggestion = (refNo == 0)
+        issue.suggestion = "";
+        issue.advisoryHint = (refNo == 0)
             ? "在落款前补充“附件：……”清单或核对附件"
             : ("补充第 " + std::to_string(refNo) + " 项附件清单或核对序号");
         if (refNo == 0)

@@ -443,3 +443,19 @@
   - 新增 **实时显示修改后结果** 开关（默认开启）：接受建议或自定义编辑替换词后，主窗口预览区在不改动原文件的前提下实时重构并展示修改后正文（绿色底纹标注 + 悬停前后对比提示），同时利用分段线性 UTF-16 偏移映射保持同段其余待处理问题的高亮与反向点击定位精确无误，并保持滚动条位置不跳动。
 - **全套管理界面、菜单快捷键与版本版权闭环**：完善顶层菜单栏（文件/校审/词典与规则/视图/帮助）、空状态欢迎引导页、中文规则类别展示、关于与快捷键指南对话框；统一升级软件版本至 `0.4.0`、内置规则包至 `1.3.0`（13 条规则，4 条默认 `autofix_safe=true`），并在窗口标题、状态栏、关于页、CLI `--version`/`doctor` 及 HTML 导出报告页脚加入版权标识。
 - **验证**：全量 10/10 CTest 测试套件（含新增 `r13ChineseTypoPositives`、`r13ChineseTypoHardNegatives` 及 `acceptAllAndLivePreviewUpdate` 界面实时预览集成测试）全部通过。
+
+## 2026-11-26 0.5.0 商业化双轨自动更正逻辑重构与 18 类精悍规则扩充
+
+- **根治“提示说明混入正文/副本”问题并重构双轨 `FixKind` 架构**：
+  - 在 `include/proofreader/api/types.h` 引入 `FixKind`（`Replace` 纯字面替换 / `Delete` 字面删除 / `ReviewOnly` 人工核阅提示）与独立的 `advisoryHint` 字段；
+  - 全面清理 R02、R04、R05、R07、R08、R10、R11、R12 的建议输出：R04 多余空格与 R02 孤立多余右括号升级为真正的自动删除（`FixKind::Delete`），R02 错配右括号输出纯闭合符号（`FixKind::Replace`），R05/R07/R08/R11/R12 等结构与疑难项统一归为 `FixKind::ReviewOnly`（`suggestion` 严格置空）；
+  - 升级 `exportCommon::isApplySupported` 支持单节点安全删除，升级会话协议至 `proofreader-session-v2` 自动隔离历史旧会话；新增单测门禁 `noAdvisoryTextInAutoReplacements` 与真实 DOCX 端到端测试 `commercialDocxAutoCorrectWithoutAdvisoryPollution` 永久锁死该红线。
+- **商业化审校交互与洁净定稿预览 (`src/gui/mainWindow.{h,cpp}`)**：
+  - 接受更正或一键全部更正后，窗口默认以**定稿洁净模式**直接展示自动替换/删除后的干净正文（不再在正文中残留底色或提示语，可按需勾选“标记已更正位置”或取消“实时显示修改后结果”对照原稿）；
+  - 新增 **处理后自动下一条** 连续审校流，并补齐 TXT 文档的更正副本导出（`_校订.txt`）。
+- **新增 5 类精悍小巧的公文校审规则 (`src/rules/r14OfficialCompactRules.cpp`，规则包升至 `v1.4.0` 共 18 条)**：
+  - `R14 DOCNO.FORMAT`：发文字号六角括号 `〔〕`、去前导零与多余“第”字自动规范；
+  - `R15 NUM.RANGE_PERCENT`：百分数范围补齐首 `%`（`10~20%→10%～20%`）、邻近概数去顿号、“减少N倍”逻辑语病提示；
+  - `R16 PUNCT.STANDARD`：残缺/西文省略号归一 `……`、双短横归一 `——`、“、以及”去顿号、“。）。/，、”冲突点号修正；
+  - `R17 OFFICIAL.WORDING`：公文规范用语与句式杂糅（法治/法制、报到/报道、考察/考查、“超过/至少/高达…以上”等）；
+  - `R18 UNIT.SYMBOL_NORM`：法定计量单位（`km/kg/kW/kWh/MHz/GHz`）与常见缩写（`GDP/CPI/PPI/IPv4/IPv6/5G`）大小写规范。

@@ -108,22 +108,27 @@ private slots:
     // ---------- 规则包 ----------
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
-        // v1.3.0 内置规则包共 13 条（R01–R13）
-        QCOMPARE(pack.rules.size(), static_cast<size_t>(13));
+        // v1.4.0 内置规则包共 18 条（R01–R18）
+        QCOMPARE(pack.rules.size(), static_cast<size_t>(18));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         int safeCount = 0;
         for (const auto& r : pack.rules) {
-            // 确定性单一替换规则标记 autofix_safe=true（PUNCT.DUPLICATE / WORD.REPEATED / TERM.PROPER_NAME / SPELL.CHINESE）
             const bool expectSafe = (r.ruleId == "PUNCT.DUPLICATE" ||
                                      r.ruleId == "WORD.REPEATED" ||
+                                     r.ruleId == "FORMAT.SPACE_WIDTH" ||
                                      r.ruleId == "TERM.PROPER_NAME" ||
-                                     r.ruleId == "SPELL.CHINESE");
+                                     r.ruleId == "SPELL.CHINESE" ||
+                                     r.ruleId == "DOCNO.FORMAT" ||
+                                     r.ruleId == "NUM.RANGE_PERCENT" ||
+                                     r.ruleId == "PUNCT.STANDARD" ||
+                                     r.ruleId == "OFFICIAL.WORDING" ||
+                                     r.ruleId == "UNIT.SYMBOL_NORM");
             QCOMPARE(r.autofixSafe, expectSafe);
             if (r.autofixSafe) ++safeCount;
             QCOMPARE(r.enabled, true);
             QCOMPARE(QString::fromStdString(r.sourceType).isEmpty(), false);
         }
-        QCOMPARE(safeCount, 4);
+        QCOMPARE(safeCount, 10);
     }
     void rulePackSkipsInvalid() {
         const std::string json =
@@ -435,7 +440,7 @@ private slots:
             QJsonDocument::fromJson(builtInRulesJson()).object();
         QVERIFY(root.contains("package_version"));
         const auto rules = root["rules"].toArray();
-        QCOMPARE(rules.size(), 13);
+        QCOMPARE(rules.size(), 18);
         static const char* kRequired[] = {"rule_id", "version", "category",
                                           "severity", "document_types", "scope",
                                           "detector", "source_type", "enabled"};
@@ -740,6 +745,102 @@ private slots:
         QCOMPARE(runRule({makeBlock("n3",
             "第二个阶段共有十二个部门、二十二名干部参加，一、二个细节再核对，大约50人参加。")},
             "SPELL.CHINESE").size(), static_cast<size_t>(0));
+    }
+
+    // ---------- R14–R18 精悍公文校审规则测试 ----------
+    void compactRulesR14ToR18PositivesAndNegatives() {
+        // R14 发文字号六角括号、去前导零与多余“第”字
+        {
+            const auto pos = runRule({makeBlock("p1", "见国办发[2026]03号与京政发（2026）第12号文件。")}, "DOCNO.FORMAT");
+            QCOMPARE(pos.size(), static_cast<size_t>(2));
+            QCOMPARE(pos[0].suggestion, std::string("国办发〔2026〕3号"));
+            QCOMPARE(pos[1].suggestion, std::string("京政发〔2026〕12号"));
+            QCOMPARE(pos[0].safeToOfferApply, true);
+            QCOMPARE(runRule({makeBlock("n1", "国办发〔2026〕3号与京政发〔2026〕12号")}, "DOCNO.FORMAT").size(),
+                     static_cast<size_t>(0));
+        }
+        // R15 百分数区间补齐 %、概数去顿号、减少N倍语病提示
+        {
+            const auto pos = runRule({makeBlock("p2", "增长10~20%，历时三、四天，能耗减少了2倍。")}, "NUM.RANGE_PERCENT");
+            QCOMPARE(pos.size(), static_cast<size_t>(3));
+            QCOMPARE(pos[0].original, std::string("10~20%"));
+            QCOMPARE(pos[0].suggestion, std::string("10%～20%"));
+            QCOMPARE(pos[0].safeToOfferApply, true);
+            QCOMPARE(pos[1].original, std::string("三、四"));
+            QCOMPARE(pos[1].suggestion, std::string("三四"));
+            QCOMPARE(pos[1].safeToOfferApply, true);
+            QCOMPARE(pos[2].original, std::string("减少了2倍"));
+            QCOMPARE(pos[2].fixKind, FixKind::ReviewOnly);
+            QCOMPARE(pos[2].safeToOfferApply, false);
+            QCOMPARE(runRule({makeBlock("n2", "增长10%～20%，第一、二阶段历时三四天，能耗减少50%。")}, "NUM.RANGE_PERCENT").size(),
+                     static_cast<size_t>(0));
+        }
+        // R16 标点进阶规范（省略号/破折号/顿号连词/冲突点号）
+        {
+            const auto pos = runRule({makeBlock("p3", "政治、经济、以及文化...研究--决定（见附件。）。")}, "PUNCT.STANDARD");
+            QCOMPARE(pos.size(), static_cast<size_t>(4));
+            QCOMPARE(pos[0].suggestion, std::string("以及"));
+            QCOMPARE(pos[1].suggestion, std::string("……"));
+            QCOMPARE(pos[2].suggestion, std::string("——"));
+            QCOMPARE(pos[3].suggestion, std::string("）。"));
+            QCOMPARE(runRule({makeBlock("n3", "政治、经济以及文化……研究——决定（见附件）。")}, "PUNCT.STANDARD").size(),
+                     static_cast<size_t>(0));
+        }
+        // R17 公文规范用语与句式杂糅
+        {
+            const auto pos = runRule({makeBlock("p4", "建设法制政府，请新生按时报道，参会人数超过500人以上。")}, "OFFICIAL.WORDING");
+            QCOMPARE(pos.size(), static_cast<size_t>(3));
+            QCOMPARE(pos[0].suggestion, std::string("法治政府"));
+            QCOMPARE(pos[1].suggestion, std::string("按时报到"));
+            QCOMPARE(pos[2].suggestion, std::string("超过500人"));
+            QCOMPARE(runRule({makeBlock("n4", "建设法治政府，请新生按时报到，参会人数超过500人。")}, "OFFICIAL.WORDING").size(),
+                     static_cast<size_t>(0));
+        }
+        // R18 法定计量单位与常见缩写大小写规范
+        {
+            const auto pos = runRule({makeBlock("p5", "全长20KM，功率50KW，耗电100kwh，推进5g网络与ipv6部署，gdp稳步增长。")}, "UNIT.SYMBOL_NORM");
+            QCOMPARE(pos.size(), static_cast<size_t>(6));
+            QCOMPARE(pos[0].suggestion, std::string("km"));
+            QCOMPARE(pos[1].suggestion, std::string("kW"));
+            QCOMPARE(pos[2].suggestion, std::string("kWh"));
+            QCOMPARE(pos[3].suggestion, std::string("5G"));
+            QCOMPARE(pos[4].suggestion, std::string("IPv6"));
+            QCOMPARE(pos[5].suggestion, std::string("GDP"));
+            QCOMPARE(runRule({makeBlock("n5", "全长20km，功率50kW，耗电100kWh，推进5G网络与IPv6部署，GDP稳步增长。")}, "UNIT.SYMBOL_NORM").size(),
+                     static_cast<size_t>(0));
+        }
+    }
+
+    // ---------- 商业化门禁：任何自动替换建议绝不混入提示说明词 ----------
+    void noAdvisoryTextInAutoReplacements() {
+        const std::vector<TextBlock> doc = {
+            makeBlock("t", " 关于加强安全生产工作的通知 ", "title"),
+            makeBlock("p1", "国办发[2026]03号（重要】文件）研究 决定，，2026年13月1日详见附件2。"),
+            makeBlock("p2", "华东师范大学与华东师范大学出版社对成本减少了2倍“未闭合引号"),
+        };
+        RuleEngine engine;
+        for (auto& d : makeBuiltInDetectors()) engine.registerDetector(std::move(d));
+        engine.registerDetector(makeTermDetector(TermDictionary::load(builtInTerminologyJson())));
+        engine.loadRules(loadRulePack(builtInRulesJson()));
+        const auto issues = engine.check(doc, "docx");
+        QVERIFY(issues.size() >= 8);
+
+        for (const auto& is : issues) {
+            if (is.fixKind == FixKind::ReviewOnly) {
+                QVERIFY2(is.suggestion.empty(), is.sourceId.c_str());
+                QCOMPARE(is.safeToOfferApply, false);
+            } else if (is.fixKind == FixKind::Delete) {
+                QVERIFY2(is.suggestion.empty(), is.sourceId.c_str());
+            } else {
+                QVERIFY2(!is.suggestion.empty(), is.sourceId.c_str());
+                QVERIFY(!hasSubstr(is.suggestion, "改为"));
+                QVERIFY(!hasSubstr(is.suggestion, "建议"));
+                QVERIFY(!hasSubstr(is.suggestion, "请补充"));
+                QVERIFY(!hasSubstr(is.suggestion, "请核实"));
+                QVERIFY(!hasSubstr(is.suggestion, "删除"));
+                QVERIFY(!hasSubstr(is.suggestion, "核对"));
+            }
+        }
     }
 };
 

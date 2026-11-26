@@ -115,7 +115,9 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
                     issue.evidence = rule.sourceType + "：" + rule.sourceTitle;
                     if (!rule.sourceClause.empty()) issue.evidence += " " + rule.sourceClause;
                 }
-                issue.safeToOfferApply = rule.autofixSafe;  // 默认 false
+                issue.safeToOfferApply =
+                    rule.autofixSafe && (issue.fixKind != FixKind::ReviewOnly) &&
+                    (issue.fixKind == FixKind::Delete || !issue.suggestion.empty());
                 issue.id = rule.ruleId + "#" + block.id + "#" +
                            std::to_string(issue.anchor.span.startCp);
                 all.push_back(std::move(issue));

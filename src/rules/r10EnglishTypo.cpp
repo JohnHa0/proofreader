@@ -15,7 +15,8 @@ const std::unordered_set<std::string>& whitelist()
         "ok", "qt", "qstring", "qobject", "docx", "txt", "json", "xml", "html", "css",
         "pdf", "cli", "gui", "api", "url", "uri", "id", "sha", "utf8", "utf16", "onnx",
         "hunspell", "proofreader", "mvp", "gb", "gbt", "csc", "trie", "aho", "corasick",
-        "sha256", "arm", "aarch64", "glibc", "cmake", "ctest", "x86", "arm64"
+        "sha256", "arm", "aarch64", "glibc", "cmake", "ctest", "x86", "arm64",
+        "gdp", "cpi", "ppi", "km", "kg", "kw", "kwh", "mhz", "ghz", "ipv", "ai", "llm"
     };
     return w;
 }
@@ -153,10 +154,14 @@ std::vector<Issue> R10EnglishTypo::check(const TextBlock& block, const std::vect
         iss.anchor.blockId = block.id;
         iss.anchor.span = Span{startCp, endCp};
         iss.original = word;
-        if (!sugg.empty())
+        if (!sugg.empty()) {
+            iss.fixKind = FixKind::Replace;
             iss.suggestion = sugg.front();
-        else
-            iss.suggestion = QStringLiteral("请人工核对拼写").toStdString();
+        } else {
+            iss.fixKind = FixKind::ReviewOnly;
+            iss.suggestion = "";
+            iss.advisoryHint = QStringLiteral("人工核对英文拼写").toStdString();
+        }
         std::string joined;
         for (std::size_t i = 0; i < sugg.size(); ++i) {
             if (i != 0)

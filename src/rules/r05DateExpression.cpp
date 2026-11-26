@@ -121,25 +121,28 @@ std::optional<std::vector<Issue>> R05DateExpression::checkDocument(const std::ve
                 Issue issue;
                 issue.category = "date";
                 issue.severity = "error";
+                issue.fixKind = FixKind::ReviewOnly;
                 issue.anchor.blockId = block.id;
                 issue.anchor.span = {o.start, o.end};
                 issue.original = o.form;
-                issue.suggestion = "请核实该日期";
+                issue.suggestion = "";
+                issue.advisoryHint = "核实并更正日期";
                 issue.explanation = why;
                 out.push_back(std::move(issue));
             }
-            if (o.hasYear) {
+            if (o.hasYear && why.empty()) {
                 const auto key = std::make_tuple(o.y, o.mo, o.d);
                 const auto it = firstForm.find(key);
                 if (it != firstForm.end() && it->second != o.form) {
                     Issue issue;
                     issue.category = "date";
                     issue.severity = "warning";
+                    issue.fixKind = FixKind::Replace;
                     issue.anchor.blockId = block.id;
                     issue.anchor.span = {o.start, o.end};
                     issue.original = o.form;
                     issue.suggestion = it->second;
-                    issue.explanation = "同一日期存在不同写法，建议统一";
+                    issue.explanation = "同一日期存在不同写法，建议统一为“" + it->second + "”";
                     out.push_back(std::move(issue));
                 }
             }
@@ -163,10 +166,12 @@ std::optional<std::vector<Issue>> R05DateExpression::checkDocument(const std::ve
                 Issue issue;
                 issue.category = "date";
                 issue.severity = "error";
+                issue.fixKind = FixKind::ReviewOnly;
                 issue.anchor.blockId = block.id;
                 issue.anchor.span = {toCp(m.capturedStart()), toCp(m.capturedEnd())};
                 issue.original = m.captured().toStdString();
-                issue.suggestion = "请核实该日期";
+                issue.suggestion = "";
+                issue.advisoryHint = "核实并更正月份";
                 issue.explanation = "不存在的月份";
                 out.push_back(std::move(issue));
             }

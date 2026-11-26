@@ -97,8 +97,13 @@ std::string renderJsonReport(const ReportMeta& meta,
         j += "        \"end_cp\": " + std::to_string(iss.anchor.span.endCp) +
              "\n";
         j += "      },\n";
+        const char* fkStr = (iss.fixKind == FixKind::Delete) ? "delete"
+                          : (iss.fixKind == FixKind::ReviewOnly) ? "review_only"
+                          : "replace";
         j += "      \"original\": \"" + jsonEscape(iss.original) + "\",\n";
+        j += "      \"fix_kind\": \"" + std::string(fkStr) + "\",\n";
         j += "      \"suggestion\": \"" + jsonEscape(iss.suggestion) + "\",\n";
+        j += "      \"advisory_hint\": \"" + jsonEscape(iss.advisoryHint) + "\",\n";
         j += "      \"explanation\": \"" + jsonEscape(iss.explanation) + "\",\n";
         j += "      \"evidence\": \"" + jsonEscape(iss.evidence) + "\",\n";
         const auto state = meta.reviewStates.find(iss.id);

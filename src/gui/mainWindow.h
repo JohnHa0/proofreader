@@ -1,8 +1,10 @@
 #pragma once
-// 五区审阅工作区（implement.md §P3.1 / T5 / v0.4.0 增强版）：
-//  (1) 菜单栏 + 工具栏  (2) Word 风格实时修改预览  (3) 可筛选问题列表与批量操作
-//  (4) 可直接改写的问题详情卡片  (5) 状态栏（含版本与版权信息）。
-// 全部经 ReviewService（工作线程）校审；worker 不触碰 QWidget；100% 离线。
+// 五区商业化审阅工作台（v0.5.0）：
+//  (1) 菜单栏 + 工具栏  (2) 定稿级实时自动更正预览（支持留痕标记与原稿对照）
+//  (3) 双轨问题列表（自动更正项 vs 人工核阅项）与一键全部更正
+//  (4) 问题详情与更正操作卡片（支持删除、替换、自定义改写与自动跳下一条）
+//  (5) 状态栏（含版本与版权信息）。
+// 全部经 ReviewService（工作线程）校审；100% 离线，绝不修改源文档。
 #include "service/reviewService.h"
 #include "export/docxCopyWriter.h"
 
@@ -33,6 +35,7 @@ public:
     bool openDocument(const QString& path);
     bool exportReport(const QString& path, QString& error) const;
     exporter::WriteResult exportCopy(const QString& path) const;
+    bool exportTxtCopy(const QString& path, int* appliedOut = nullptr, QString* errorOut = nullptr) const;
     QString sessionFilePath() const;
     ReviewService& service() { return service_; }
     int acceptAll(bool visibleOnly = true);
@@ -57,6 +60,7 @@ private slots:
     void onResetAllDecisions();
     void onNextPending();
     void onTogglePreviewRevised();
+    void onToggleAppliedMarks();
     void onToggleBlockTags();
     void onOpenExternal();
     void onIssueSelectionChanged();
@@ -101,13 +105,16 @@ private:
     void clearCard();
     void highlightIssue(int issueIndex);
     void recordDecision(const Issue& iss, ReviewDecision::Action action, bool save = true);
+    void advanceIfEnabled();
     void updateNoticeSummary();
     bool saveSession() const;
     int loadSession();
     int currentIndex() const;
+    bool isIssueLocationEditable(const Issue& iss) const;
+    bool isIssueAutoApplicable(const Issue& iss) const;
     static QString roleLabel(const std::string& role);
     static QString categoryLabel(const std::string& cat);
-    static bool isLiteralReplacementSuggestion(const Issue& iss);
+    static QString formatSuggestionColumn(const Issue& iss);
 
     ReviewService service_;
 
@@ -125,11 +132,13 @@ private:
     QAction* actMenuAcceptSafe_ = nullptr;
     QAction* actMenuResetAll_ = nullptr;
     QAction* actViewRevised_ = nullptr;
+    QAction* actViewMarks_ = nullptr;
     QAction* actViewTags_ = nullptr;
     QComboBox* docTypeCombo_ = nullptr;
 
     QTextEdit* previewEdit_ = nullptr;
     QCheckBox* previewRevisedChk_ = nullptr;
+    QCheckBox* showAppliedMarksChk_ = nullptr;
     QCheckBox* showBlockTagsChk_ = nullptr;
     QLabel* previewAppliedBadge_ = nullptr;
     QPushButton* openExternalBtn_ = nullptr;
@@ -153,6 +162,7 @@ private:
     QPushButton* ignoreBtn_ = nullptr;
     QPushButton* resetIssueBtn_ = nullptr;
     QPushButton* addDictBtn_ = nullptr;
+    QCheckBox* autoNextChk_ = nullptr;
 
     QLabel* statusArch_ = nullptr;
     QLabel* statusMode_ = nullptr;

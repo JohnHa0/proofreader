@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(proofreader VERSION 0.4.0 LANGUAGES CXX)
+project(proofreader VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -93,6 +93,7 @@ add_library(proofreader-core STATIC
   src/rules/r11NumericUnit.cpp
   src/rules/r12NameConsistency.cpp
   src/rules/r13ChineseTypo.cpp
+  src/rules/r14OfficialCompactRules.cpp
   src/consistency/consistency.cpp
   src/rules/termDictionary.cpp
   src/rules/r09Terminology.cpp

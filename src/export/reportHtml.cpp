@@ -67,7 +67,13 @@ std::string renderHtmlReport(const std::string& file,
             h += "<td>" + escapeHtml(iss.anchor.blockId) + " [" + std::to_string(iss.anchor.span.startCp)
                  + "," + std::to_string(iss.anchor.span.endCp) + ")</td>";
             h += "<td>" + escapeHtml(iss.original) + "</td>";
-            h += "<td>" + escapeHtml(iss.suggestion) + "</td>";
+            if (iss.fixKind == FixKind::Delete && iss.suggestion.empty()) {
+                h += "<td><code>[删除]</code></td>";
+            } else if (iss.fixKind == FixKind::ReviewOnly && iss.suggestion.empty()) {
+                h += "<td>[人工核阅] " + escapeHtml(iss.advisoryHint) + "</td>";
+            } else {
+                h += "<td>" + escapeHtml(iss.suggestion) + "</td>";
+            }
             h += "<td>" + escapeHtml(iss.explanation) + "</td>";
             h += "</tr>\n";
         }
@@ -214,7 +220,13 @@ std::string renderHtmlReport(const ReportMeta& meta,
                      + std::to_string(iss.anchor.span.startCp) + ","
                      + std::to_string(iss.anchor.span.endCp) + ")</td>";
                 h += "<td><code>" + escapeHtml(iss.original) + "</code></td>";
-                h += "<td>" + escapeHtml(iss.suggestion) + "</td>";
+                if (iss.fixKind == FixKind::Delete && iss.suggestion.empty()) {
+                    h += "<td><code>[删除该处]</code></td>";
+                } else if (iss.fixKind == FixKind::ReviewOnly && iss.suggestion.empty()) {
+                    h += "<td style=\"color:#64748b;\">[人工核阅] " + escapeHtml(iss.advisoryHint) + "</td>";
+                } else {
+                    h += "<td><code>" + escapeHtml(iss.suggestion) + "</code></td>";
+                }
                 h += "<td>" + escapeHtml(iss.explanation) + "</td>";
                 h += "<td class=\"" + std::string(applyable ? "apply-yes" : "apply-no") + "\">"
                      + (applyable ? "是" : "否") + "</td>";

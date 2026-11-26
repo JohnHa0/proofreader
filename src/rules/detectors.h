@@ -158,7 +158,47 @@ public:
                              const std::vector<TextBlock>& doc) const override;
 };
 
-// 构造全部内置检测器（R01–R08、R11–R13，无外部依赖）。
+// R14 发文字号格式规范（六角括号〔〕、去前导零与多余“第”字）
+class R14DocNoFormat : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "docno-format"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R15 数值区间、百分数范围与概数/倍数规范（10~20%→10%～20%、概数去顿号、减少N倍提示）
+class R15NumRangePercent : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "num-range"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R16 标点进阶规范（残缺省略号/破折号、顿号连词赘余、相邻冲突点号）
+class R16PunctStandard : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "punct-standard"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R17 公文规范用语与句式杂糅（法制/法治、报道/报到、考查/考察、超过…以上等）
+class R17OfficialWording : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "official-wording"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R18 法定计量单位与常见专名缩写大小写规范（km/kg/kW/kWh/GDP/CPI/IPv6/5G等）
+class R18UnitSymbolNorm : public IRuleChecker {
+public:
+    std::string ruleId() const override { return "unit-symbol"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// 构造全部内置检测器（R01–R08、R11–R18，无外部依赖）。
 std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors();
 
 // R09/R10 需要外部资源（词典/Hunspell），由调用方构造后单独注册。

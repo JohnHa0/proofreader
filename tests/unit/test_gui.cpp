@@ -11,6 +11,7 @@
 #include <QTextEdit>
 #include <QCheckBox>
 #include <QTest>
+#include <zip.h>
 #include "gui/mainWindow.h"
 #include "gui/termDictDialog.h"
 #include "gui/ruleSettingsDialog.h"
@@ -336,8 +337,73 @@ private slots:
         QVERIFY(QFile::exists(packPath));
 
         QVERIFY(dlg.resetToBuiltInPack());
-        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.3.0"));
-        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(13));
+        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.4.0"));
+        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(18));
+    }
+
+    void commercialDocxAutoCorrectWithoutAdvisoryPollution() {
+        // 构造真实 DOCX：同时包含 R08 缺要素标题（ReviewOnly）、R14 文号错误、R04 中文间多余空格（Delete）、
+        // R13 漏字与否定失当、R01 重复标点。验证“一键全部更正 + 导出副本”产出干净定稿，绝不写入提示语！
+        QTemporaryDir tmp;
+        const QString docPath = tmp.path() + "/official_draft.docx";
+        {
+            const std::string xml =
+                "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                "<w:body>"
+                "<w:p><w:r><w:t>关于加强安全生产工作的通知</w:t></w:r></w:p>"
+                "<w:p><w:r><w:t>国办发[2026]03号</w:t></w:r></w:p>"
+                "<w:p><w:r><w:t>各单位要认真 贯彻落，，防止不再发生事故（详见附件2。</w:t></w:r></w:p>"
+                "</w:body></w:document>";
+            int err = 0;
+            zip_t* z = zip_open(docPath.toStdString().c_str(), ZIP_CREATE | ZIP_EXCL, &err);
+            QVERIFY(z);
+            zip_source_t* s = zip_source_buffer(z, xml.data(), xml.size(), 0);
+            QVERIFY(zip_file_add(z, "word/document.xml", s, 0) >= 0);
+            QCOMPARE(zip_close(z), 0);
+        }
+        const auto origHash = exporter::fileSha256Hex(docPath.toStdString());
+
+        MainWindow w;
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/user-terminology.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/user-rules-override.json");
+        w.service().setUserRulesPackPath(tmp.path() + "/user-rules-pack.json");
+        w.service().setUserModelConfigPath(tmp.path() + "/user-model-config.json");
+
+        QVERIFY(w.openDocument(docPath));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        auto* preview = w.findChild<QTextEdit*>();
+        QVERIFY(tree && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() >= 6, 10000);
+
+        // 一键全部更正：自动更正项立即完成替换/删除，人工核阅项（缺落款/未闭合括号/缺附件清单）保留原样不污染正文
+        const int corrected = w.acceptAll(true);
+        QVERIFY(corrected >= 5);
+        const QString previewText = preview->toPlainText();
+        QVERIFY2(previewText.contains(QString::fromUtf8("关于加强安全生产工作的通知")), qPrintable(previewText));
+        QVERIFY2(previewText.contains(QString::fromUtf8("国办发〔2026〕3号")), qPrintable(previewText));
+        QVERIFY2(previewText.contains(QString::fromUtf8("各单位要认真贯彻落实，防止再次发生事故")), qPrintable(previewText));
+        QVERIFY(!previewText.contains(QString::fromUtf8("请补充")));
+        QVERIFY(!previewText.contains(QString::fromUtf8("删除")));
+        QVERIFY(!previewText.contains(QString::fromUtf8("补充第")));
+
+        // 导出的 DOCX 副本同样必须是干净修改后的定稿，且源文档只读未变
+        const QString outDocx = tmp.path() + "/official_fixed.docx";
+        const auto wr = w.exportCopy(outDocx);
+        QVERIFY2(wr.ok, wr.error.c_str());
+        QVERIFY(wr.applied >= 5);
+        QCOMPARE(exporter::fileSha256Hex(docPath.toStdString()), origHash);
+
+        DocumentReader checkReader;
+        QVERIFY(checkReader.load(outDocx.toStdString()));
+        const auto& outBlocks = checkReader.snapshot().blocks;
+        QCOMPARE(outBlocks.size(), static_cast<size_t>(3));
+        QCOMPARE(outBlocks[0].textUtf8, std::string("关于加强安全生产工作的通知"));
+        QCOMPARE(outBlocks[1].textUtf8, std::string("国办发〔2026〕3号"));
+        QCOMPARE(outBlocks[2].textUtf8, std::string("各单位要认真贯彻落实，防止再次发生事故（详见附件2。"));
     }
 
     void acceptAllAndLivePreviewUpdate() {

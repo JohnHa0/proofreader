@@ -103,8 +103,9 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
             it.original = index.slice(i, i + 1);
             if (pc->isQuote) {
                 it.severity = "warning";
+                it.fixKind = FixKind::ReviewOnly;
                 it.explanation = "右引号未找到对应左引号（若非跨段引用请检查）";
-                it.suggestion = "确认是否缺少左引号或删去多余“" + it.original + "”";
+                it.advisoryHint = "确认是否缺少左引号，或删去多余“" + it.original + "”";
             } else {
                 it.severity = "error";
                 if (hasMismatchedOpen) {
@@ -112,13 +113,19 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
                     const std::string expectedClose = op ? cpToUtf8(op->close) : "";
                     it.explanation = "括号不匹配：最近的未闭合左括号为“" +
                                      index.slice(mismatchedOpenIdx, mismatchedOpenIdx + 1) +
-                                     "”，此处出现“" + it.original + "”";
-                    it.suggestion = expectedClose.empty()
-                        ? "核对括号配对"
-                        : ("改为“" + expectedClose + "”");
+                                     "”，此处误用“" + it.original + "”";
+                    if (!expectedClose.empty()) {
+                        it.fixKind = FixKind::Replace;
+                        it.suggestion = expectedClose;
+                    } else {
+                        it.fixKind = FixKind::ReviewOnly;
+                        it.advisoryHint = "核对括号配对";
+                    }
                 } else {
-                    it.explanation = "右括号没有对应的左括号";
-                    it.suggestion = "删除多余“" + it.original + "”或补充左括号";
+                    it.explanation = "右括号“" + it.original + "”前文没有对应的左括号";
+                    it.fixKind = FixKind::Delete;
+                    it.suggestion = "";
+                    it.advisoryHint = "删除多余右括号“" + it.original + "”";
                 }
             }
             out.push_back(std::move(it));
@@ -131,18 +138,19 @@ std::vector<Issue> R02PairedSymbols::check(const TextBlock& block,
         Issue it;
         it.category = "punctuation";
         it.severity = quote ? "suggestion" : "warning";
+        it.fixKind = FixKind::ReviewOnly;
         it.anchor.span = {op.second, op.second + 1};
         it.original = index.slice(op.second, op.second + 1);
         const std::string closeChar = po ? cpToUtf8(po->close) : "";
         if (quote) {
             it.explanation = "左引号在本段内未闭合（若为跨段引用请忽略）";
-            it.suggestion = closeChar.empty()
+            it.advisoryHint = closeChar.empty()
                 ? "确认引用是否延续到下一段"
-                : ("补充“" + closeChar + "”（若跨段引用可忽略）");
+                : ("核对并补充闭合“" + closeChar + "”（跨段引用可忽略）");
         } else {
-            it.explanation = "左括号未闭合";
-            it.suggestion = closeChar.empty()
-                ? "补充对应右括号"
+            it.explanation = "左括号在本段内未闭合";
+            it.advisoryHint = closeChar.empty()
+                ? "在对应位置补充右括号"
                 : ("在对应位置补充“" + closeChar + "”");
         }
         out.push_back(std::move(it));
