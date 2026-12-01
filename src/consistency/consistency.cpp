@@ -138,8 +138,8 @@ std::vector<DateMention> extractDateMentions(const std::vector<TextBlock>& doc) 
 std::vector<NumericFact> extractNumericFacts(const std::vector<TextBlock>& doc) {
     std::vector<NumericFact> out;
     const QRegularExpression numRe(QStringLiteral(
-        "(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?\\s*(亿元|万元|千元|人次|％|元|人|个|项|件|次|%)"));
-    const QRegularExpression periodRe(QStringLiteral("(\\d{4})年(\\d{1,2})月?"));
+        "((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d+)?)\\s*(亿元|万元|千元|人次|％|元|人|个|项|件|次|%)"));
+    const QRegularExpression periodRe(QStringLiteral("(\\d{4})年(?:(\\d{1,2})月)?"));
     const QRegularExpression splitRe(QStringLiteral("[。；;！!？?\\n]"));
     for (const TextBlock& b : doc) {
         const QString text = QString::fromUtf8(b.textUtf8.c_str());
@@ -171,12 +171,16 @@ std::vector<NumericFact> extractNumericFacts(const std::vector<TextBlock>& doc) 
                 const QString rawNum = m.captured(1);
                 f.surface = rawNum.toStdString();
                 f.unit = m.captured(2).toStdString();
+                f.original = m.captured().toStdString();
+                f.dimension = (f.unit == "亿元" || f.unit == "万元" || f.unit == "千元") ? "元" :
+                              f.unit == "％" ? "%" : f.unit;
                 const QString plain = QString(rawNum).replace(",", "");
                 f.value = plain.toDouble() * unitScale(m.captured(2));
                 f.subject = firstOrgInSentence(sentence);
                 f.indicator = indicatorBeforeNumber(sentence, m.capturedStart(1));
                 const auto pm = periodRe.match(sentence);
-                if (pm.hasMatch()) f.period = pm.captured().toStdString();
+                if (pm.hasMatch()) f.period = QString("%1年").arg(pm.captured(1).toInt()).toStdString() +
+                    (pm.captured(2).isEmpty() ? "" : QString("%1月").arg(pm.captured(2).toInt()).toStdString());
                 out.push_back(std::move(f));
             }
         }

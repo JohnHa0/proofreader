@@ -19,6 +19,7 @@
 #include "common/unicode.h"
 #include "document/documentReader.h"
 #include "inference/cscBackend.h"
+#include "inference/reviewPolicy.h"
 #include "export/docxCopyWriter.h"
 #include "export/exportCommon.h"
 #include "export/reportHtml.h"
@@ -414,10 +415,14 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
             std::unordered_map<std::string, size_t> blockOrder;
             for (size_t bi = 0; bi < snap.blocks.size(); ++bi) blockOrder[snap.blocks[bi].id] = bi;
             for (const auto& rIss : run.issues) {
-                if (rIss.anchor.span.endCp > rIss.anchor.span.startCp)
+                if (rIss.fixKind != FixKind::ReviewOnly && rIss.anchor.span.endCp > rIss.anchor.span.startCp)
                     occupiedByBlock[rIss.anchor.blockId].push_back(rIss.anchor.span);
             }
-            for (const auto& b : snap.blocks) {
+            const auto selected = inference::modelBlockSelection(snap.blocks, run.issues, mcfg.suspectOnly);
+            if (mcfg.suspectOnly) run.warnings.push_back("模型仅复核规则疑点及相邻段落，可能漏检其他段落。");
+            for (size_t bi = 0; bi < snap.blocks.size(); ++bi) {
+                if (!selected[bi]) continue;
+                const auto& b = snap.blocks[bi];
                 for (auto iss : backend->suggest(b)) {
                     bool ov = false;
                     for (const auto& ex : occupiedByBlock[iss.anchor.blockId]) {

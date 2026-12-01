@@ -54,6 +54,8 @@
 #include <QScrollBar>
 #include <QScrollArea>
 #include <QSettings>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QToolButton>
 #include <QSet>
 #include <QSignalBlocker>
@@ -406,7 +408,13 @@ void MainWindow::buildUi() {
     cardAcceptAllBtn_->hide();
     bl->addWidget(addDictBtn_, 1, 0);
     bl->addWidget(autoNextChk_, 1, 1, 1, 2);
-    cg->addWidget(btnRow, 4, 0, 1, 2);
+    contextLabel_ = new QLabel;
+    contextLabel_->setTextFormat(Qt::PlainText);
+    contextLabel_->setWordWrap(true);
+    contextLabel_->setStyleSheet("color:#475569; padding:3px; background:#F8FAFC;");
+    contextLabel_->setAccessibleName("问题所在上下文");
+    cg->addWidget(contextLabel_, 4, 0, 1, 2);
+    cg->addWidget(btnRow, 5, 0, 1, 2);
     connect(acceptBtn_, &QPushButton::clicked, this, &MainWindow::onAccept);
     connect(cardAcceptAllBtn_, &QPushButton::clicked, this, &MainWindow::onAcceptAll);
     connect(ignoreBtn_, &QPushButton::clicked, this, &MainWindow::onIgnore);
@@ -467,12 +475,34 @@ void MainWindow::buildUi() {
     clearFilters->setObjectName("clearFilters");
     searchRow->addWidget(clearFilters);
     rv->addLayout(searchRow);
+    auto* groupRow = new QHBoxLayout;
+    groupFilter_ = new QComboBox;
+    groupFilter_->setObjectName("issueGroup");
+    groupFilter_->setMinimumContentsLength(8);
+    groupFilter_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    groupFilter_->addItem("全部建议", "all");
+    groupFilter_->setToolTip("按同一规则、原文和修改建议聚合；逐条定位查看上下文后，可处理本组");
+    groupRow->addWidget(groupFilter_, 1);
+    acceptGroupBtn_ = new QPushButton("接受本组");
+    ignoreGroupBtn_ = new QPushButton("忽略本组");
+    groupRow->addWidget(acceptGroupBtn_);
+    groupRow->addWidget(ignoreGroupBtn_);
+    rv->addLayout(groupRow);
+    connect(groupFilter_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onFilterChanged);
+    connect(acceptGroupBtn_, &QPushButton::clicked, this, [this]() {
+        if (groupFilter_->currentIndex() > 0) {
+            const int accepted = acceptAll(true);
+            statusBar()->showMessage(QString("本组已接受 %1 处；人工核阅与重叠项保留待处理").arg(accepted), 6000);
+        }
+    });
+    connect(ignoreGroupBtn_, &QPushButton::clicked, this, [this]() { ignoreVisibleGroup(); });
     connect(clearFilters, &QPushButton::clicked, this, [this]() {
-        QSignalBlocker severity(sevFilter_), category(catFilter_), state(stateFilter_), query(searchEdit_);
+        QSignalBlocker severity(sevFilter_), category(catFilter_), state(stateFilter_), query(searchEdit_), group(groupFilter_);
         sevFilter_->setCurrentIndex(0);
         catFilter_->setCurrentIndex(0);
         stateFilter_->setCurrentIndex(0);
         searchEdit_->clear();
+        groupFilter_->setCurrentIndex(0);
         applyFilters();
     });
 
@@ -668,7 +698,7 @@ void MainWindow::onOpen() {
         this, QString::fromUtf8("打开文档"), QString(),
         QString::fromUtf8("文档 (*.docx *.txt);;DOCX (*.docx);;文本 (*.txt);;所有文件 (*)"));
     if (file.isEmpty()) return;
-    openDocument(file);
+    requestOpenDocument(file);
 }
 
 bool MainWindow::openDocument(const QString& file) {
@@ -678,6 +708,41 @@ bool MainWindow::openDocument(const QString& file) {
         statusBar()->showMessage("无法打开文档：" + QString::fromStdString(quickReader.lastError()), 8000);
         return false;
     }
+    adoptDocument(file, quickReader.snapshot());
+    return true;
+}
+
+void MainWindow::requestOpenDocument(const QString& file, bool reviewAfter) {
+    if (busy_) return;
+    opening_ = true;
+    openCancelled_ = false;
+    setBusy(true);
+    progressBar_->setRange(0, 0);
+    statusBar()->showMessage("正在读取文档…");
+    struct Load { DocumentSnapshot snapshot; QString error; };
+    const auto limits = AppConfig::resolve().securityLimits();
+    auto* watcher = new QFutureWatcher<Load>(this);
+    connect(watcher, &QFutureWatcher<Load>::finished, this, [this, watcher, file, reviewAfter]() {
+        const auto loaded = watcher->result();
+        watcher->deleteLater();
+        opening_ = false;
+        progressBar_->setRange(0, 100);
+        setBusy(false);
+        if (openCancelled_) { statusBar()->showMessage("已取消打开，原审阅结果保留", 5000); return; }
+        if (!loaded.error.isEmpty()) { statusBar()->showMessage("无法打开文档：" + loaded.error, 8000); return; }
+        adoptDocument(file, loaded.snapshot);
+        if (reviewAfter) onQuickReview();
+    });
+    watcher->setFuture(QtConcurrent::run([file, limits]() {
+        DocumentReader reader(limits);
+        Load loaded;
+        if (!reader.load(file.toStdString())) loaded.error = QString::fromStdString(reader.lastError());
+        else loaded.snapshot = reader.snapshot();
+        return loaded;
+    }));
+}
+
+void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap) {
     filePath_ = QFileInfo(file).absoluteFilePath();
     setWindowTitle(appWindowTitle(QFileInfo(file).fileName()));
     hasResult_ = false;
@@ -698,12 +763,12 @@ bool MainWindow::openDocument(const QString& file) {
     previewEdit_->clear();
     previewAppliedBadge_->setVisible(false);
     issueTree_->clear();
+    populateGroups();
     catFilter_->clear();
     catFilter_->addItem(QString::fromUtf8("全部"), "all");
     clearCard();
 
     {
-        const auto& snap = quickReader.snapshot();
         blocks_ = snap.blocks;
         previewStyles_ = snap.styles;
         populatePreview(blocks_, false);
@@ -711,7 +776,6 @@ bool MainWindow::openDocument(const QString& file) {
         statusBar()->showMessage(QString::fromUtf8("文档已预览，点击“开始校审”或按 F5 开始检查"), 4000);
     }
     updateActions();
-    return true;
 }
 
 void MainWindow::onQuickReview() {
@@ -737,6 +801,7 @@ void MainWindow::onFullReview() {
 }
 
 void MainWindow::onCancel() {
+    if (opening_) { openCancelled_ = true; statusBar()->showMessage("正在结束读取，原审阅结果将保留…"); return; }
     if (!service_.isRunning()) return;
     service_.cancel();
     statusBar()->showMessage(QString::fromUtf8("正在取消…"), 2000);
@@ -765,130 +830,23 @@ exporter::ReportMeta MainWindow::reportMeta() const {
     return meta;
 }
 
+ReviewExportJob MainWindow::exportJob() const {
+    return {result_, issues_, decisionMap_, reportMeta()};
+}
+
 bool MainWindow::exportReport(const QString& path, QString& error) const {
     if (!hasResult_ || busy_) { error = "请先完成校审"; return false; }
-    if (QFileInfo(path).canonicalFilePath() == QFileInfo(filePath_).canonicalFilePath()) {
-        error = "报告路径不能与源文档相同"; return false;
-    }
-    const auto meta = reportMeta();
-    const auto text = path.endsWith(".json", Qt::CaseInsensitive)
-        ? exporter::renderJsonReport(meta, result_.snapshot, issues_)
-        : exporter::renderHtmlReport(meta, result_.snapshot, issues_);
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(text.data(), text.size()) != static_cast<qint64>(text.size()) || !file.commit()) {
-        error = file.errorString(); return false;
-    }
-    return true;
+    return exportJob().saveReport(path, error);
 }
 
 exporter::WriteResult MainWindow::exportCopy(const QString& path) const {
-    exporter::WriteResult failure;
-    if (!hasResult_ || busy_ || result_.kind != "docx") {
-        failure.error = "请先完成 DOCX 校审"; return failure;
-    }
-    if (exporter::fileSha256Hex(result_.file) != result_.sourceSha256) {
-        failure.error = "源文档已变化，请重新校审后再导出副本"; return failure;
-    }
-
-    // 按段落内不重叠顺序筛选可安全自动更正的已接受项，确保与定稿预览 100% 一致
-    std::map<std::string, std::vector<const Issue*>> byBlock;
-    for (const auto& i : issues_) {
-        auto it = decisionMap_.find(i.id);
-        if (it != decisionMap_.end() && it->second == ReviewDecision::Action::Accepted &&
-            exporter::isApplySupported(result_.snapshot, i)) {
-            byBlock[i.anchor.blockId].push_back(&i);
-        }
-    }
-    std::vector<exporter::ApplyDecision> accepted;
-    for (auto& kv : byBlock) {
-        auto& vec = kv.second;
-        std::stable_sort(vec.begin(), vec.end(), [](const Issue* a, const Issue* b) {
-            if (a->anchor.span.startCp != b->anchor.span.startCp)
-                return a->anchor.span.startCp < b->anchor.span.startCp;
-            return (a->anchor.span.endCp - a->anchor.span.startCp) >
-                   (b->anchor.span.endCp - b->anchor.span.startCp);
-        });
-        uint32_t lastEnd = 0;
-        for (const Issue* ip : vec) {
-            if (ip->anchor.span.startCp >= lastEnd) {
-                lastEnd = ip->anchor.span.endCp;
-                accepted.push_back({*ip, true});
-            }
-        }
-    }
-    if (accepted.empty()) { failure.error = "请先接受至少一条可自动更正的建议"; return failure; }
-    return exporter::DocxCopyWriter::writeCopy(result_.file, path.toStdString(), accepted, result_.snapshot, {});
+    if (!hasResult_ || busy_) { exporter::WriteResult r; r.error = "请先完成校审"; return r; }
+    return exportJob().saveDocx(path);
 }
 
-bool MainWindow::exportTxtCopy(const QString& path, int* appliedOut, QString* errorOut) const {
-    if (appliedOut) *appliedOut = 0;
-    if (!hasResult_ || busy_ || result_.kind != "txt") {
-        if (errorOut) *errorOut = QString::fromUtf8("当前不是已完成校审的 TXT 文档");
-        return false;
-    }
-    if (path.isEmpty() || QFileInfo::exists(path)) {
-        if (errorOut) *errorOut = QString::fromUtf8("目标文件已存在或路径为空，拒绝覆盖：%1").arg(path);
-        return false;
-    }
-    if (exporter::fileSha256Hex(result_.file) != result_.sourceSha256) {
-        if (errorOut) *errorOut = QString::fromUtf8("源文档已变化，请重新校审后再导出");
-        return false;
-    }
-
-    std::unordered_map<std::string, std::vector<const Issue*>> byBlock;
-    for (const auto& iss : issues_) {
-        const auto dit = decisionMap_.find(iss.id);
-        if (dit != decisionMap_.end() && dit->second == ReviewDecision::Action::Accepted &&
-            isIssueAutoApplicable(iss)) {
-            byBlock[iss.anchor.blockId].push_back(&iss);
-        }
-    }
-
-    int applied = 0;
-    QString output = QString::fromStdString(result_.snapshot.textUtf8);
-    struct Edit { int start; int end; QString replacement; };
-    std::vector<Edit> edits;
-    for (const auto& block : blocks_) {
-        const auto start = result_.snapshot.textBlockStartsU16.at(block.id);
-        auto candidates = byBlock[block.id];
-        std::stable_sort(candidates.begin(), candidates.end(), [](const Issue* a, const Issue* b) {
-            return a->anchor.span.startCp < b->anchor.span.startCp;
-        });
-        uint32_t lastEnd = 0;
-        for (const auto* issue : candidates) {
-            if (issue->anchor.span.startCp < lastEnd) continue;
-            lastEnd = issue->anchor.span.endCp;
-            edits.push_back({start + cpToU16(block.textUtf8, issue->anchor.span.startCp),
-                             start + cpToU16(block.textUtf8, issue->anchor.span.endCp),
-                             QString::fromStdString(issue->suggestion)});
-        }
-    }
-    std::sort(edits.begin(), edits.end(), [](const Edit& a, const Edit& b) { return a.start > b.start; });
-    for (const auto& edit : edits) {
-        output.replace(edit.start, edit.end - edit.start, edit.replacement);
-        ++applied;
-    }
-    if (applied == 0) {
-        if (errorOut) *errorOut = "请先接受至少一条可自动更正的建议";
-        return false;
-    }
-    const auto& snapshot = result_.snapshot;
-    auto* codec = QTextCodec::codecForName(snapshot.textEncoding.c_str());
-    QTextCodec::ConverterState state(QTextCodec::IgnoreHeader);
-    QByteArray utf8 = codec->fromUnicode(output.constData(), output.size(), &state);
-    if (snapshot.textHasBom) {
-        const QByteArray bom = snapshot.textEncoding == "UTF-16LE" ? QByteArray::fromHex("fffe") :
-                               snapshot.textEncoding == "UTF-16BE" ? QByteArray::fromHex("feff") : QByteArray::fromHex("efbbbf");
-        utf8.prepend(bom);
-    }
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(utf8) != utf8.size() || !f.commit()) {
-        if (errorOut) *errorOut = f.errorString();
-        return false;
-    }
-    if (appliedOut) *appliedOut = applied;
-    return true;
+bool MainWindow::exportTxtCopy(const QString& path, int* applied, QString* error) const {
+    if (!hasResult_ || busy_) { if (error) *error = "请先完成校审"; return false; }
+    return exportJob().saveTxt(path, applied, error);
 }
 
 void MainWindow::onExportReport() {
@@ -897,9 +855,7 @@ void MainWindow::onExportReport() {
         "HTML 报告 (*.html);;JSON 报告 (*.json)", &filter);
     if (path.isEmpty()) return;
     if (QFileInfo(path).suffix().isEmpty()) path += filter.startsWith("JSON") ? ".json" : ".html";
-    QString error;
-    if (!exportReport(path, error)) QMessageBox::warning(this, "导出失败", error);
-    else statusBar()->showMessage("审阅报告已导出：" + path, 5000);
+    requestExport(path, true);
 }
 
 void MainWindow::onExportCopy() {
@@ -910,14 +866,7 @@ void MainWindow::onExportCopy() {
             QString::fromUtf8("文本文件 (*.txt)"), nullptr, QFileDialog::DontConfirmOverwrite);
         if (path.isEmpty()) return;
         if (!path.endsWith(".txt", Qt::CaseInsensitive)) path += ".txt";
-        int applied = 0;
-        QString err;
-        if (!exportTxtCopy(path, &applied, &err)) {
-            QMessageBox::warning(this, QString::fromUtf8("导出失败"), err);
-        } else {
-            QMessageBox::information(this, QString::fromUtf8("更正副本已导出"),
-                QString::fromUtf8("已自动更正 %1 处，原文件保持未修改。\n%2").arg(applied).arg(path));
-        }
+        requestExport(path, false);
         return;
     }
 
@@ -926,11 +875,41 @@ void MainWindow::onExportCopy() {
         "Word 文档 (*.docx)", nullptr, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return;
     if (!path.endsWith(".docx", Qt::CaseInsensitive)) path += ".docx";
-    const auto r = exportCopy(path);
-    if (!r.ok) QMessageBox::warning(this, "导出失败", QString::fromStdString(r.error));
-    else QMessageBox::information(this, "更正副本已导出",
-        QString("已自动更正 %1 处，跳过 %2 处。\n原文档保持只读未改动。\n%3")
-            .arg(r.applied).arg(r.skipped).arg(path));
+    requestExport(path, false);
+}
+
+void MainWindow::requestExport(const QString& path, bool report) {
+    if (!hasResult_ || busy_) return;
+    auto job = std::make_shared<ReviewExportJob>(exportJob());
+    setBusy(true);
+    actCancel_->setEnabled(false);
+    progressBar_->setRange(0, 0);
+    statusBar()->showMessage("正在保存" + QString(report ? "审阅报告…" : "修订副本…"));
+    auto* watcher = new QFutureWatcher<exporter::WriteResult>(this);
+    connect(watcher, &QFutureWatcher<exporter::WriteResult>::finished, this, [this, watcher, path, report]() {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        progressBar_->setRange(0, 100);
+        setBusy(false);
+        onIssueSelectionChanged();
+        if (!result.ok) { statusBar()->showMessage("保存失败：" + QString::fromStdString(result.error), 10000); return; }
+        progressBar_->setValue(100);
+        statusBar()->showMessage(report ? ("审阅报告已保存：" + path) :
+            QString("修订副本已保存：应用 %1 处，跳过 %2 处 · %3").arg(result.applied).arg(result.skipped).arg(path), 10000);
+    });
+    watcher->setFuture(QtConcurrent::run([job, path, report]() {
+        exporter::WriteResult result;
+        if (report) {
+            QString error;
+            result.ok = job->saveReport(path, error);
+            result.error = error.toStdString();
+        } else if (job->result_.kind == "txt") {
+            QString error;
+            result.ok = job->saveTxt(path, &result.applied, &error);
+            result.error = error.toStdString();
+        } else result = job->saveDocx(path);
+        return result;
+    }));
 }
 
 void MainWindow::updateModelStatus() {
@@ -994,6 +973,9 @@ void MainWindow::updateActions() {
     if (actMenuAcceptSafe_) actMenuAcceptSafe_->setEnabled(!busy_ && hasSafePending);
     if (actMenuResetAll_) actMenuResetAll_->setEnabled(!busy_ && hasDecisions);
     if (nextPendingBtn_) nextPendingBtn_->setEnabled(!busy_ && hasPending);
+    if (groupFilter_) groupFilter_->setEnabled(!busy_ && hasResult_);
+    if (acceptGroupBtn_) acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0);
+    if (ignoreGroupBtn_) ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0);
     actCancel_->setEnabled(busy_);
     if (busy_) clearCard();
 }
@@ -1029,10 +1011,13 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         return;
     }
 
-    previewEdit_->clear();
+    const auto previousTexts = renderedTexts_;
     const bool showTags = showBlockTagsChk_ && showBlockTagsChk_->isChecked();
     const bool showRevised = hasResult_ && (!previewRevisedChk_ || previewRevisedChk_->isChecked());
 
+    const bool incremental = preserveScroll && !showTags && !renderedTags_ && previousTexts.size() == blocks.size();
+    if (!incremental) previewEdit_->clear();
+    renderedTexts_.clear(); renderedTags_ = showTags;
     std::unordered_map<std::string, std::vector<int>> issuesByBlock;
     if (hasResult_) {
         issuesByBlock.reserve(blocks.size());
@@ -1116,10 +1101,10 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         }
 
         if (i > 0) {
-            cur.insertBlock(bfmt);
+            if (!incremental) cur.insertBlock(bfmt);
             ++off;
         } else {
-            cur.setBlockFormat(bfmt);
+            if (!incremental) cur.setBlockFormat(bfmt);
         }
 
         if (showTags) {
@@ -1130,7 +1115,7 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
             off += header.size();
         } else if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
             const QString prefix = QString("[%1] ").arg(roleLabel(b.role));
-            cur.insertText(prefix, tagFmt);
+            if (!incremental) cur.insertText(prefix, tagFmt);
             off += prefix.size();
         }
 
@@ -1244,7 +1229,14 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
                 cf.setFontPointSize(pt);
             }
         }
-        cur.insertText(displayTxt, cf);
+        if (incremental) {
+            if (previousTexts[i] != displayTxt) {
+                cur.setPosition(base);
+                cur.setPosition(base + previousTexts[i].size(), QTextCursor::KeepAnchor);
+                cur.insertText(displayTxt, cf);
+            }
+        } else cur.insertText(displayTxt, cf);
+        renderedTexts_.push_back(displayTxt);
         off += displayTxt.size();
     }
     cur.endEditBlock();
@@ -1372,6 +1364,40 @@ void MainWindow::updateNoticeSummary() {
     noticeLabel_->setText(lines.join("\n"));
 }
 
+void MainWindow::populateGroups() {
+    QSignalBlocker blocker(groupFilter_);
+    groupFilter_->clear(); groupFilter_->addItem("全部建议", "all");
+    issueGroups_.clear();
+    std::map<QString, std::pair<QString, int>> groups;
+    for (const auto& issue : issues_) {
+        const QJsonArray fields{QString::fromStdString(issue.sourceId), QString::fromStdString(issue.original),
+            QString::fromStdString(issue.suggestion), static_cast<int>(issue.fixKind)};
+        const auto key = QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact));
+        issueGroups_.push_back(key);
+        auto& group = groups[key];
+        group.first = QString::fromStdString(issue.original).left(14) + " → " + formatSuggestionColumn(issue).left(14);
+        ++group.second;
+    }
+    for (const auto& group : groups)
+        groupFilter_->addItem(QString("%1 · %2处").arg(group.second.first).arg(group.second.second), group.first);
+}
+
+int MainWindow::ignoreVisibleGroup() {
+    if (busy_ || !hasResult_ || groupFilter_->currentIndex() <= 0) return 0;
+    int count = 0;
+    for (int row = 0; row < issueTree_->topLevelItemCount(); ++row) {
+        auto* item = issueTree_->topLevelItem(row);
+        const auto& issue = issues_[item->data(0, Qt::UserRole).toInt()];
+        if (item->isHidden() || decisionMap_.count(issue.id)) continue;
+        decisionMap_[issue.id] = ReviewDecision::Action::Ignored;
+        decisions_.push_back({issue.id, ReviewDecision::Action::Ignored});
+        item->setText(4, "已忽略"); ++count;
+    }
+    applyFilters(); updateNoticeSummary(); updateActions(); persistSession();
+    statusBar()->showMessage(QString("已忽略本组 %1 处，可单条或全部撤销").arg(count), 5000);
+    return count;
+}
+
 void MainWindow::applyFilters() {
     const QString sev = sevFilter_->currentData().toString();
     const QString cat = catFilter_->currentData().toString();
@@ -1399,7 +1425,8 @@ void MainWindow::applyFilters() {
             matchQuery = hay.contains(query, Qt::CaseInsensitive);
         }
         const bool ok = (sev == "all" || sev == isev) && (cat == "all" || cat == icat) &&
-            (targetState == "all" || targetState == state) && matchQuery;
+            (targetState == "all" || targetState == state) && matchQuery &&
+            (groupFilter_->currentIndex() == 0 || (idx < static_cast<int>(issueGroups_.size()) && groupFilter_->currentData().toString() == issueGroups_[idx]));
         it->setHidden(!ok);
     }
     int visible = 0;
@@ -1407,6 +1434,8 @@ void MainWindow::applyFilters() {
     if (resultCount_) resultCount_->setText(hasResult_
         ? QString("问题清单 · 显示 %1 / %2 条%3").arg(visible).arg(n).arg(visible == 0 && n > 0 ? " · 请调整筛选条件" : "")
         : QString("问题清单 · 等待校审"));
+    if (acceptGroupBtn_) acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0 && visible > 0);
+    if (ignoreGroupBtn_) ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0 && visible > 0);
     if (issueTree_->currentItem() && issueTree_->currentItem()->isHidden()) {
         issueTree_->clearSelection();
         currentIndex_ = -1;
@@ -1471,6 +1500,12 @@ void MainWindow::showIssueCard(const Issue& iss) {
     const QString modeTag = (iss.fixKind == FixKind::Delete) ? QString::fromUtf8("自动删除")
                           : (iss.fixKind == FixKind::ReviewOnly) ? QString::fromUtf8("人工核阅")
                           : QString::fromUtf8("自动替换");
+    const auto foundBlock = blockIndexById_.find(iss.anchor.blockId);
+    if (foundBlock != blockIndexById_.end()) {
+        const auto& text = blocks_[foundBlock->second].textUtf8;
+        const auto start = iss.anchor.span.startCp;
+        contextLabel_->setText("上下文：…" + QString::fromStdString(unicode::sliceCp(text, start > 20 ? start - 20 : 0, iss.anchor.span.endCp + 20)) + "…");
+    }
     sourceLabel_->setText(QString("%1 · %2 / %3 (v%4)")
         .arg(modeTag,
              categoryLabel(iss.category),
@@ -1487,6 +1522,7 @@ void MainWindow::showIssueCard(const Issue& iss) {
 
 void MainWindow::clearCard() {
     originalEdit_->clear();
+    if (contextLabel_) contextLabel_->clear();
     suggestionEdit_->clear();
     suggestionEdit_->setReadOnly(true);
     explainLabel_->clear();
@@ -1880,10 +1916,8 @@ void MainWindow::onOpenBatchReview() {
     BatchReviewDialog dlg(service_.userDictPath(), service_.userTermDictPath(),
                           service_.userRulesOverridePath(), docType, this, service_.userRulesPackPath());
     connect(&dlg, &BatchReviewDialog::openFileRequested, this, [this, &dlg](const QString& path) {
-        if (openDocument(path)) {
-            dlg.accept();
-            onQuickReview();
-        }
+        dlg.accept();
+        requestOpenDocument(path, true);
     });
     dlg.exec();
 }
@@ -2280,6 +2314,7 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     decisions_.clear();
     decisionMap_.clear();
     sessionNotice_.clear();
+    populateGroups();
     populateIssues(issues_);
     const int restored = loadSession();
     if (restored > 0) {
@@ -2295,6 +2330,7 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
              QString::fromStdString(result.kind)));
     statusElapsed_->setText(QString::fromUtf8("耗时：%1 ms · 问题 %2").arg(result.elapsedMs)
         .arg(static_cast<qulonglong>(issues_.size())));
+    statusElapsed_->setToolTip(QString("增量复用 %1 项，重新计算 %2 项；全文规则每次重新核对").arg(result.cacheHits).arg(result.cacheMisses));
     progressBar_->setValue(100);
     statusBar()->showMessage(
         restored > 0
@@ -2341,9 +2377,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
                 const QString path = url.toLocalFile();
                 if (path.endsWith(QString::fromUtf8(".docx"), Qt::CaseInsensitive) ||
                     path.endsWith(QString::fromUtf8(".txt"), Qt::CaseInsensitive)) {
-                    if (openDocument(path)) {
-                        event->acceptProposedAction();
-                    }
+                    if (!busy_) { requestOpenDocument(path); event->acceptProposedAction(); }
                     return;
                 }
             }

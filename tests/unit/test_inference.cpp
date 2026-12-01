@@ -157,6 +157,13 @@ private slots:
     }
 
     // ---- 增量缓存键 ----
+    void cacheValidationUsesCurrentInput() {
+        inference::CacheKeyInputs good;
+        good.paragraphHash = "p"; good.modelVersion = "m"; good.tokenizerVersion = "t";
+        QVERIFY(good.valid());
+        auto bad = good; bad.configVersion = std::string("bad") + char(31);
+        QVERIFY(!bad.valid());
+    }
     void cacheKeyDeterministic()
     {
         inference::CacheKeyInputs in;

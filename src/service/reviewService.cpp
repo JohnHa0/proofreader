@@ -7,6 +7,7 @@
 #include "document/documentReader.h"
 #include "export/exportCommon.h"
 #include "inference/cscBackend.h"
+#include "inference/reviewPolicy.h"
 #include "rules/detectors.h"
 #include "rules/hunspellEngine.h"
 #include "rules/ruleEngine.h"
@@ -198,6 +199,14 @@ void ReviewWorker::run() {
     // 规则校审（带进度 + 取消）
     emit progress(15, "规则校审中");
     rules::CheckObserver obs;
+    obs.cache = cache_.get();
+    obs.cacheHits = &result.cacheHits;
+    obs.cacheMisses = &result.cacheMisses;
+    std::string wordSignature;
+    for (const auto& word : userWords) wordSignature += std::to_string(word.size()) + ":" + word;
+    obs.cacheNamespace = exporter::sha256Hex(rulesJson + rules::TermDictionary::toJson(termDict.entries()) +
+        wordSignature + exporter::fileSha256Hex(affPath.toStdString()) + exporter::fileSha256Hex(dicPath.toStdString()) +
+        (cfg.hunspellEnabled ? "spell-on" : "spell-off"));
     int lastPercent = -1;
     const int ruleSpanPct = fullMode_ ? 55 : 80;
     obs.onProgress = [this, &lastPercent, ruleSpanPct](int ruleIdx, int ruleTotal, int blockIdx, int blockTotal) {
@@ -234,7 +243,13 @@ void ReviewWorker::run() {
         if (!modelPackDir_.isEmpty()) {
             mcfg.modelPackDir = modelPackDir_.toStdString();
         }
-        auto backend = makeConfiguredModelBackend(mcfg);
+        const auto modelKey = modelResourceFingerprint(mcfg);
+        auto session = modelSession_ ? modelSession_ : std::make_shared<ModelSession>();
+        if (!session->backend || session->fingerprint != modelKey || !session->backend->available()) {
+            session->backend = makeConfiguredModelBackend(mcfg);
+            session->fingerprint = modelKey;
+        }
+        auto* backend = session->backend.get();
         if (!backend->available()) {
             result.warnings.push_back(
                 QString("模型模式不可用（后端 %1）：%2（当前为规则模式，模型为可选增强）")
@@ -253,7 +268,7 @@ void ReviewWorker::run() {
                 blockOrder[snap.blocks[bi].id] = bi;
             }
             for (const auto& rIss : result.issues) {
-                if (rIss.anchor.span.endCp > rIss.anchor.span.startCp) {
+                if (rIss.fixKind != FixKind::ReviewOnly && rIss.anchor.span.endCp > rIss.anchor.span.startCp) {
                     occupiedByBlock[rIss.anchor.blockId].push_back(rIss.anchor.span);
                 }
             }
@@ -266,6 +281,8 @@ void ReviewWorker::run() {
                 return false;
             };
 
+            const auto selectedBlocks = inference::modelBlockSelection(snap.blocks, result.issues, mcfg.suspectOnly);
+            if (mcfg.suspectOnly) result.warnings.push_back("模型仅复核规则疑点及相邻段落；未覆盖其他段落，可能漏检。规则仍检查全文。");
             const size_t nBlocks = snap.blocks.size();
             for (size_t bi = 0; bi < nBlocks; ++bi) {
                 if (cancelled_()) {
@@ -274,12 +291,13 @@ void ReviewWorker::run() {
                     emit cancelled();
                     return;
                 }
+                if (!selectedBlocks[bi]) continue;
                 const int mpct = 72 + static_cast<int>((bi * 26) / std::max<size_t>(1, nBlocks));
                 if (mpct != lastPercent) {
                     lastPercent = mpct;
                     emit progress(mpct, "轻量模型校审中");
                 }
-                for (auto iss : backend->suggest(snap.blocks[bi])) {
+                for (auto iss : inference::cachedModelSuggestions(*backend, snap.blocks[bi], cache_.get(), modelKey, &result.cacheHits)) {
                     if (overlapsRule(iss.anchor.blockId, iss.anchor.span)) continue;
                     if (iss.anchor.part.empty()) iss.anchor.part = result.partHint;
                     if (iss.sourceKind.empty()) iss.sourceKind = "model";
@@ -478,7 +496,7 @@ void ReviewService::startReview(const QString& path, bool fullMode,
     const QString modelPackDir = activeModelPackDir();
     worker_ = new ReviewWorker(path, fullMode, dictPath, &cancelFlag_, nullptr,
                                termDictPath, docTypeOverride, rulesOverridePath,
-                               rulesPackPath, modelPackDir, modelCfgPath);
+                               rulesPackPath, modelPackDir, modelCfgPath, cache_, modelSession_);
 
     worker_->moveToThread(thread_);
 

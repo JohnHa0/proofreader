@@ -130,6 +130,19 @@ private slots:
     }
 
     // ---------- R11 数字与单位一致性 ----------
+    void r11DecimalNormalizedAndEveryConflict() {
+        const auto blocks = {makeBlock("a", "2026年，国家电网公司营业收入为1.5万元。"),
+            makeBlock("b", "2026年，国家电网公司营业收入为15000元。"),
+            makeBlock("c", "2026年，国家电网公司营业收入为2.5 万元。"),
+            makeBlock("d", "2026年，国家电网公司营业收入为3万元。")};
+        const auto issues = runConsistency(blocks, "NUMERIC.UNIT_CONSISTENCY");
+        QCOMPARE(issues.size(), size_t(2));
+        QCOMPARE(issues[0].original, std::string("2.5 万元"));
+        QCOMPARE(issues[1].original, std::string("3万元"));
+        const auto facts = extractNumericFacts(blocks);
+        QCOMPARE(facts[0].value, 15000.0);
+        QCOMPARE(facts[0].dimension, std::string("元"));
+    }
     void r11SameKeyDifferentValue() {
         const auto blocks = {makeBlock(
             "b1", "2026年1月，国家电网公司营业收入为10万元。"

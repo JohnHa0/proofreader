@@ -28,6 +28,50 @@ using namespace proofreader;
 class TestGui : public QObject {
     Q_OBJECT
 private slots:
+    void asynchronousOpenExportAndCancel() {
+        QTemporaryDir temporary;
+        const auto path = temporary.path() + "/draft.txt";
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("研究，，决定。"); file.close();
+        MainWindow window;
+        window.requestOpenDocument(path, true);
+        QVERIFY(window.isBusy());
+        auto* tree = window.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isBusy() && tree->topLevelItemCount() > 0, 10000);
+        QVERIFY(window.acceptAllSafe() > 0);
+        const auto output = temporary.path() + "/output.txt";
+        window.requestExport(output, false);
+        QVERIFY(window.isBusy());
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isBusy(), 10000);
+        QFile saved(output); QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(), QString("研究，决定。").toUtf8());
+        const auto oldSession = window.sessionFilePath();
+        window.requestOpenDocument(path);
+        QVERIFY(QMetaObject::invokeMethod(&window, "onCancel"));
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isBusy(), 10000);
+        QCOMPARE(window.sessionFilePath(), oldSession);
+        QVERIFY(window.decisionCount() > 0);
+    }
+    void groupedReviewAndIncrementalPreview() {
+        QTemporaryDir temporary;
+        const auto path = temporary.path() + "/draft.txt";
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("研究，，决定。\n\n再次，，核对。\n\n事情以经发生。"); file.close();
+        MainWindow window; QVERIFY(window.openDocument(path));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onQuickReview"));
+        auto* tree = window.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() >= 3, 10000);
+        auto* groups = window.findChild<QComboBox*>("issueGroup"); QVERIFY(groups);
+        for (int i = 1; i < groups->count(); ++i) if (groups->itemText(i).contains("，，")) groups->setCurrentIndex(i);
+        QVERIFY(groups->currentIndex() > 0);
+        QCOMPARE(window.acceptAll(true), 2);
+        QCOMPARE(window.liveAppliedCount(), 2);
+        auto* preview = window.findChild<QTextEdit*>();
+        QVERIFY(preview->toPlainText().contains("研究，决定。"));
+        QVERIFY(!preview->toPlainText().contains("，，"));
+        QCOMPARE(window.resetAllDecisions(), 2);
+        QVERIFY(preview->toPlainText().contains("研究，，决定。"));
+        QCOMPARE(window.ignoreVisibleGroup(), 2);
+        QCOMPARE(window.decisionCount(), 2);
+    }
     void compactLayout() {
         MainWindow window;
         window.resize(1280, 800);

@@ -58,6 +58,7 @@ public:
 
 public slots:
     void run() {
+        auto cache = std::make_shared<rules::BlockCheckCache>();
         for (int i = 0; i < files_.size(); ++i) {
             if (cancelFlag_->load()) { emit finished(true); return; }
             emit itemStarted(i);
@@ -69,7 +70,7 @@ public slots:
             // Run the same pipeline as single-document review on this worker thread.
             ReviewWorker review(files_[i], false, userDictPath_, cancelFlag_, nullptr,
                                 userTermDictPath_, docTypeOverride_, userRulesOverridePath_,
-                                userRulesPackPath_);
+                                userRulesPackPath_, {}, {}, cache);
             connect(&review, &ReviewWorker::finished, &review, [&](ReviewResult result) {
                 res.ok = result.ok;
                 res.kind = result.kind;

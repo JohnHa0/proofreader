@@ -6,6 +6,8 @@
 #include "proofreader/api/types.h"
 #include "document/documentSnapshot.h"
 #include "inference/modelConfig.h"
+#include "rules/blockCheckCache.h"
+#include <memory>
 
 #include <QObject>
 #include <QString>
@@ -17,6 +19,11 @@
 #include <vector>
 
 namespace proofreader {
+
+struct ModelSession {
+    std::string fingerprint;
+    std::unique_ptr<ICscBackend> backend;
+};
 
 // 校审产物（可跨线程按值传递，全为可拷贝类型）。
 struct ReviewResult {
@@ -35,6 +42,8 @@ struct ReviewResult {
     bool modelUsed = false;
     std::string modelId;
     std::string modelVersion;
+    int cacheHits = 0;
+    int cacheMisses = 0;
     int64_t elapsedMs = 0;
     bool cancelled = false; // 是否被用户取消（结果不完整）
 };
@@ -57,7 +66,9 @@ public:
                  const QString& userRulesOverridePath = QString(),
                  const QString& userRulesPackPath = QString(),
                  const QString& modelPackDir = QString(),
-                 const QString& userModelConfigPath = QString())
+                 const QString& userModelConfigPath = QString(),
+                 std::shared_ptr<rules::BlockCheckCache> cache = {},
+                 std::shared_ptr<ModelSession> modelSession = {})
         : QObject(parent), path_(path), fullMode_(fullMode),
           userDictPath_(userDictPath), userTermDictPath_(userTermDictPath),
           docTypeOverride_(docTypeOverride),
@@ -65,7 +76,7 @@ public:
           userRulesPackPath_(userRulesPackPath),
           modelPackDir_(modelPackDir),
           userModelConfigPath_(userModelConfigPath),
-          cancelFlag_(cancelFlag) {}
+          cancelFlag_(cancelFlag), cache_(std::move(cache)), modelSession_(std::move(modelSession)) {}
 
 public slots:
     void run();
@@ -88,6 +99,8 @@ private:
     QString modelPackDir_;
     QString userModelConfigPath_;
     std::atomic<bool>* cancelFlag_ = nullptr;
+    std::shared_ptr<rules::BlockCheckCache> cache_;
+    std::shared_ptr<ModelSession> modelSession_;
 };
 
 class ReviewService : public QObject {
@@ -141,6 +154,8 @@ private:
     QString defaultUserRulesPackPath() const;
     QString defaultUserModelConfigPath() const;
 
+    std::shared_ptr<rules::BlockCheckCache> cache_ = std::make_shared<rules::BlockCheckCache>();
+    std::shared_ptr<ModelSession> modelSession_ = std::make_shared<ModelSession>();
     QThread* thread_ = nullptr;
     ReviewWorker* worker_ = nullptr;
     std::atomic<bool> cancelFlag_{false};

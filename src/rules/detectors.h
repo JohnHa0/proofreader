@@ -43,6 +43,7 @@ struct DetectorIssue {
 // R01 连续异常标点（引号/省略号例外）
 class R01DuplicatePunct : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "duplicate-punct"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -51,6 +52,7 @@ public:
 // R02 成对符号（书名号、引用层级例外）
 class R02PairedSymbols : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "paired-symbols"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -59,6 +61,7 @@ public:
 // R03 重复字词（合法叠词保护）
 class R03RepeatedWords : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "repeated-words"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -67,6 +70,7 @@ public:
 // R04 空白与全半角（文号、英文名称例外）
 class R04SpaceWidth : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "space-width"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -94,6 +98,7 @@ public:
 class R09Terminology : public IRuleChecker {
 public:
     explicit R09Terminology(TermDictionary dict);
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
     std::string ruleId() const override { return "term-proper-name"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -105,6 +110,7 @@ private:
 // R10 英文 typo：Hunspell 词典 + 内置白名单 + 用户词典；缺功能时零问题、不崩溃。
 class R10EnglishTypo : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     explicit R10EnglishTypo(const HunspellEngine& engine, std::vector<std::string> userWords = {});
     std::string ruleId() const override { return "english-typo"; }
     std::vector<Issue> check(const TextBlock& block,
@@ -153,6 +159,7 @@ public:
 // R13 中文错别字、漏字与公文常见语病检查（纯本地 AC 自动机 + 上下文边界守卫，无需大模型）
 class R13ChineseTypo : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "chinese-typo"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -161,6 +168,7 @@ public:
 // R14 发文字号格式规范（六角括号〔〕、去前导零与多余“第”字）
 class R14DocNoFormat : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "docno-format"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -169,6 +177,7 @@ public:
 // R15 数值区间、百分数范围与概数/倍数规范（10~20%→10%～20%、概数去顿号、减少N倍提示）
 class R15NumRangePercent : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "num-range"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -177,6 +186,7 @@ public:
 // R16 标点进阶规范（残缺省略号/破折号、顿号连词赘余、相邻冲突点号）
 class R16PunctStandard : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "punct-standard"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -185,6 +195,7 @@ public:
 // R17 公文规范用语与句式杂糅（法制/法治、报道/报到、考查/考察、超过…以上等）
 class R17OfficialWording : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "official-wording"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;
@@ -193,6 +204,7 @@ public:
 // R18 法定计量单位与常见专名缩写大小写规范（km/kg/kW/kWh/GDP/CPI/IPv6/5G等）
 class R18UnitSymbolNorm : public IRuleChecker {
 public:
+    bool blockLocal() const override { return true; }
     std::string ruleId() const override { return "unit-symbol"; }
     std::vector<Issue> check(const TextBlock& block,
                              const std::vector<TextBlock>& doc) const override;

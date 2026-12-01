@@ -1,6 +1,7 @@
 #include "rules/detectors.h"
 
 #include <QDateTime>
+#include <set>
 
 namespace proofreader {
 namespace rules {
@@ -12,14 +13,24 @@ R09Terminology::R09Terminology(TermDictionary dict)
 
 std::vector<Issue> R09Terminology::check(const TextBlock& block, const std::vector<TextBlock>& doc) const
 {
-    Q_UNUSED(doc);
+    auto all = checkDocument(doc.empty() ? std::vector<TextBlock>{block} : doc);
+    std::vector<Issue> filtered;
+    for (auto& issue : *all) if (issue.anchor.blockId == block.id) filtered.push_back(std::move(issue));
+    return filtered;
+}
+
+std::optional<std::vector<Issue>> R09Terminology::checkDocument(const std::vector<TextBlock>& doc) const {
     std::vector<Issue> out;
     if (dict_.empty())
         return out;
+    std::set<std::string> seenCanonical;
+    for (const auto& block : doc) {
     const auto matches = dict_.match(block.textUtf8);
     for (const auto& m : matches) {
         const TermEntry& e = dict_.entry(m.entryIndex);
         const TermVariant& v = dict_.variant(m.entryIndex, m.variantIndex);
+        if (v.name == e.canonical) seenCanonical.insert(e.canonical);
+        if (v.status == "abbreviation" && seenCanonical.count(e.canonical)) continue;
         if (v.status == "current" || v.status == "protected")
             continue; // 现行规范名与用户保护词不提示
         Issue iss;
@@ -43,6 +54,7 @@ std::vector<Issue> R09Terminology::check(const TextBlock& block, const std::vect
         if (!e.notes.empty())
             iss.explanation += "（备注：" + e.notes + "）";
         out.push_back(std::move(iss));
+    }
     }
     return out;
 }

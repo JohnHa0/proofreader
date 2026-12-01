@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <map>
 #include <tuple>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QCryptographicHash>
 
 namespace proofreader::rules {
 
@@ -98,7 +101,20 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
                 obs.onProgress(ruleIdx, ruleTotal, blockIdx, blockTotal);
             ++blockIdx;
             if (!rule.appliesToScope(block.role)) continue;
-            auto detected = documentIssues ? std::move(byBlock[block.id]) : det.check(block, blocks);
+            std::vector<Issue> detected;
+            if (documentIssues) detected = std::move(byBlock[block.id]);
+            else if (obs.cache && det.blockLocal()) {
+                const QJsonArray fields{QString::fromStdString(obs.cacheNamespace), QString::fromStdString(rule.detector),
+                    QString::fromStdString(rule.version), QString::fromStdString(block.role), QString::fromStdString(block.textUtf8)};
+                const auto key = QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(fields).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
+                auto cached = obs.cache->get(key);
+                if (cached) { detected = std::move(*cached); if (obs.cacheHits) ++*obs.cacheHits; }
+                else {
+                    detected = det.check(block, blocks);
+                    obs.cache->put(key, detected);
+                    if (obs.cacheMisses) ++*obs.cacheMisses;
+                }
+            } else detected = det.check(block, blocks);
             for (Issue issue : detected) {
                 // 引擎统一补全可追溯元信息
                 issue.anchor.blockId = block.id;

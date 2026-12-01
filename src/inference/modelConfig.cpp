@@ -1,6 +1,8 @@
 #include "inference/modelConfig.h"
 
 #include <QCoreApplication>
+#include "export/exportCommon.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -13,6 +15,26 @@
 #include <cstdio>
 
 namespace proofreader {
+
+std::string modelResourceFingerprint(const ModelRuntimeConfig& config) {
+    QJsonArray signature{config.enabled, static_cast<int>(config.activeBackend), config.threads, config.minConfidence,
+        config.requireConfusionSet, config.suspectOnly, QString::fromStdString(config.inferenceStrategy),
+        QString::fromStdString(config.ortLibraryPath), QString::fromStdString(config.modelPackDir)};
+    const QDir directory(QString::fromStdString(config.modelPackDir));
+    if (!config.modelPackDir.empty()) for (const auto& entry : directory.entryInfoList(QDir::Files, QDir::Name)) {
+        signature.append(entry.fileName());
+        signature.append(entry.size());
+        signature.append(entry.lastModified().toMSecsSinceEpoch());
+        // Hash small manifests, tokenizer and confusion dictionaries; weights are
+        // hash-validated when a changed resource causes a new backend to load.
+        if (entry.suffix() != "onnx") signature.append(QString::fromStdString(exporter::fileSha256Hex(entry.absoluteFilePath().toStdString())));
+    }
+    for (const auto& slot : config.extensionSlots) {
+        signature.append(QString::fromStdString(slot.slotId)); signature.append(slot.enabled);
+        signature.append(QString::fromStdString(slot.packDir)); signature.append(QString::fromStdString(slot.extraParam));
+    }
+    return exporter::sha256Hex(QJsonDocument(signature).toJson(QJsonDocument::Compact).toStdString());
+}
 
 std::string backendKindToId(ModelBackendKind k) {
     switch (k) {
@@ -71,6 +93,7 @@ ModelRuntimeConfig ModelRuntimeConfig::loadFromFile(const std::string& jsonPath)
     cfg.minConfidence = o.value(QStringLiteral("min_confidence")).toDouble(0.85);
     if (cfg.minConfidence < 0.50) cfg.minConfidence = 0.50;
     if (cfg.minConfidence > 0.99) cfg.minConfidence = 0.99;
+    cfg.suspectOnly = o.value("suspect_only").toBool(false);
     cfg.requireConfusionSet = o.value(QStringLiteral("require_confusion_set")).toBool(true);
     cfg.inferenceStrategy = o.value(QStringLiteral("inference_strategy"))
                                 .toString(QStringLiteral("auto"))
@@ -116,6 +139,7 @@ bool ModelRuntimeConfig::saveToFile(const std::string& jsonPath, std::string* er
     o.insert(QStringLiteral("ort_library_path"), QString::fromStdString(ortLibraryPath));
     o.insert(QStringLiteral("threads"), threads);
     o.insert(QStringLiteral("min_confidence"), minConfidence);
+    o.insert("suspect_only", suspectOnly);
     o.insert(QStringLiteral("require_confusion_set"), requireConfusionSet);
     o.insert(QStringLiteral("inference_strategy"), QString::fromStdString(inferenceStrategy));
 

@@ -20,7 +20,7 @@ endif()
 
 find_package(Qt5 5.15 REQUIRED COMPONENTS Core Xml)
 if(PROOF_BUILD_GUI)
-  find_package(Qt5 REQUIRED COMPONENTS Widgets)
+  find_package(Qt5 REQUIRED COMPONENTS Widgets Concurrent)
 endif()
 if(PROOF_BUILD_TESTS)
   find_package(Qt5 REQUIRED COMPONENTS Test)
@@ -123,6 +123,7 @@ add_library(proofreader-core STATIC
   src/export/reportJson.cpp
   src/export/docxCopyWriter.cpp
   src/service/reviewService.cpp
+  src/service/reviewExportJob.cpp
 )
 target_include_directories(proofreader-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -180,7 +181,7 @@ if(PROOF_BUILD_GUI)
     src/gui/ruleSettingsDialog.cpp
     src/gui/batchReviewDialog.cpp
     src/gui/modelConfigDialog.cpp)
-  target_link_libraries(proofreader-gui PRIVATE proofreader-core Qt5::Widgets)
+  target_link_libraries(proofreader-gui PRIVATE proofreader-core Qt5::Widgets Qt5::Concurrent)
 endif()
 
 if(PROOF_BUILD_TESTS)
@@ -272,7 +273,7 @@ if(PROOF_BUILD_TESTS)
       src/gui/modelConfigDialog.cpp)
     target_compile_definitions(proofreader-tests-gui PRIVATE
       PROOF_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
-    target_link_libraries(proofreader-tests-gui PRIVATE proofreader-core Qt5::Widgets Qt5::Test)
+    target_link_libraries(proofreader-tests-gui PRIVATE proofreader-core Qt5::Widgets Qt5::Concurrent Qt5::Test)
     add_test(NAME integration.gui COMMAND proofreader-tests-gui)
     set_tests_properties(integration.gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endif()

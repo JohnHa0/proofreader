@@ -36,7 +36,7 @@ bool CacheKeyInputs::valid(QString* error) const {
     if (paragraphHash.empty()) return fail("paragraphHash 必填");
     if (modelVersion.empty()) return fail("modelVersion 必填");
     if (tokenizerVersion.empty()) return fail("tokenizerVersion 必填");
-    static const std::string fields[5] = {
+    const std::string fields[5] = {
         paragraphHash, modelVersion, tokenizerVersion, dictionaryVersion, configVersion};
     for (const auto& f : fields) {
         if (containsForbidden(f)) return fail("字段含非法分隔符 \\x1F 或 NUL");

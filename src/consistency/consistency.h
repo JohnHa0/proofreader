@@ -41,6 +41,8 @@ struct NumericFact {
     uint32_t endCp = 0;
     double value = 0.0;  // 口径归一后的数值
     std::string surface;  // 数字表面形式（含千分位逗号）
+    std::string original; // 原数字与单位区间，包含小数/空格
+    std::string dimension; // 归一单位维度（元/%/人等）
     std::string unit;  // 单位（亿元/万元/元/% …）
     std::string subject;  // 句内主体（机构名，可为空）
     std::string indicator;  // 指标（数字前汉字串，可为空）

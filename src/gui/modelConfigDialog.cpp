@@ -148,6 +148,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     cg->addWidget(new QLabel(QString::fromUtf8("推理参数")), 5, 0);
     cg->addWidget(paramRow, 5, 1, 1, 3);
     cg->addWidget(confusionChk_, 6, 1, 1, 3);
+    suspectOnlyChk_ = new QCheckBox("仅复核规则疑点及相邻段落（更快，可能漏检）");
+    cg->addWidget(suspectOnlyChk_, 7, 1, 1, 3);
     mainLay->addWidget(cfgBox);
 
     auto* valBox = new QGroupBox(QString::fromUtf8("模型清单解析与会话加载校验（manifest.json · SHA-256 · Ort::Session）"));
@@ -280,6 +282,7 @@ void ModelConfigDialog::loadFromFile() {
     threadsSpin_->setValue(cfg.threads);
     confidenceSpin_->setValue(cfg.minConfidence);
     confusionChk_->setChecked(cfg.requireConfusionSet);
+    suspectOnlyChk_->setChecked(cfg.suspectOnly);
     const int sIdx = strategyCombo_->findData(QString::fromStdString(cfg.inferenceStrategy));
     if (sIdx >= 0) strategyCombo_->setCurrentIndex(sIdx);
 
@@ -303,6 +306,7 @@ ModelRuntimeConfig ModelConfigDialog::runtimeConfig() const {
     cfg.threads = threadsSpin_->value();
     cfg.minConfidence = confidenceSpin_->value();
     cfg.requireConfusionSet = confusionChk_->isChecked();
+    cfg.suspectOnly = suspectOnlyChk_->isChecked();
     cfg.inferenceStrategy = strategyCombo_->currentData().toString().toStdString();
     cfg.extensionSlots.clear();
     for (const auto& sw : extWidgets_) {

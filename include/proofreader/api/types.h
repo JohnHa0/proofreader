@@ -67,6 +67,7 @@ class IRuleChecker {
 public:
     virtual ~IRuleChecker() = default;
     virtual std::string ruleId() const = 0;
+    virtual bool blockLocal() const { return false; }
     // Document rules can extract context once. Each returned issue identifies its block.
     virtual std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>&) const {
         return std::nullopt;

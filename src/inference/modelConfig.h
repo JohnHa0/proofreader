@@ -31,6 +31,7 @@ struct ModelRuntimeConfig {
     std::string ortLibraryPath;        // 可选自定义 libonnxruntime.so 路径（空则自动探测）
     int threads = 2;                   // CPU 推理线程数 1..16
     double minConfidence = 0.85;       // 候选字置信度阈值 0.50..0.99
+    bool suspectOnly = false; // opt-in: rule suspects and their neighboring paragraphs
     bool requireConfusionSet = true;   // 启用公文音形混淆集防误报约束
     std::string inferenceStrategy = "auto";  // "auto" | "direct_csc" | "mlm_mask_verify"
     std::vector<ModelExtensionSlot> extensionSlots;
@@ -51,6 +52,8 @@ std::vector<DiscoveredModelPack> discoverLocalModelPacks();
 
 // 解析当前生效的模型运行配置（合并用户配置、环境变量 PROOF_MODEL_PACK_DIR 与本地 models/ 自动发现）。
 ModelRuntimeConfig resolveActiveModelConfig(const std::string& userConfigPath);
+
+std::string modelResourceFingerprint(const ModelRuntimeConfig& config);
 
 std::string backendKindToId(ModelBackendKind k);
 ModelBackendKind backendKindFromId(const std::string& id);

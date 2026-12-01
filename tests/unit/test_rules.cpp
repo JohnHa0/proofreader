@@ -106,6 +106,34 @@ private slots:
         QCOMPARE(issues[1].anchor.blockId, std::string("p10"));
     }
     // ---------- 规则包 ----------
+    void incrementalCacheMatchesFullReview() {
+        RuleEngine engine;
+        for (auto& detector : makeBuiltInDetectors()) engine.registerDetector(std::move(detector));
+        engine.loadRules(loadRulePack(builtInRulesJson()));
+        BlockCheckCache cache(64);
+        CheckObserver observer;
+        int hits = 0, misses = 0;
+        observer.cache = &cache; observer.cacheNamespace = "resources-v1";
+        observer.cacheHits = &hits; observer.cacheMisses = &misses;
+        const std::vector<TextBlock> first{makeBlock("a", "研究，，决定。"), makeBlock("b", "事情以经发生。")};
+        engine.check(first, "txt", "document", observer);
+        QVERIFY(misses > 0);
+        hits = misses = 0;
+        const auto warm = engine.check(first, "txt", "document", observer);
+        QVERIFY(hits > 0); QCOMPARE(misses, 0);
+        auto changed = first; changed[1].textUtf8 = "事情已经发生。";
+        hits = misses = 0;
+        const auto cached = engine.check(changed, "txt", "document", observer);
+        const auto full = engine.check(changed, "txt");
+        QVERIFY(hits > 0); QVERIFY(misses > 0);
+        QCOMPARE(cached.size(), full.size());
+        for (size_t i = 0; i < full.size(); ++i) {
+            QCOMPARE(cached[i].id, full[i].id); QCOMPARE(cached[i].suggestion, full[i].suggestion);
+        }
+        observer.cacheNamespace = "resources-v2"; hits = 0;
+        engine.check(changed, "txt", "document", observer);
+        QCOMPARE(hits, 0); QVERIFY(cache.costKiB() <= 64);
+    }
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
         // v1.4.0 内置规则包共 18 条（R01–R18）

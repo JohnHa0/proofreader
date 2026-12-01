@@ -7,6 +7,7 @@
 // 全部经 ReviewService（工作线程）校审；100% 离线，绝不修改源文档。
 #include "service/reviewService.h"
 #include "export/docxCopyWriter.h"
+#include "service/reviewExportJob.h"
 
 #include <QMainWindow>
 #include <map>
@@ -33,6 +34,9 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     bool openDocument(const QString& path);
+    void requestOpenDocument(const QString& path, bool reviewAfter = false);
+    bool isBusy() const { return busy_; }
+    void requestExport(const QString& path, bool report);
     bool exportReport(const QString& path, QString& error) const;
     exporter::WriteResult exportCopy(const QString& path) const;
     bool exportTxtCopy(const QString& path, int* appliedOut = nullptr, QString* errorOut = nullptr) const;
@@ -41,6 +45,7 @@ public:
     int acceptAll(bool visibleOnly = true);
     int acceptAllSafe();
     int resetAllDecisions();
+    int ignoreVisibleGroup();
     int decisionCount() const { return static_cast<int>(decisions_.size()); }
     int liveAppliedCount() const { return liveAppliedCount_; }
 
@@ -89,6 +94,8 @@ private:
         bool isAppliedEdit = false;
     };
 
+    ReviewExportJob exportJob() const;
+    void adoptDocument(const QString& path, const DocumentSnapshot& snapshot);
     exporter::ReportMeta reportMeta() const;
     void updateActions();
     void updateModelStatus();
@@ -101,6 +108,7 @@ private:
     void refreshPreviewHighlights(int focusedIssueIndex);
     void selectIssueByIndex(int issueIndex);
     void applyFilters();
+    void populateGroups();
     void showIssueCard(const Issue& iss);
     void clearCard();
     void highlightIssue(int issueIndex);
@@ -148,6 +156,11 @@ private:
     QComboBox* catFilter_ = nullptr;
     QComboBox* stateFilter_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
+    QComboBox* groupFilter_ = nullptr;
+    QPushButton* acceptGroupBtn_ = nullptr;
+    QPushButton* ignoreGroupBtn_ = nullptr;
+    std::vector<QString> issueGroups_;
+    QLabel* contextLabel_ = nullptr;
     QLabel* noticeLabel_ = nullptr;
     QLabel* resultCount_ = nullptr;
     QPushButton* acceptAllBtn_ = nullptr;
@@ -176,6 +189,8 @@ private:
     ReviewResult result_;
     bool hasResult_ = false;
     bool busy_ = false;
+    bool opening_ = false;
+    bool openCancelled_ = false;
     bool modelAvailable_ = false;
     QString filePath_;
     bool lastFullMode_ = false;
@@ -191,6 +206,8 @@ private:
     std::vector<IssueU16Span> issueU16Spans_;
     int currentIndex_ = -1;
     int liveAppliedCount_ = 0;
+    std::vector<QString> renderedTexts_;
+    bool renderedTags_ = false;
 };
 
 }  // namespace proofreader

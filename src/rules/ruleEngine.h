@@ -3,6 +3,7 @@
 // IssueAggregator 去重、按 anchor 排序、severity 归并。
 #include "proofreader/api/types.h"
 #include "ruleMetadata.h"
+#include "blockCheckCache.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -19,6 +20,10 @@ struct IssueAggregator {
 // 校审观察者：供 GUI 工作线程上报进度与响应取消（implement.md §P3.1 / T5）。
 // 默认构造 = 无进度、不取消（保持既有引擎调用行为不变）。
 struct CheckObserver {
+    BlockCheckCache* cache = nullptr;
+    std::string cacheNamespace;
+    int* cacheHits = nullptr;
+    int* cacheMisses = nullptr;
     // 每处理一个 (规则, 块) 调用；参数为 0 起索引与总数。可为空。
     std::function<void(int ruleIdx, int ruleTotal, int blockIdx, int blockTotal)> onProgress;
     // 返回 true 表示请求取消；引擎尽快返回（结果不完整）。可为空。
