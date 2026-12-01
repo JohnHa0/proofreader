@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(proofreader VERSION 0.7.0 LANGUAGES CXX)
+project(proofreader VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +14,8 @@ option(PROOF_WITH_HUNSPELL "Enable Hunspell English typo (default ON)" ON)
 option(PROOF_BUILD_GUI "Build Qt Widgets GUI" ON)
 option(PROOF_BUILD_TESTS "Build CTest unit tests" ON)
 option(PROOF_BUNDLE_QT "Bundle Qt libraries (not supported yet)" OFF)
+set(PROOF_MODEL_PACK_DIR "" CACHE STRING "Optional local ONNX model directories (semicolon separated) to install")
+option(PROOF_BUNDLE_ONNX_RUNTIME "Include the linked Linux ONNX Runtime shared library and license" ON)
 if(PROOF_BUNDLE_QT)
   message(FATAL_ERROR "PROOF_BUNDLE_QT=OFF only in v0.1; reusing system/conda Qt is required")
 endif()
@@ -186,8 +188,12 @@ endif()
 
 if(PROOF_BUILD_TESTS)
   enable_testing()
+  add_executable(proofreader-model-eval tools/model_export/evaluate_model.cpp)
+  target_link_libraries(proofreader-model-eval PRIVATE proofreader-core)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME model.tools COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/quality/test_model_tools.py)
     add_test(NAME quality.contract COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/quality/test_evaluator.py --cli $<TARGET_FILE:proofreader-cli>)
     add_test(NAME quality.seed COMMAND ${Python3_EXECUTABLE}
@@ -303,6 +309,27 @@ include(GNUInstallDirs)
 
 # 可执行文件
 install(TARGETS proofreader-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(PROOF_HAVE_ONNX AND PROOF_BUNDLE_ONNX_RUNTIME)
+  file(GLOB _ORT_RUNTIME_FILES "${_ORT_LIBDIR}/libonnxruntime.so*")
+  install(FILES ${_ORT_RUNTIME_FILES} DESTINATION "${CMAKE_INSTALL_LIBDIR}/proofreader")
+  install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/onnxruntime/"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/proofreader/licenses/onnxruntime")
+  set_target_properties(proofreader-cli PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}/proofreader")
+  if(PROOF_BUILD_GUI)
+    set_target_properties(proofreader-gui PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}/proofreader")
+  endif()
+endif()
+if(PROOF_MODEL_PACK_DIR)
+  foreach(_MODEL_DIR IN LISTS PROOF_MODEL_PACK_DIR)
+    if(NOT PROOF_HAVE_ONNX OR NOT EXISTS "${_MODEL_DIR}/manifest.json")
+      message(FATAL_ERROR "PROOF_MODEL_PACK_DIR requires ONNX Runtime and complete local model packs")
+    endif()
+    get_filename_component(_MODEL_NAME "${_MODEL_DIR}" NAME)
+    install(DIRECTORY "${_MODEL_DIR}/"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/proofreader/models/${_MODEL_NAME}"
+          PATTERN "model.fp32.onnx" EXCLUDE)
+  endforeach()
+endif()
 if(PROOF_BUILD_GUI)
   install(TARGETS proofreader-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
@@ -325,13 +352,14 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSES.md
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/PACKAGING.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/USER_GUIDE.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/KNOWN_LIMITATIONS.md
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/MODEL_INTEGRATION.md
         DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
 
 # --- CPack -------------------------------------------------------------------
 set(CPACK_PACKAGE_NAME "proofreader")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
 set(CPACK_PACKAGE_VENDOR "proofreader")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "离线公文 DOCX/TXT 校审工具（规则版）")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "离线公文 DOCX/TXT 校审工具（规则与可选轻量模型）")
 set(CPACK_PACKAGE_DESCRIPTION
     "轻量级离线公文校审：DOCX/TXT 读取、内置规则包、字符级定位、JSON/HTML 报告、副本写回。")
 set(CPACK_PACKAGE_CONTACT "proofreader maintainers <proofreader@localhost>")

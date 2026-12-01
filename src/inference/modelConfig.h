@@ -45,6 +45,7 @@ struct DiscoveredModelPack {
     std::string id;
     std::string path;
     std::string label;
+    std::string strategy;
 };
 
 // 扫描应用目录与工作区 models/ 下所有合法的本地离线模型包。

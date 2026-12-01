@@ -2,10 +2,36 @@
 #include "proofreader/api/types.h"
 #include "rules/blockCheckCache.h"
 #include "export/exportCommon.h"
+#include "rules/termDictionary.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <map>
+#include <algorithm>
 namespace proofreader::inference {
+// Protect declared names, accepted abbreviations and explicit user words. Old
+// names remain available to the terminology rule instead of suppressing it.
+inline rules::TermDictionary modelProtectionDictionary(const rules::TermDictionary& terms,
+                                                       const std::vector<std::string>& words) {
+    auto entries = terms.entries();
+    for (auto& entry : entries) {
+        auto& variants = entry.variants;
+        variants.erase(std::remove_if(variants.begin(), variants.end(), [](const auto& variant) {
+            return variant.status == "historical";
+        }), variants.end());
+        if (std::none_of(variants.begin(), variants.end(), [&](const auto& variant) { return variant.name == entry.canonical; }))
+            variants.push_back({entry.canonical, "protected", {}, {}});
+    }
+    for (const auto& word : words) {
+        if (!word.empty()) entries.push_back({"user-word", word, {}, {{word, "protected", {}, {}}}});
+    }
+    return rules::TermDictionary::load(rules::TermDictionary::toJson(entries));
+}
+
+inline bool overlapsProtectedTerm(const Issue& issue, const std::vector<rules::TermDictionary::Match>& matches) {
+    return std::any_of(matches.begin(), matches.end(), [&](const auto& match) {
+        return issue.anchor.span.startCp < match.endCp && match.startCp < issue.anchor.span.endCp;
+    });
+}
 // Whole document is the default. Faster scope is explicit and includes neighbor blocks.
 inline std::vector<bool> modelBlockSelection(const std::vector<TextBlock>& blocks,
                                              const std::vector<Issue>& issues, bool suspectOnly) {
@@ -36,7 +62,7 @@ inline std::vector<Issue> cachedModelSuggestions(ICscBackend& backend, const Tex
         if (result) { if (hits) ++*hits; return std::move(*result); }
     }
     auto result = backend.suggest(block);
-    if (cache) cache->put(key, result);
+    if (cache && backend.available()) cache->put(key, result);
     return result;
 }
 }

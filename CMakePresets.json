@@ -11,6 +11,15 @@
       }
     },
     {
+      "name": "onnx-release",
+      "binaryDir": "${sourceDir}/build/onnx",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "PROOF_WITH_ONNX": "ON",
+        "PROOF_BUILD_TESTS": "ON"
+      }
+    },
+    {
       "name": "debug",
       "binaryDir": "${sourceDir}/build/debug",
       "cacheVariables": {
@@ -22,6 +31,7 @@
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
-    { "name": "debug", "configurePreset": "debug" }
+    { "name": "debug", "configurePreset": "debug" },
+    { "name": "onnx-release", "configurePreset": "onnx-release" }
   ]
 }

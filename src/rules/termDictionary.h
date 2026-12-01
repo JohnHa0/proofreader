@@ -51,7 +51,7 @@ public:
     const TermVariant& variant(int e, int v) const { return entries_.at(e).variants.at(v); }
 
     // Aho-Corasick 批量匹配：一次遍历文本，返回全部命中（含重叠）。
-    std::vector<Match> match(const std::string& textUtf8) const;
+    std::vector<Match> match(const std::string& textUtf8, bool suppressNested = true) const;
 
 private:
     struct AcOut {

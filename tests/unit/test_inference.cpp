@@ -95,6 +95,26 @@ private slots:
         QCOMPARE(saved.inferenceStrategy, std::string("direct_csc"));
         QVERIFY(resolveActiveModelConfig(path).modelPackDir.empty());
     }
+    void strictConfusionAndTermProtection() {
+        inference::WordPieceTokenizer tokenizer;
+        QVERIFY(tokenizer.loadVocabText("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n在\n再\n中\n国\n猫\n狗\n"));
+        const auto encoded = tokenizer.encode("在");
+        const auto count = tokenizer.vocabSize();
+        std::vector<float> logits(3 * count, -20.0f);
+        logits[count + tokenizer.tokenToId("猫")] = 20.0f;
+        inference::ConfusionSet confusion;
+        inference::CscDecodeConfig config;
+        QVERIFY(inference::decodeCscWindowLogits(encoded, logits.data(), 3, count, tokenizer, confusion, config, "p", "m", "1").empty());
+        config.requireConfusionSet = false;
+        QCOMPARE(inference::decodeCscWindowLogits(encoded, logits.data(), 3, count, tokenizer, confusion, config, "p", "m", "1").size(), size_t(1));
+        const auto terms = rules::TermDictionary::load(R"({"terms":[{"canonical":"中国","variants":[{"name":"旧称","status":"historical"}]}]})");
+        const auto protection = inference::modelProtectionDictionary(terms, {"在在"});
+        const auto matches = protection.match("中国在在旧称");
+        Issue issue; issue.anchor.span = {2, 3};
+        QVERIFY(inference::overlapsProtectedTerm(issue, matches));
+        issue.anchor.span = {4, 5};
+        QVERIFY(!inference::overlapsProtectedTerm(issue, matches));
+    }
     // ---- 自然句切分 ----
     void splitThreeSentences()
     {

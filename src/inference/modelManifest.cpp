@@ -1,8 +1,8 @@
 // ModelManifest 加载与校验（implement.md §P5.1 / T8）。
 // 完全离线：只读取本地文件；失败给出可读原因，绝不伪造模型结果。
 #include "inference/modelManifest.h"
+#include "export/exportCommon.h"
 
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -45,26 +45,6 @@ std::vector<std::string> getStringArray(const QJsonObject& o, const char* key) {
     return out;
 }
 
-// 读取整文件字节；失败返回 false。
-bool readFileBytes(const QString& path, std::string* out) {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return false;
-    const QByteArray data = f.readAll();
-    out->assign(data.constData(), static_cast<size_t>(data.size()));
-    return true;
-}
-
-// 文件 SHA256（hex 小写）；读取失败返回空串。
-std::string fileSha256Hex(const std::string& path) {
-    std::string bytes;
-    if (!readFileBytes(QString::fromStdString(path), &bytes)) return std::string();
-    return QCryptographicHash::hash(
-               QString::fromStdString(bytes).toUtf8(),
-               QCryptographicHash::Sha256)
-        .toHex()
-        .toStdString();
-}
-
 }  // namespace
 
 bool loadModelManifest(const std::string& jsonText, ModelManifest& out,
@@ -88,6 +68,8 @@ bool loadModelManifest(const std::string& jsonText, ModelManifest& out,
     out.tokenizerType = getString(o, "tokenizer_type");
     out.normalization = getString(o, "normalization");
     out.sha256 = toLower(getString(o, "sha256"));
+    out.vocabSha256 = toLower(getString(o, "vocab_sha256"));
+    out.sourceModel = getString(o, "source_model");
     const std::string mf = getString(o, "model_file");
     if (!mf.empty()) out.modelFile = mf;
     if (out.modelFile.empty()) out.modelFile = "model.onnx";
@@ -127,7 +109,7 @@ ManifestValidation validateModelPack(const std::string& modelPackDir,
     if (!QFileInfo::exists(modelPath)) {
         v.problems.push_back("模型文件不存在：" + manifest.modelFile);
     } else {
-        const std::string actual = fileSha256Hex(modelPath.toStdString());
+        const std::string actual = exporter::fileSha256Hex(modelPath.toStdString());
         if (actual.empty()) {
             v.problems.push_back("模型文件不可读：" + manifest.modelFile);
         } else if (toLower(actual) != toLower(manifest.sha256)) {
@@ -136,6 +118,10 @@ ManifestValidation validateModelPack(const std::string& modelPackDir,
         }
     }
 
+    if (!manifest.vocabSha256.empty() &&
+        exporter::fileSha256Hex(QDir(dir).filePath("vocab.txt").toStdString()) != manifest.vocabSha256) {
+        v.problems.push_back("SHA256 不匹配或词表缺失：vocab.txt");
+    }
     v.ok = v.problems.empty();
     return v;
 }

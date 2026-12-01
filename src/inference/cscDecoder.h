@@ -18,7 +18,6 @@ struct CscDecodeConfig {
     double minProbRatio = 25.0;        // P(cand) / max(P(orig), 1e-9) 最小倍率
     double maxOrigKeepProb = 0.12;     // 若原字自身概率 >= 该值则认为原字通顺，不改
     bool requireConfusionSet = true;   // 是否强制要求原字与候选字同属音近/形近混淆簇
-    double ultraHighBypassProb = 0.995;// 极高置信度豁免阈值（当 P(orig) < 5e-4 时允许）
 };
 
 class ConfusionSet {

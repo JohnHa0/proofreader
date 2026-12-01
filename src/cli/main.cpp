@@ -40,7 +40,17 @@
 using namespace proofreader;
 using namespace proofreader::rules;
 
-static int cmdDoctor() {
+static ModelRuntimeConfig cliModelConfig(const QString& configPath, const QString& packPath) {
+    auto cfg = resolveActiveModelConfig(configPath.toStdString());
+    if (!packPath.isEmpty()) {
+        cfg.enabled = true;
+        cfg.activeBackend = ModelBackendKind::OnnxCscEncoder;
+        cfg.modelPackDir = packPath.toStdString();
+    }
+    return cfg;
+}
+
+static int cmdDoctor(const QString& modelConfig, const QString& modelPack) {
     std::printf("proofreader doctor\n");
     std::printf("  version      : %s\n", PROOFREADER_VERSION);
     std::printf("  build_date   : %s\n", PROOFREADER_BUILD_DATE);
@@ -71,7 +81,7 @@ static int cmdDoctor() {
     std::printf("  onnx_runtime : NOT built (PROOF_WITH_ONNX=OFF)\n");
 #endif
     {
-        const auto mcfg = resolveActiveModelConfig("");
+        const auto mcfg = cliModelConfig(modelConfig, modelPack);
         auto backend = makeConfiguredModelBackend(mcfg);
         if (backend->available()) {
             std::printf("  model_backend: %s [%s v%s] (available, dir=%s)\n",
@@ -264,6 +274,7 @@ struct RulesRun {
     std::vector<Issue> issues;
     std::vector<std::string> warnings;
     std::string rulesPackVersion;
+    std::shared_ptr<rules::TermDictionary> modelProtection;
     std::vector<std::pair<std::string, std::string>> rules;  // (rule_id, version)
     const DocumentSnapshot& snap() const { return reader.snapshot(); }
 };
@@ -308,6 +319,7 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
     if (effectiveUserDict.isEmpty() && !cfg.userDictionaryPath.empty())
         effectiveUserDict = QString::fromStdString(cfg.userDictionaryPath);
     const std::vector<std::string> userWords = loadUserDict(effectiveUserDict, resWarns);
+    run.modelProtection = std::make_shared<rules::TermDictionary>(inference::modelProtectionDictionary(termDict, userWords));
 
     HunspellEngine hunspell;
     QString affPath, dicPath;
@@ -359,7 +371,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
                     const QString& format, const QString& output,
                     const QString& rulesPath, const QString& termsPath,
                     const QString& dictDir, const QString& userDict,
-                    const QString& configPath) {
+                    const QString& configPath, const QString& modelConfig, const QString& modelPack) {
     QString file;
     for (const QString& a : rest) {
         if (a.startsWith("-")) {
@@ -403,7 +415,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     bool modelUsed = false;
     std::string modelPackVer;
     if (mode == "full" || mode == "model") {
-        const auto mcfg = resolveActiveModelConfig("");
+        const auto mcfg = cliModelConfig(modelConfig, modelPack);
         auto backend = makeConfiguredModelBackend(mcfg);
         if (!backend->available()) {
             run.warnings.push_back("模型模式不可用（后端 " + backend->backendName() + "）：" +
@@ -424,7 +436,9 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
                 if (!selected[bi]) continue;
                 modelUsed = true;
                 const auto& b = snap.blocks[bi];
+                const auto protectedTerms = run.modelProtection->match(b.textUtf8, false);
                 for (auto iss : backend->suggest(b)) {
+                    if (inference::overlapsProtectedTerm(iss, protectedTerms)) continue;
                     bool ov = false;
                     for (const auto& ex : occupiedByBlock[iss.anchor.blockId]) {
                         if (iss.anchor.span.startCp < ex.endCp && ex.startCp < iss.anchor.span.endCp) {
@@ -437,6 +451,10 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
                     if (iss.sourceKind.empty()) iss.sourceKind = "model";
                     occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
                     run.issues.push_back(std::move(iss));
+                }
+                if (!backend->available()) {
+                    run.warnings.push_back("模型推理中断，模型校审未完成：" + backend->unavailableReason());
+                    break;
                 }
             }
             std::stable_sort(run.issues.begin(), run.issues.end(),
@@ -633,6 +651,10 @@ int main(int argc, char** argv) {
     QCommandLineOption userDictOpt("user-dict", "check: 用户词典文件路径", "path");
     QCommandLineOption idOpt("id", "apply: 仅接受匹配的 issue_id（可多次）", "issue_id");
     QCommandLineOption configOpt("config", "配置文件路径", "path");
+    QCommandLineOption modelConfigOpt("model-config", "doctor/check: 模型配置 JSON 路径", "path");
+    QCommandLineOption modelPackOpt("model-pack", "doctor/check: 指定本地模型包，优先于配置文件", "directory");
+    parser.addOption(modelConfigOpt);
+    parser.addOption(modelPackOpt);
     parser.addOption(modeOpt);
     parser.addOption(formatOpt);
     parser.addOption(outputOpt);
@@ -654,13 +676,14 @@ int main(int argc, char** argv) {
     QStringList args = parser.positionalArguments();
     if (args.isEmpty()) { std::fprintf(stderr, "usage: proofreader-cli <command>\n"); return 2; }
     std::string cmd = args.first().toStdString();
-    if (cmd == "doctor") return cmdDoctor();
+    if (cmd == "doctor") return cmdDoctor(parser.value(modelConfigOpt), parser.value(modelPackOpt));
     if (cmd == "inspect") return cmdInspect(args.mid(1), parser.isSet(jsonOpt));
     if (cmd == "check")
         return cmdCheck(args.mid(1), parser.value(modeOpt), parser.value(formatOpt),
                         parser.value(outputOpt), parser.value(rulesOpt),
                         parser.value(termsOpt), parser.value(dictDirOpt),
-                        parser.value(userDictOpt), parser.value(configOpt));
+                        parser.value(userDictOpt), parser.value(configOpt),
+                        parser.value(modelConfigOpt), parser.value(modelPackOpt));
     if (cmd == "apply")
         return cmdApply(args.mid(1), parser.value(outputOpt), parser.values(idOpt),
                         parser.value(rulesOpt), parser.value(termsOpt),

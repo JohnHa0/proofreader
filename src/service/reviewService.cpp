@@ -286,6 +286,7 @@ void ReviewWorker::run() {
             };
 
             const auto selectedBlocks = inference::modelBlockSelection(snap.blocks, result.issues, mcfg.suspectOnly);
+            const auto protection = inference::modelProtectionDictionary(termDict, userWords);
             if (mcfg.suspectOnly) result.warnings.push_back("模型仅复核规则疑点及相邻段落；未覆盖其他段落，可能漏检。规则仍检查全文。");
             const size_t nBlocks = snap.blocks.size();
             for (size_t bi = 0; bi < nBlocks; ++bi) {
@@ -302,12 +303,18 @@ void ReviewWorker::run() {
                     lastPercent = mpct;
                     emit progress(mpct, "轻量模型校审中");
                 }
+                const auto protectedTerms = protection.match(snap.blocks[bi].textUtf8, false);
                 for (auto iss : inference::cachedModelSuggestions(*backend, snap.blocks[bi], cache_.get(), modelKey, &result.cacheHits)) {
+                    if (inference::overlapsProtectedTerm(iss, protectedTerms)) continue;
                     if (overlapsRule(iss.anchor.blockId, iss.anchor.span)) continue;
                     if (iss.anchor.part.empty()) iss.anchor.part = result.partHint;
                     if (iss.sourceKind.empty()) iss.sourceKind = "model";
                     occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
                     result.issues.push_back(std::move(iss));
+                }
+                if (!backend->available()) {
+                    result.warnings.push_back("模型推理中断，模型校审未完成：" + backend->unavailableReason());
+                    break;
                 }
             }
 

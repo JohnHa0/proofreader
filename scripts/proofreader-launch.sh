@@ -26,6 +26,11 @@ if [ -n "$RUNTIME_PREFIX" ]; then
   fi
 fi
 
+# The model edition ships its matching ORT library separately from system Qt.
+if [ -d "$ROOT/lib/proofreader" ]; then
+  export LD_LIBRARY_PATH="$ROOT/lib/proofreader${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 # 资源目录（规则包 / 专名词典）：优先包内 share/proofreader，其次随二进制
 RES_DATA="$ROOT/share/proofreader"
 if [ -f "$RES_DATA/rules/builtin_rules.json" ]; then

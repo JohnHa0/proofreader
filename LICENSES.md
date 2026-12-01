@@ -1,7 +1,7 @@
 # proofreader — 第三方许可证清单（LICENSES）
 
-> 本文件列出 proofreader 0.1.0（规则版 MVP）**实际依赖**的第三方组件及其
-> 许可证与再分发条件。仅动态链接、复用系统库，不捆绑闭源或许可不允许的组件。
+> 本文件列出 proofreader **实际依赖**的第三方组件及其
+> 许可证与再分发条件。Qt 复用兼容系统库；ONNX 模型版可携带匹配的 ORT 动态库与本地模型包。
 > 完整版本 + SHA256 见 `third_party/versions.lock`。
 
 ## 重要说明
@@ -9,9 +9,8 @@
 - **XML 解析使用 Qt5Xml（QXml）**，并非 tinyxml2 / pugixml。故本清单不含
   tinyxml2/pugixml；implement.md 中“XML 库选 tinyxml2 或 pugixml”的建议
   在本实现中改用 Qt 自带 QXml（其许可随 Qt，见下）。
-- **ONNX Runtime 未启用**（`PROOF_WITH_ONNX=OFF`），未链接 `libonnxruntime`，
-  不打包任何模型权重。ONNX Runtime（MIT）与 CSC 模型权重的许可待其解除
-  BLOCKED 后另行补充登记。
+- **ONNX 模型版**启用 `PROOF_WITH_ONNX=ON`，动态链接 ONNX Runtime；本次使用 1.32.0 CPU（MIT）。匹配动态库和发行包提供的许可副本位于 `resources/licenses/onnxruntime/`。纯规则版不依赖它。
+- **模型与训练数据**：RBT3 的 HFL 模型卡、MacBERT4CSC 教师及 shibing624/CSC 数据集卡标注 Apache-2.0，各自保留上游条款。ALBERT Tiny 使用 `voidful/albert_chinese_tiny`，其模型卡说明来自 brightmart/albert_zh，未见明确的权重许可字段，因此不由本项目推定为 Apache-2.0。模型包保留上游模型卡和可取得的许可文件。构建工具不会生成虚假的统一 LICENSE。
 - 开发期依赖（cmake、gtest/QtTest、python 生成脚本等）仅用于构建/测试，
   **不进入发布产物**，此处不逐一登记。
 

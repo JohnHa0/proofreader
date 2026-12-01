@@ -21,6 +21,8 @@ struct ModelManifest {
     std::string tokenizerType;       // 如 bert_wordpiece
     std::string normalization;       // 归一化方式标识
     std::string sha256;              // 模型文件 SHA256（hex 小写）
+    std::string vocabSha256;         // 可选；新模型包同时校验词表，兼容旧包
+    std::string sourceModel;         // 上游模型或训练检查点
     std::string modelFile = "model.onnx";  // 包内模型文件名（默认 model.onnx）
 };
 

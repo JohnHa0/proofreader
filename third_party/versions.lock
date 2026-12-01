@@ -42,4 +42,7 @@ terminology.json   | 专名词典（本仓库）         | resources/dictionarie
 # ============================================================================
 # BLOCKED（无 ARM64 真机，不交叉伪造）:
 #   * 飞腾 D2000 / 银河麒麟 aarch64 上上述库的版本与 SHA256 —— 待真机 probe。
-#   * ONNX Runtime (libonnxruntime.so) —— 未启用 (PROOF_WITH_ONNX=OFF)，无权重 (B3)。
+#   * ONNX Runtime 的 ARM64 对应版本与性能 —— 待真机验证。
+
+# ---- 0.8.0 x86_64 模型版实测，2026-12-01 ----
+onnxruntime | 1.32.0 CPU | MIT | conda-forge:onnxruntime-cpp 1.32.0 h49c692b_0_cpu | lib/libonnxruntime.so.1.32.0 | d96ea6868bff69dad9b2ff1b81d73c5e349e8bd55be65f3fa48a4924460db73f

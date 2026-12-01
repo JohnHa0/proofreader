@@ -1,7 +1,7 @@
 #pragma once
 // 离线中文纠错（CSC）模型与多槽位扩展引擎管理中心（v0.6.0）。
 // 完全离线，不联网下载任何权重；
-//   - Tab 1（已实装主引擎）：ONNX INT8 轻量中文纠错模型（hfl/rbt3 ~36MB、albert-tiny-chinese ~5MB），
+//   - Tab 1：本地 RBT3 / ALBERT Tiny / MacBERT4CSC 模型包，体积按实际文件显示，
 //     支持自动发现本地模型包、一键切换、置信度阈值、音形混淆集守卫及实时 Ort::Session 加载校验；
 //   - Tab 2（扩展预留管理）：ELECTRA-Small 疑似判错、KenLM 统计语言模型、GGUF 微型语病模型槽位管理。
 #include "inference/modelConfig.h"
@@ -56,6 +56,7 @@ private:
     void runValidation();
 
     QString configPath_;
+    unsigned validationGeneration_ = 0;
     QTabWidget* tabs_ = nullptr;
 
     // 主引擎控件

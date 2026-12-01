@@ -3,12 +3,12 @@
 轻量级、**离线** 的公文（DOCX/TXT）校对辅助系统。C++17 + Qt 5 Widgets，
 双架构目标：飞腾腾锐 D2000（aarch64，主）与 x86_64 Linux。
 
-当前版本 **0.7.0**。新增全文数值/名称增强、增量缓存、异步打开与导出、同类建议分组审阅、校审方案和精确位置质量评测。详见 [0.7.0 升级与验收](docs/UPGRADE_0.7.0.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
+当前版本 **0.8.0**。接入真实 ONNX CPU 轻量模型校审、RBT3 / ALBERT Tiny 训练导出与切换、专名保护、后台模型加载和真实 C++ 推理评测。客户端保持离线，训练工具与依赖不随客户端分发。详见 [模型接入与使用](docs/MODEL_INTEGRATION.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
 
 完整需求与实施计划见 [`implement.md`](implement.md)（任务书 V2.0）与
 [`实施方案.md`](实施方案.md)（任务分解 T0–T11）。
 
-## 当前版本：0.5.0
+## 历史升级记录
 
 最新升级详情见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)，操作说明见 [使用手册](docs/USER_GUIDE.md)。
 

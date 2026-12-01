@@ -100,6 +100,10 @@ void OnnxCscBackend::init(const std::string& modelPackDir) {
         unavailableReason_ = oss.str();
         return;
     }
+    if (manifest_.maxTokens < 4) {
+        unavailableReason_ = "BERT WordPiece 模型 max_tokens 需至少为 4（含 CLS/SEP）";
+        return;
+    }
 
 #if defined(PROOF_WITH_ONNX)
     // 1) 加载 WordPiece 词表 vocab.txt
@@ -130,6 +134,8 @@ void OnnxCscBackend::init(const std::string& modelPackDir) {
         const int threads = std::clamp(opts_.threads, 1, 16);
         sopts.SetIntraOpNumThreads(threads);
         sopts.SetInterOpNumThreads(1);
+        sopts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+        sopts.AddConfigEntry("session.intra_op.allow_spinning", "0");
         sopts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 
         const std::string modelPath =
@@ -141,6 +147,12 @@ void OnnxCscBackend::init(const std::string& modelPackDir) {
         for (size_t i = 0; i < nIn; ++i) {
             auto name = ort_->session->GetInputNameAllocated(i, alloc);
             ort_->inputNames.emplace_back(name.get());
+            const std::string input = name.get();
+            if ((input != "input_ids" && input != "attention_mask" && input != "token_type_ids") ||
+                ort_->session->GetInputTypeInfo(i).GetTensorTypeAndShapeInfo().GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64) {
+                unavailableReason_ = "模型输入需为 INT64 input_ids / attention_mask / token_type_ids：" + input;
+                return;
+            }
         }
         const size_t nOut = ort_->session->GetOutputCount();
         for (size_t i = 0; i < nOut; ++i) {
@@ -153,6 +165,16 @@ void OnnxCscBackend::init(const std::string& modelPackDir) {
             ort_->session.reset();
             return;
         }
+        if (std::find(ort_->inputNames.begin(), ort_->inputNames.end(), "input_ids") == ort_->inputNames.end()) {
+            unavailableReason_ = "模型缺少 input_ids 输入";
+            return;
+        }
+        const auto wanted = std::find(ort_->outputNames.begin(), ort_->outputNames.end(), manifest_.outputNames.front());
+        if (wanted == ort_->outputNames.end()) {
+            unavailableReason_ = "模型输出与 manifest.output_names 不一致";
+            return;
+        }
+        std::iter_swap(ort_->outputNames.begin(), wanted);
         available_ = true;
         unavailableReason_.clear();
     } catch (const Ort::Exception& ex) {
@@ -211,10 +233,16 @@ bool OnnxCscBackend::runForward(const std::vector<int64_t>& inputIds,
             inTensors.size(),
             outNames,
             1);
-        if (outputs.empty() || !outputs.front().IsTensor()) return false;
+        if (outputs.empty() || !outputs.front().IsTensor()) {
+            runtimeError_ = "模型未返回 logits 张量"; return false;
+        }
 
-        const auto shape = outputs.front().GetTensorTypeAndShapeInfo().GetShape();
-        if (shape.size() != 3 || shape[0] != 1 || shape[1] <= 0 || shape[2] <= 0) {
+        const auto info = outputs.front().GetTensorTypeAndShapeInfo();
+        const auto shape = info.GetShape();
+        if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || shape.size() != 3 ||
+            shape[0] != 1 || shape[1] != static_cast<int64_t>(inputIds.size()) ||
+            shape[2] != static_cast<int64_t>(tokenizer_.vocabSize())) {
+            runtimeError_ = "logits 需为 FLOAT [1, token数, vocab.txt词数]，模型与分词器不匹配";
             return false;
         }
         seqLenOut = static_cast<size_t>(shape[1]);
@@ -223,7 +251,8 @@ bool OnnxCscBackend::runForward(const std::vector<int64_t>& inputIds,
         const float* ptr = outputs.front().GetTensorData<float>();
         logitsOut.assign(ptr, ptr + total);
         return true;
-    } catch (...) {
+    } catch (const std::exception& ex) {
+        runtimeError_ = std::string("ONNX 推理失败：") + ex.what();
         return false;
     }
 #else
@@ -238,12 +267,12 @@ bool OnnxCscBackend::runForward(const std::vector<int64_t>& inputIds,
 }
 
 std::vector<Issue> OnnxCscBackend::suggest(const TextBlock& block) const {
-    if (!available_ || block.textUtf8.empty()) return {};
+    if (!available() || block.textUtf8.empty()) return {};
     if (block.role == "header" || block.role == "footer" || block.role == "footnote") {
         return {};
     }
 
-    const int maxWinCp = std::clamp(manifest_.maxTokens - 2, 32, 160);
+    const int maxWinCp = std::min(manifest_.maxTokens - 2, 160);
     const auto windows = inference::windowSentences(
         block.textUtf8, static_cast<uint32_t>(maxWinCp), 12u);
 
@@ -259,12 +288,13 @@ std::vector<Issue> OnnxCscBackend::suggest(const TextBlock& block) const {
     for (const auto& win : windows) {
         const auto enc = tokenizer_.encode(win.text, win.startCp, manifest_.maxTokens, true);
         if (enc.tokens.size() <= 2) continue;
+        if (std::none_of(enc.tokens.begin(), enc.tokens.end(), [](const auto& token) { return token.isSingleHan; })) continue;
 
         std::vector<float> logits;
         size_t seqLen = 0, vocabSize = 0;
         if (!runForward(enc.inputIds, enc.attentionMask, enc.tokenTypeIds,
                         logits, seqLen, vocabSize)) {
-            continue;
+            return {};
         }
 
         // 1) 单遍直出解码（适用于经过 CSC 微调/蒸馏的 rbt3、albert-tiny 或 macbert4csc）
@@ -314,7 +344,7 @@ std::vector<Issue> OnnxCscBackend::suggest(const TextBlock& block) const {
                 size_t mSeq = 0, mVocab = 0;
                 if (!runForward(maskedIds, enc.attentionMask, enc.tokenTypeIds,
                                 mLogits, mSeq, mVocab) || sp.pos >= mSeq) {
-                    continue;
+                    return {};
                 }
                 const auto& tok = enc.tokens[sp.pos];
                 const uint32_t origCp = unicode::codePointAt(tok.surface, 0);
@@ -332,7 +362,7 @@ std::vector<Issue> OnnxCscBackend::suggest(const TextBlock& block) const {
                         tokenizer_.isSingleHanTokenId(static_cast<int64_t>(v)) &&
                         row[v] > bestConfL) {
                         const std::string cs = tokenizer_.idToToken(static_cast<int64_t>(v));
-                        if (confusion_.areConfusable(origCp, unicode::codePointAt(cs, 0))) {
+                        if (!opts_.requireConfusionSet || confusion_.areConfusable(origCp, unicode::codePointAt(cs, 0))) {
                             bestConfL = row[v];
                             bestConfId = static_cast<int64_t>(v);
                         }

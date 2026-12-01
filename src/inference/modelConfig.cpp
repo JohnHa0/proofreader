@@ -1,4 +1,5 @@
 #include "inference/modelConfig.h"
+#include "inference/modelManifest.h"
 
 #include <QCoreApplication>
 #include "export/exportCommon.h"
@@ -62,9 +63,9 @@ ModelRuntimeConfig ModelRuntimeConfig::defaults() {
     c.requireConfusionSet = true;
     c.inferenceStrategy = "auto";
     c.extensionSlots = {
-        {"onnx_electra", "ELECTRA-Small 疑似错漏字判别器 (~13MB ONNX)", false, "", "suspect_threshold=0.75"},
-        {"kenlm_ngram", "KenLM 超微量化统计语言模型 (8~25MB .klm)", false, "", "ppl_margin=4.0"},
-        {"gguf_llm", "GGUF 微型指令语病模型 (Qwen3-0.6B Q4_K_M ~360MB)", false, "", "ctx=512,max_diff=4"},
+        {"onnx_electra", "ELECTRA 片段检测（未实现）", false, "", "suspect_threshold=0.75"},
+        {"kenlm_ngram", "KenLM 序列评分（未实现）", false, "", "ppl_margin=4.0"},
+        {"gguf_llm", "GGUF 局部语病建议（未实现）", false, "", "ctx=512,max_diff=4"},
     };
     return c;
 }
@@ -183,32 +184,23 @@ std::vector<DiscoveredModelPack> discoverLocalModelPacks() {
         for (const auto& ex : found) {
             if (ex.path == canon) return;
         }
-        QString id = QFileInfo(candDir).fileName();
+        ModelManifest manifest;
+        std::string error;
         QFile mf(mpath);
-        if (mf.open(QIODevice::ReadOnly)) {
-            const QJsonDocument d = QJsonDocument::fromJson(mf.readAll());
-            if (d.isObject()) {
-                const QString mid = d.object().value(QStringLiteral("id")).toString();
-                if (!mid.isEmpty()) id = mid;
-            }
-        }
+        if (!mf.open(QIODevice::ReadOnly) || !loadModelManifest(mf.readAll().toStdString(), manifest, error)) return;
+        const QString id = QString::fromStdString(manifest.id);
         double sizeMb = 0.0;
-        const QFileInfo onnxFi(QDir(candDir).filePath(QStringLiteral("model.onnx")));
-        if (onnxFi.exists()) sizeMb = onnxFi.size() / (1024.0 * 1024.0);
-        const QString label = sizeMb > 0.05
-            ? QString("%1 (%.1f MB)").arg(id).toUtf8().constData()
-            : id;
-        char buf[192];
-        if (sizeMb > 0.05) {
-            std::snprintf(buf, sizeof(buf), "%s (%.1f MB)", id.toStdString().c_str(), sizeMb);
-        } else {
-            std::snprintf(buf, sizeof(buf), "%s", id.toStdString().c_str());
-        }
-        (void)label;
-        found.push_back({id.toStdString(), canon, buf});
+        const QFileInfo onnxFi(QDir(candDir).filePath(QString::fromStdString(manifest.modelFile)));
+        if (!onnxFi.exists() || !QFileInfo::exists(QDir(candDir).filePath("vocab.txt"))) return;
+        sizeMb = onnxFi.size() / (1024.0 * 1024.0);
+        const QString kind = manifest.normalization == "mlm_mask_verify" ? "预训练·掩码复核" : "CSC·单遍纠错";
+        const auto label = QString("%1 (%2 MiB, %3)").arg(id).arg(sizeMb, 0, 'f', 1).arg(kind);
+        found.push_back({id.toStdString(), canon, label.toStdString(), manifest.normalization});
     };
 
     static const char* kPreferredNames[] = {
+        "rbt3-csc-distilled-int8",
+        "albert-tiny-csc-distilled-int8",
         "rbt3-csc-int8",
         "albert-tiny-csc-int8",
         "macbert4csc-int8",
@@ -232,7 +224,10 @@ std::vector<DiscoveredModelPack> discoverLocalModelPacks() {
 namespace {
 std::string autoDiscoverLocalModelPack() {
     const auto packs = discoverLocalModelPacks();
-    return packs.empty() ? std::string() : packs.front().path;
+    // Base MLMs remain manually selectable; their presence alone does not
+    // silently turn an experimental language model into the default corrector.
+    for (const auto& pack : packs) if (pack.strategy != "mlm_mask_verify") return pack.path;
+    return {};
 }
 }  // namespace
 

@@ -175,7 +175,7 @@ void TermDictionary::buildAc()
     acReady_ = true;
 }
 
-std::vector<TermDictionary::Match> TermDictionary::match(const std::string& textUtf8) const
+std::vector<TermDictionary::Match> TermDictionary::match(const std::string& textUtf8, bool suppressNested) const
 {
     std::vector<Match> res;
     if (!acReady_)
@@ -201,6 +201,7 @@ std::vector<TermDictionary::Match> TermDictionary::match(const std::string& text
             res.push_back(Match{start, end, o.entry, o.variant});
         }
     }
+    if (!suppressNested) return res;
     // 同一词条内，被更长匹配完全覆盖的短匹配视为同一实体的长名命中，抑制之
     // （例如“人民银行”是“中国人民银行”的后缀，不应重复提示），避免误报。
     std::vector<Match> kept;

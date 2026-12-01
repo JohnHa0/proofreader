@@ -1,0 +1,92 @@
+// Developer-only: exercise the actual C++ tokenizer/ORT/decoder, not Python logits.
+#include "inference/onnxBackend.h"
+#include "common/unicode.h"
+#include "export/exportCommon.h"
+#include "proofreader/version.h"
+#include <QCoreApplication>
+#include <QCommandLineParser>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSysInfo>
+#include <QDir>
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <sys/resource.h>
+
+using namespace proofreader;
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addOptions({{"pack", "Local model directory", "directory"},
+        {"data", "JSON array of source/target pairs", "file"},
+        {"limit", "Maximum examples; 0 means all", "count", "0"},
+        {"confidence", "Full-vocabulary probability threshold", "value", "0.85"},
+        {"threads", "CPU threads", "count", "2"},
+        {"strategy", "auto/direct_csc/mlm_mask_verify", "name", "auto"}});
+    parser.process(app);
+    QFile input(parser.value("data"));
+    if (!input.open(QIODevice::ReadOnly)) return 2;
+    const auto data = QJsonDocument::fromJson(input.readAll());
+    if (!data.isArray() || data.array().isEmpty()) return 2;
+    OnnxRuntimeOptions options;
+    options.threads = parser.value("threads").toInt();
+    options.minConfidence = parser.value("confidence").toDouble();
+    options.inferenceStrategy = parser.value("strategy").toStdString();
+    QElapsedTimer timer; timer.start();
+    OnnxCscBackend backend(parser.value("pack").toStdString(), options);
+    const double loadMs = timer.nsecsElapsed() / 1e6;
+    if (!backend.available()) { std::fprintf(stderr, "%s\n", backend.unavailableReason().c_str()); return 2; }
+    int expected = 0, predicted = 0, correct = 0, clean = 0, cleanFalse = 0, examples = 0;
+    std::vector<double> durations;
+    QJsonArray details;
+    const int limit = parser.value("limit").toInt();
+    for (const auto& row : data.array()) {
+        if (limit > 0 && examples >= limit) break;
+        const auto object = row.toObject();
+        const auto source = object.value("source").toString(object.value("original_text").toString()).toStdString();
+        const auto target = object.value("target").toString(object.value("correct_text").toString()).toStdString();
+        unicode::TextIndex sourceIndex(source), targetIndex(target);
+        if (source.empty() || sourceIndex.size() != targetIndex.size()) return 2;
+        std::map<uint32_t, std::string> truth;
+        for (uint32_t i = 0; i < sourceIndex.size(); ++i)
+            if (sourceIndex.at(i) != targetIndex.at(i)) truth[i] = targetIndex.slice(i, i + 1);
+        TextBlock block; block.id = "p" + std::to_string(examples); block.textUtf8 = source;
+        timer.restart();
+        const auto issues = backend.suggest(block);
+        durations.push_back(timer.nsecsElapsed() / 1e6);
+        if (!backend.available()) { std::fprintf(stderr, "%s\n", backend.unavailableReason().c_str()); return 2; }
+        expected += static_cast<int>(truth.size()); predicted += static_cast<int>(issues.size());
+        if (truth.empty()) { ++clean; if (!issues.empty()) ++cleanFalse; }
+        QJsonArray edits;
+        for (const auto& issue : issues) {
+            const auto found = truth.find(issue.anchor.span.startCp);
+            const bool match = found != truth.end() && found->second == issue.suggestion;
+            if (match) ++correct;
+            edits.append(QJsonObject{{"start_cp", static_cast<int>(issue.anchor.span.startCp)},
+                {"original", QString::fromStdString(issue.original)}, {"suggestion", QString::fromStdString(issue.suggestion)}, {"correct", match}});
+        }
+        details.append(QJsonObject{{"source", QString::fromStdString(source)}, {"target", QString::fromStdString(target)}, {"edits", edits}});
+        ++examples;
+    }
+    std::sort(durations.begin(), durations.end());
+    rusage usage{}; getrusage(RUSAGE_SELF, &usage);
+    QJsonObject report{{"model_id", QString::fromStdString(backend.modelId())},
+        {"software_version", PROOFREADER_VERSION}, {"architecture", QSysInfo::currentCpuArchitecture()},
+        {"dataset_sha256", QString::fromStdString(exporter::fileSha256Hex(parser.value("data").toStdString()))},
+        {"confusion_sha256", QString::fromStdString(exporter::fileSha256Hex(QDir(parser.value("pack")).filePath("confusion_set.txt").toStdString()))},
+        {"model_sha256", QString::fromStdString(backend.manifest().sha256)},
+        {"strategy", QString::fromStdString(backend.manifest().normalization)},
+        {"confidence", options.minConfidence}, {"threads", options.threads}, {"examples", examples},
+        {"expected_edits", expected}, {"predicted_edits", predicted}, {"correct_edits", correct},
+        {"precision", predicted ? double(correct) / predicted : 0}, {"recall", expected ? double(correct) / expected : 0},
+        {"clean_examples", clean}, {"clean_false_positives", cleanFalse}, {"session_load_ms", loadMs},
+        {"sentence_p50_ms", durations[durations.size() / 2]},
+        {"sentence_p95_ms", durations[std::min(durations.size() - 1, size_t(durations.size() * 0.95))]},
+        {"peak_rss_kib", static_cast<double>(usage.ru_maxrss)}, {"details", details}};
+    std::printf("%s\n", QJsonDocument(report).toJson(QJsonDocument::Indented).constData());
+}

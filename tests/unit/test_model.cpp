@@ -33,7 +33,7 @@ const char* kValidManifestJson = R"({
 })";
 
 std::string sha256HexOfBytes(const std::string& bytes) {
-    return QCryptographicHash::hash(QString::fromStdString(bytes).toUtf8(),
+    return QCryptographicHash::hash(QByteArray(bytes.data(), static_cast<int>(bytes.size())),
                                     QCryptographicHash::Sha256)
         .toHex()
         .toStdString();
@@ -64,6 +64,34 @@ class TestModel : public QObject {
     Q_OBJECT
 
 private slots:
+    void incompatibleLogitsAreReportedInsteadOfSuccessfulEmptyReview() {
+        if (!OnnxCscBackend::isOnnxCompiledIn()) QSKIP("ONNX Runtime disabled");
+        QTemporaryDir tmp;
+        // ONNX Constant FLOAT [1,3,10], with INT64 input_ids [1,3].
+        const auto bytes = QByteArray::fromBase64("CAc69gEKqwESBmxvZ2l0cyIIQ29uc3RhbnQqlgEKBXZhbHVlKokBCAEIAwgKEAEieAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEIFdmFsdWWgAQQSC3dyb25nLXZvY2FiWhsKCWlucHV0X2lkcxIOCgwIBxIICgIIAQoCCANiHAoGbG9naXRzEhIKEAgBEgwKAggBCgIIAwoCCApCBAoAEA0=");
+        const auto sha = writeModelFile(tmp.path(), "model.onnx", bytes.toStdString());
+        writeModelFile(tmp.path(), "vocab.txt", "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n在\n再\n中\n国\n猫\n狗\n");
+        writeModelFile(tmp.path(), "manifest.json", manifestWithSha(sha));
+        OnnxCscBackend backend(tmp.path().toStdString());
+        QVERIFY2(backend.available(), backend.unavailableReason().c_str());
+        TextBlock block; block.id = "p"; block.textUtf8 = "在";
+        QVERIFY(backend.suggest(block).empty());
+        QVERIFY(!backend.available());
+        QVERIFY(backend.unavailableReason().find("vocab.txt") != std::string::npos);
+    }
+    void realModelInferenceWhenConfigured() {
+        const auto directory = qgetenv("PROOF_TEST_MODEL_PACK_DIR");
+        if (directory.isEmpty() || !OnnxCscBackend::isOnnxCompiledIn()) QSKIP("Optional real-model pack is not configured");
+        OnnxCscBackend backend(directory.toStdString());
+        QVERIFY2(backend.available(), backend.unavailableReason().c_str());
+        TextBlock block; block.id = "real"; block.textUtf8 = "各单位要认真贯彻落实工作部署。";
+        for (const auto& issue : backend.suggest(block)) {
+            QVERIFY(issue.anchor.span.endCp > issue.anchor.span.startCp);
+            QVERIFY(issue.original != issue.suggestion);
+            QVERIFY(!issue.safeToOfferApply);
+        }
+        QVERIFY2(backend.available(), backend.unavailableReason().c_str());
+    }
     // ---------- loadModelManifest ----------
     void loadValid() {
         ModelManifest m;
@@ -138,6 +166,20 @@ private slots:
         const auto v = validateModelPack(tmp.path().toStdString(), m, /*onnx*/true);
         QVERIFY(!v.ok);
         QVERIFY(v.primaryReason().find("SHA256") != std::string::npos);
+    }
+
+    void validatesBinaryWeightsAndVocabulary() {
+        QTemporaryDir tmp;
+        const std::string bytes("\x00\xff\xfe\x80\xc0\x00", 6);
+        const auto sha = writeModelFile(tmp.path(), "model.onnx", bytes);
+        ModelManifest m;
+        std::string error;
+        QVERIFY(loadModelManifest(manifestWithSha(sha), m, error));
+        QVERIFY(validateModelPack(tmp.path().toStdString(), m, true).ok);
+        m.vocabSha256 = writeModelFile(tmp.path(), "vocab.txt", "在\n再\n");
+        QVERIFY(validateModelPack(tmp.path().toStdString(), m, true).ok);
+        writeModelFile(tmp.path(), "vocab.txt", "再\n在\n");
+        QVERIFY(!validateModelPack(tmp.path().toStdString(), m, true).ok);
     }
 
     void validateMissingFile() {
@@ -230,7 +272,10 @@ private slots:
         OnnxCscBackend b(tmp.path().toStdString());
         QVERIFY(b.manifest().id == "csc-small");
         QVERIFY(!b.available());
-        QVERIFY(b.validation().primaryReason().find("ONNX Runtime") != std::string::npos);
+        if (!OnnxCscBackend::isOnnxCompiledIn())
+            QVERIFY(b.validation().primaryReason().find("ONNX Runtime") != std::string::npos);
+        else
+            QVERIFY(b.unavailableReason().find("vocab.txt") != std::string::npos);
         QVERIFY(b.suggest(TextBlock{}).empty());
     }
 

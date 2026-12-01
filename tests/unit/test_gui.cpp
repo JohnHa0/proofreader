@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QFile>
 #include <QLineEdit>
+#include <QLabel>
 #include <QTextEdit>
 #include <QCheckBox>
 #include <QComboBox>
@@ -648,6 +649,22 @@ private slots:
         QVERIFY(preview->toPlainText().contains(QString::fromUtf8("贯彻落，，")));
     }
 
+    void modelConfigDisablingInvalidatesPendingProbe() {
+        QTemporaryDir tmp;
+        const auto pack = qgetenv("PROOF_TEST_MODEL_PACK_DIR");
+        if (pack.isEmpty()) QSKIP("Optional model pack not configured");
+        ModelConfigDialog dialog(tmp.path() + "/model.json");
+        dialog.setModelPackDir(QString::fromUtf8(pack), true);
+        dialog.setModelPackDir({}, false);
+        auto* badge = dialog.findChild<QLabel*>("modelValidationBadge");
+        QVERIFY(badge);
+        QVERIFY(badge->text().contains("未配置或已停用"));
+        QTest::qWait(700);
+        QVERIFY(badge->text().contains("未配置或已停用"));
+        auto* backends = dialog.findChild<QComboBox*>("activeModelBackend");
+        QVERIFY(backends);
+        QVERIFY(!(backends->model()->flags(backends->model()->index(1, 0)) & Qt::ItemIsEnabled));
+    }
     void modelConfigDialogValidationAndSave() {
         QTemporaryDir tmp;
         const QString cfgPath = tmp.path() + "/user-model-config.json";

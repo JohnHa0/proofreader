@@ -10,6 +10,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -18,6 +20,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QVBoxLayout>
@@ -51,7 +54,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
 
     auto* tip = new QLabel(QString::fromUtf8(
         "本系统严格执行 100% 本地离线运行，绝不联网外发公文。主引擎已内置 ONNX Runtime CPU 推理、WordPiece 分词与"
-        "公文同音/形近防误报解码器（支持 hfl/rbt3 ~36MB 与 albert-tiny-chinese ~5MB INT8 模型包），并为其余三类进阶模型预留插件化管理槽位。"));
+        "同音/形近约束与专名保护。支持 RBT3、ALBERT Tiny 和 MacBERT4CSC 本地模型包，体积以实际文件为准。"
+        "基础预训练模型与经过纠错训练的模型效果不同，请查看模型来源及评测记录。"));
     tip->setWordWrap(true);
     tip->setStyleSheet(QString::fromUtf8("color: #475569; font-size: 12px;"));
     layout->addWidget(tip);
@@ -83,6 +87,7 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     enableChk_->setChecked(true);
 
     activeBackendCombo_ = new QComboBox;
+    activeBackendCombo_->setObjectName("activeModelBackend");
     activeBackendCombo_->addItem(QString::fromUtf8("ONNX INT8 轻量纠错编码器（已实装：rbt3 / albert-tiny / macbert4csc）"),
                                  QStringLiteral("onnx_csc"));
     activeBackendCombo_->addItem(QString::fromUtf8("ELECTRA-Small 疑似错漏字判别器（扩展槽位 A）"),
@@ -91,6 +96,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
                                  QStringLiteral("kenlm_ngram"));
     activeBackendCombo_->addItem(QString::fromUtf8("GGUF 微型指令公文语病模型（扩展槽位 C）"),
                                  QStringLiteral("gguf_llm"));
+    auto* backendItems = qobject_cast<QStandardItemModel*>(activeBackendCombo_->model());
+    for (int i = 1; i < activeBackendCombo_->count(); ++i) backendItems->item(i)->setEnabled(false);
 
     presetCombo_ = new QComboBox;
     applyPresetBtn_ = new QPushButton(QString::fromUtf8("选用此内置/本地模型包"));
@@ -111,15 +118,15 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     confidenceSpin_->setSingleStep(0.02);
     confidenceSpin_->setDecimals(2);
     confidenceSpin_->setValue(0.85);
-    confidenceSpin_->setToolTip(QString::fromUtf8("模型输出替换建议的最低 Softmax 置信度阈值（越高越严谨，推荐 0.82~0.90）"));
+    confidenceSpin_->setToolTip(QString::fromUtf8("候选字的全词表 Softmax 概率门限；数值不等同于纠错准确率，需要按模型与业务语料校准。"));
 
-    confusionChk_ = new QCheckBox(QString::fromUtf8("启用公文音近/形近混淆集防误报约束（防止模型篡改生僻专名）"));
+    confusionChk_ = new QCheckBox(QString::fromUtf8("仅建议内置及模型包混淆集中的候选（另有专名保护）"));
     confusionChk_->setChecked(true);
 
     strategyCombo_ = new QComboBox;
     strategyCombo_->addItem(QString::fromUtf8("自动匹配模型包（推荐）"), QStringLiteral("auto"));
-    strategyCombo_->addItem(QString::fromUtf8("单遍直出纠错（direct_csc · 极速）"), QStringLiteral("direct_csc"));
-    strategyCombo_->addItem(QString::fromUtf8("单遍 + 掩码复核（mlm_mask_verify · 深度）"), QStringLiteral("mlm_mask_verify"));
+    strategyCombo_->addItem(QString::fromUtf8("单遍纠错（适用于经过 CSC 训练的模型）"), QStringLiteral("direct_csc"));
+    strategyCombo_->addItem(QString::fromUtf8("掩码复核（适用于基础预训练模型，耗时更多）"), QStringLiteral("mlm_mask_verify"));
 
     cg->addWidget(new QLabel(QString::fromUtf8("编译引擎")), 0, 0);
     cg->addWidget(runtimeStatusLabel_, 0, 1, 1, 3);
@@ -155,6 +162,7 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     auto* valBox = new QGroupBox(QString::fromUtf8("模型清单解析与会话加载校验（manifest.json · SHA-256 · Ort::Session）"));
     auto* vl = new QVBoxLayout(valBox);
     validationBadge_ = new QLabel;
+    validationBadge_->setObjectName("modelValidationBadge");
     validationBadge_->setWordWrap(true);
     manifestDetailEdit_ = new QTextEdit;
     manifestDetailEdit_->setReadOnly(true);
@@ -171,10 +179,11 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     extLay->setSpacing(10);
 
     auto* extIntro = new QLabel(QString::fromUtf8(
-        "以下扩展槽位已统一对接 ICscBackend 工厂接口与 proofreader-model-config-v2 配置规范，供后续按需挂载进阶模型包：\n"
-        "• 槽位 A（onnx_electra）：hfl/chinese-electra-180g-small-discriminator (~13MB)，专司漏字/多字可疑位置判别；\n"
-        "• 槽位 B（kenlm_ngram）：KenLM 8~25MB 量化字符级 N-gram 语言模型，微秒级无神经算子低配机兜底；\n"
-        "• 槽位 C（gguf_llm）：Qwen3-0.6B / Qwen2.5-0.5B GGUF Q4_K_M (~360MB)，仅对疑似病句做受控字符级 Diff 建议。"));
+        "以下为尚未实现的扩展接口，目前不能用于校审，暂不可启用：\n"
+        "• ELECTRA：可研究用于可疑片段检测，需要单独训练与接入；\n"
+        "• KenLM：可研究用于字符序列评分，需要专门语料与解码器；\n"
+        "• GGUF：可研究用于局部语病建议，需要对应运行时与效果评测。\n"
+        "当前可用模型后端为主纠错引擎页中的 ONNX 模型包。"));
     extIntro->setWordWrap(true);
     extIntro->setStyleSheet(QString::fromUtf8("color: #334155; font-size: 12px; background: #F8FAFC; "
                                               "border: 1px solid #E2E8F0; border-radius: 6px; padding: 8px;"));
@@ -192,10 +201,14 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
         sw.enabledChk = new QCheckBox(QString::fromUtf8("登记启用该扩展槽位（ID: %1）")
                                           .arg(QString::fromStdString(slot.slotId)));
         sw.enabledChk->setChecked(slot.enabled);
+        sw.enabledChk->setEnabled(false);
         sw.dirEdit = new QLineEdit;
         sw.dirEdit->setPlaceholderText(QString::fromUtf8("选择本地扩展模型包目录…"));
         auto* bBtn = new QPushButton(QString::fromUtf8("浏览…"));
         sw.paramEdit = new QLineEdit(QString::fromStdString(slot.extraParam));
+        sw.dirEdit->setEnabled(false);
+        sw.paramEdit->setEnabled(false);
+        bBtn->setEnabled(false);
         sw.statusLbl = new QLabel;
         sw.statusLbl->setWordWrap(true);
         sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
@@ -382,6 +395,8 @@ void ModelConfigDialog::refreshExtensionStatuses() {
 }
 
 void ModelConfigDialog::runValidation() {
+    const auto generation = ++validationGeneration_;
+    verifyBtn_->setEnabled(true);
     const ModelRuntimeConfig cfg = runtimeConfig();
     if (!cfg.enabled || (cfg.activeBackend == ModelBackendKind::OnnxCscEncoder && cfg.modelPackDir.empty())) {
         validationBadge_->setText(QString::fromUtf8("状态：未配置或已停用模型（当前使用 18 类本地增强规则模式）"));
@@ -390,7 +405,7 @@ void ModelConfigDialog::runValidation() {
             "推荐轻量级离线模型包布局（models/rbt3-csc-int8 或 models/albert-tiny-csc-int8）：\n"
             "  models/rbt3-csc-int8/\n"
             "  ├── manifest.json       (含模型 ID、opset、normalization 与 SHA-256)\n"
-            "  ├── model.onnx          (INT8 动态量化权重，约 5MB ~ 36MB)\n"
+            "  ├── model.onnx          (实际导出的 ONNX 权重)\n"
             "  ├── vocab.txt           (BERT/RoBERTa WordPiece 中文词表)\n"
             "  ├── confusion_set.txt   (可选：附加自定义同音形近字表)\n"
             "  ├── model_card.md\n"
@@ -399,8 +414,8 @@ void ModelConfigDialog::runValidation() {
         return;
     }
 
-    auto backend = makeConfiguredModelBackend(cfg);
     if (cfg.activeBackend != ModelBackendKind::OnnxCscEncoder) {
+        auto backend = makeConfiguredModelBackend(cfg);
         validationBadge_->setText(QString::fromUtf8("当前选中扩展槽位 [%1]：%2")
             .arg(QString::fromStdString(backend->backendName()),
                  QString::fromStdString(backend->unavailableReason())));
@@ -418,7 +433,7 @@ void ModelConfigDialog::runValidation() {
         validationBadge_->setText(QString::fromUtf8("校验失败：目录中缺少 manifest.json"));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #DC2626; font-weight: 600;"));
         manifestDetailEdit_->setPlainText(QString::fromUtf8("期望路径：%1\n原因：%2")
-            .arg(mPath, QString::fromStdString(backend->unavailableReason())));
+            .arg(mPath, QString::fromUtf8("请选择完整模型包目录")));
         return;
     }
     QFile mf(mPath);
@@ -442,6 +457,8 @@ void ModelConfigDialog::runValidation() {
     QStringList lines;
     lines << QString::fromUtf8("模型 ID     : %1").arg(QString::fromStdString(manifest.id));
     lines << QString::fromUtf8("模型版本    : %1").arg(QString::fromStdString(manifest.version));
+    lines << QString::fromUtf8("模型来源    : %1").arg(QString::fromStdString(manifest.sourceModel));
+    lines << QString::fromUtf8("能力范围    : 字符替换；漏字、多字与数量核算需使用相应规则或其他模型能力");
     lines << QString::fromUtf8("权重体积    : %1 MB (%2)")
                  .arg(QString::number(sizeMb, 'f', 2), QString::fromStdString(manifest.modelFile));
     lines << QString::fromUtf8("Runtime/格式: %1 / %2 (opset %3)")
@@ -458,19 +475,35 @@ void ModelConfigDialog::runValidation() {
                                               : QString::fromUtf8("已关闭混淆集限制"),
                       QString::number(cfg.minConfidence, 'f', 2));
 
-    if (backend->available()) {
+    validationBadge_->setText(QString::fromUtf8("正在后台校验权重并加载推理会话…"));
+    validationBadge_->setStyleSheet(QString::fromUtf8("color: #2563EB; font-weight: 600;"));
+    manifestDetailEdit_->setPlainText(lines.join("\n"));
+    verifyBtn_->setEnabled(false);
+    auto* watcher = new QFutureWatcher<std::pair<bool, std::string>>(this);
+    connect(watcher, &QFutureWatcher<std::pair<bool, std::string>>::finished, this,
+            [this, watcher, generation, lines, manifest]() mutable {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        if (generation != validationGeneration_) return;
+        verifyBtn_->setEnabled(true);
+        if (result.first) {
         validationBadge_->setText(
             QString::fromUtf8("校验并加载成功：%1 已就绪，可使用“深度模型校审 (Shift+F5)”")
                 .arg(QString::fromStdString(manifest.id)));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #15803D; font-weight: 600;"));
     } else {
         validationBadge_->setText(QString::fromUtf8("不可用（将安全回退规则模式）：%1")
-            .arg(QString::fromStdString(backend->unavailableReason())));
+            .arg(QString::fromStdString(result.second)));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #B45309; font-weight: 600;"));
         lines << QString();
-        lines << QString::fromUtf8("不可用原因：%1").arg(QString::fromStdString(backend->unavailableReason()));
+        lines << QString::fromUtf8("不可用原因：%1").arg(QString::fromStdString(result.second));
     }
     manifestDetailEdit_->setPlainText(lines.join("\n"));
+    });
+    watcher->setFuture(QtConcurrent::run([cfg]() {
+        auto backend = makeConfiguredModelBackend(cfg);
+        return std::make_pair(backend->available(), backend->unavailableReason());
+    }));
 }
 
 bool ModelConfigDialog::saveToFile(QString* errorOut) const {

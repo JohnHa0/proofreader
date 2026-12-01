@@ -30,29 +30,29 @@ ConfusionSet::ConfusionSet() {
         "戴带代待贷殆怠袋逮", "竞竟境镜敬静净径劲痉胫",
         "辨辩辫瓣遍便变", "燥躁噪澡藻造皂灶", "合和河何核盒禾荷涸",
         "妨防坊芳肪访仿纺放", "竣峻骏俊郡菌", "弛驰池迟持匙尺齿耻",
-        "搏博薄膊勃驳泊箔", "暄喧宣轩渲染炫眩", "瑕暇霞辖狭匣侠峡",
+        "搏博薄膊勃驳泊箔", "暄喧宣轩渲炫眩", "瑕暇霞辖狭匣侠峡",
         "诵颂讼送宋松耸怂", "详祥翔降享响想向", "倍备背辈碑悲杯狈焙",
         "梁粱良凉量粮晾谅辆", "蓬篷捧碰朋鹏膨", "壁璧避臂弊敝币必碧庇毖泌",
         "剑箭健建见件间渐践鉴键舰谏", "雀鹊确却缺榷", "新心辛薪欣馨芯忻锌",
         "清青轻情晴请倾氢卿顷", "生声升胜牲甥深身申伸审慎渗",
         "事是式势世市示视室士氏仕试饰拭誓逝嗜恃", "民名明鸣铭冥茗溟",
         "政正证症郑挣睁铮帧", "保报抱暴刨鲍爆豹堡褒", "进近尽劲禁晋浸烬觐",
-        "汇会绘诲晦秽惠慧卉", "检捡俭剑渐谏碱减鉴", "反映反应",
+        "汇会绘诲晦秽惠慧卉", "检捡俭剑渐谏碱减鉴", "映应",
         "筹畴踌稠绸酬愁仇", "厉励", "概慨溉钙", "犷旷框眶况矿",
-        "荟烩绘会", "青睐昧寐魅妹", "贸冒帽貌茂袤", "缅湎腼面棉绵",
+        "荟烩绘会", "睐赖", "昧寐魅妹", "贸冒帽貌茂袤", "缅湎腼面棉绵",
         "磐盘蟠判畔叛", "遵尊樽", "溯朔塑宿粟俗肃素速", "恣姿资咨滋籽紫字自",
-        "候侯喉猴瘊", "按安案暗岸黯", "纯醇淳蠢", "陷阱井颈景警憬",
+        "候侯喉猴瘊", "按安案暗岸黯", "纯醇淳蠢", "阱井颈景警憬",
         "灸炙久九酒韭咎旧救就舅", "笼拢聋珑咙龙隆垄", "厉历励利",
-        "釜斧抚辅府腐俯付负附赴副富赋缚腹覆", "委曲屈趋驱躯区岖",
-        "颖影映硬迎盈营蝇赢", "毋无勿巫诬屋吾梧吴", "统筹畴", "毕必毖庇碧壁",
+        "釜斧抚辅府腐俯付负附赴副富赋缚腹覆", "曲屈趋驱躯区岖",
+        "颖影映硬迎盈营蝇赢", "毋无勿巫诬屋吾梧吴", "筹畴", "毕必毖庇碧壁",
         "源园员圆缘原援", "奇其期欺戚漆凄栖崎骑棋旗祈企岂启起气弃汽契砌器",
         "轮伦沦抡论仑", "鸦雅哑亚讶押鸭芽涯衙", "砭贬扁遍编蝙鞭边",
         "缪谬谋眸牟绸稠愁", "截接捷竭洁结劫杰睫", "筹愁仇绸稠酬畴",
         "诡鬼轨癸晷跪柜贵桂", "铤挺艇廷庭亭停婷霆", "罄磬庆清轻倾请情",
         "督都睹赌覩毒读独牍犊", "察查差插叉茶", "纲刚钢岗港杠肛缸",
-        "销消霄宵逍硝削孝效校笑啸", "销账报账结账台账账号账户",
-        "法治法制", "报到报道", "考察考查", "权利权力", "启用起用", "沟通勾通",
-        "截至截止", "必须必需", "赋予付予予与誉预域育郁裕狱浴欲愈御寓遇喻"
+        "销消霄宵逍硝削孝效校笑啸", "账帐",
+        "治制", "到道", "察查", "利力", "启起", "沟勾",
+        "至止", "须需", "赋付", "予与誉预域育郁裕狱浴欲愈御寓遇喻"
     };
     for (const char* cl : kClusters) {
         addClusterUtf8(cl);
@@ -100,7 +100,8 @@ bool ConfusionSet::loadExtraFile(const std::string& path) {
                 if (unicode::countCodePoints(keyUtf8) != 1) continue;
                 const uint32_t srcCp = unicode::codePointAt(keyUtf8, 0);
                 if (it.value().isString()) {
-                    const unicode::TextIndex ti(it.value().toString().toStdString());
+                    const auto candidates = it.value().toString().toStdString();
+                    const unicode::TextIndex ti(candidates);
                     for (uint32_t k = 0; k < ti.size(); ++k) addDirectedPair(srcCp, ti.at(k));
                 } else if (it.value().isArray()) {
                     for (const QJsonValue& v : it.value().toArray()) {
@@ -188,7 +189,16 @@ std::vector<Issue> decodeCscWindowLogits(const EncodedSequence& encoded,
         for (size_t v = 0; v < vocabSize; ++v) {
             const double e = std::exp(static_cast<double>(row[v] - maxLogit));
             sumExp += e;
-            if (static_cast<int64_t>(v) != tok.id && tokenizer.isSingleHanTokenId(static_cast<int64_t>(v))) {
+        }
+        if (sumExp <= 0.0) continue;
+        const double origProb = std::exp(static_cast<double>(row[tok.id] - maxLogit)) / sumExp;
+        if (origProb >= cfg.maxOrigKeepProb) continue;
+
+        // Only candidates capable of passing the full-vocabulary probability
+        // threshold need UTF-8 decoding and confusion lookup.
+        const double minimumLogit = maxLogit + std::log(sumExp * cfg.minConfidence);
+        for (size_t v = 0; v < vocabSize; ++v) {
+            if (row[v] >= minimumLogit && static_cast<int64_t>(v) != tok.id && tokenizer.isSingleHanTokenId(static_cast<int64_t>(v))) {
                 if (row[v] > bestConfusableLogit) {
                     const std::string candStr = tokenizer.idToToken(static_cast<int64_t>(v));
                     const uint32_t candCp = unicode::codePointAt(candStr, 0);
@@ -199,11 +209,6 @@ std::vector<Issue> decodeCscWindowLogits(const EncodedSequence& encoded,
                 }
             }
         }
-        if (sumExp <= 0.0) continue;
-
-        const double origProb = std::exp(static_cast<double>(row[tok.id] - maxLogit)) / sumExp;
-        if (origProb >= cfg.maxOrigKeepProb) continue;
-
         int64_t chosenId = -1;
         double chosenProb = 0.0;
 
@@ -218,18 +223,12 @@ std::vector<Issue> decodeCscWindowLogits(const EncodedSequence& encoded,
 
         if (chosenId < 0 && bestId != tok.id && tokenizer.isSingleHanTokenId(bestId)) {
             const double topProb = std::exp(static_cast<double>(row[bestId] - maxLogit)) / sumExp;
-            const std::string topStr = tokenizer.idToToken(bestId);
-            const uint32_t topCp = unicode::codePointAt(topStr, 0);
-            const bool inConf = confusion.areConfusable(origCp, topCp);
             if (!cfg.requireConfusionSet) {
                 if (topProb >= cfg.minConfidence &&
                     topProb / std::max(origProb, 1e-9) >= cfg.minProbRatio) {
                     chosenId = bestId;
                     chosenProb = topProb;
                 }
-            } else if (!inConf && topProb >= cfg.ultraHighBypassProb && origProb < 5e-4) {
-                chosenId = bestId;
-                chosenProb = topProb;
             }
         }
 

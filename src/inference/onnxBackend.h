@@ -1,6 +1,6 @@
 #pragma once
 // OnnxCscBackend（v0.6.0 真实 CPU ONNX Runtime 推理实现）：
-//   - 支持轻量级中文纠错编码器模型：hfl/rbt3（~36MB INT8）、albert-tiny-chinese（~5MB INT8）、macbert4csc（INT8）
+//   - 支持 RBT3、ALBERT Tiny 与 MacBERT4CSC 模型包；体积和性能以实际权重为准
 //   - 内置纯 C++ WordPiece 分词器 + 公文音形混淆集防误报解码器 + 句子分窗去重
 //   - 同时支持 direct_csc（单遍直出纠错）与 mlm_mask_verify（低概率疑点掩码验证）双模式
 //   - 完全离线；未编译 ORT 或模型校验失败时诚实返回原因并自动回退规则引擎。
@@ -32,8 +32,8 @@ public:
     std::string backendName() const override { return "onnx"; }
     std::string modelId() const override { return manifest_.id.empty() ? "onnx" : manifest_.id; }
     std::string modelVersion() const override { return manifest_.version; }
-    bool available() const override { return available_; }
-    std::string unavailableReason() const override { return unavailableReason_; }
+    bool available() const override { return available_ && runtimeError_.empty(); }
+    std::string unavailableReason() const override { return runtimeError_.empty() ? unavailableReason_ : runtimeError_; }
 
     std::vector<Issue> suggest(const TextBlock& block) const override;
 
@@ -61,6 +61,7 @@ private:
     inference::ConfusionSet confusion_;
     bool available_ = false;
     std::string unavailableReason_;
+    mutable std::string runtimeError_;
 };
 
 }  // namespace proofreader
