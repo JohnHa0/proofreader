@@ -17,9 +17,22 @@
 
 namespace proofreader {
 
+std::string resolveContextModelPack(const ModelRuntimeConfig& config) {
+    if (!config.contextReviewEnabled) return {};
+    if (!config.contextPackDir.empty()) return config.contextPackDir;
+    QFile file(QDir(QString::fromStdString(config.modelPackDir)).filePath("manifest.json"));
+    ModelManifest manifest;
+    std::string error;
+    if (!file.open(QIODevice::ReadOnly) || !loadModelManifest(file.readAll().toStdString(), manifest, error) || manifest.contextPack.empty()) return {};
+    QDir directory(QString::fromStdString(config.modelPackDir));
+    directory.cdUp();
+    return directory.filePath(QString::fromStdString(manifest.contextPack)).toStdString();
+}
+
 std::string modelResourceFingerprint(const ModelRuntimeConfig& config) {
     QJsonArray signature{config.enabled, static_cast<int>(config.activeBackend), config.threads, config.minConfidence,
         config.requireConfusionSet, config.suspectOnly, QString::fromStdString(config.inferenceStrategy),
+        config.contextReviewEnabled, QString::fromStdString(config.contextPackDir),
         QString::fromStdString(config.ortLibraryPath), QString::fromStdString(config.modelPackDir)};
     const QDir directory(QString::fromStdString(config.modelPackDir));
     if (!config.modelPackDir.empty()) for (const auto& entry : directory.entryInfoList(QDir::Files, QDir::Name)) {
@@ -95,6 +108,8 @@ ModelRuntimeConfig ModelRuntimeConfig::loadFromFile(const std::string& jsonPath)
     if (cfg.minConfidence < 0.50) cfg.minConfidence = 0.50;
     if (cfg.minConfidence > 0.99) cfg.minConfidence = 0.99;
     cfg.suspectOnly = o.value("suspect_only").toBool(false);
+    cfg.contextReviewEnabled = o.value("context_review_enabled").toBool(true);
+    cfg.contextPackDir = o.value("context_pack_path").toString().trimmed().toStdString();
     cfg.requireConfusionSet = o.value(QStringLiteral("require_confusion_set")).toBool(true);
     cfg.inferenceStrategy = o.value(QStringLiteral("inference_strategy"))
                                 .toString(QStringLiteral("auto"))
@@ -141,6 +156,8 @@ bool ModelRuntimeConfig::saveToFile(const std::string& jsonPath, std::string* er
     o.insert(QStringLiteral("threads"), threads);
     o.insert(QStringLiteral("min_confidence"), minConfidence);
     o.insert("suspect_only", suspectOnly);
+    o.insert("context_review_enabled", contextReviewEnabled);
+    o.insert("context_pack_path", QString::fromStdString(contextPackDir));
     o.insert(QStringLiteral("require_confusion_set"), requireConfusionSet);
     o.insert(QStringLiteral("inference_strategy"), QString::fromStdString(inferenceStrategy));
 
@@ -194,15 +211,16 @@ std::vector<DiscoveredModelPack> discoverLocalModelPacks() {
         if (!onnxFi.exists() || !QFileInfo::exists(QDir(candDir).filePath("vocab.txt"))) return;
         sizeMb = onnxFi.size() / (1024.0 * 1024.0);
         const QString kind = manifest.normalization == "mlm_mask_verify" ? "预训练·掩码复核" : "CSC·单遍纠错";
-        const auto label = QString("%1 (%2 MiB, %3)").arg(id).arg(sizeMb, 0, 'f', 1).arg(kind);
+        const auto label = QString("%1 (%2 MiB, %3%4)").arg(id).arg(sizeMb, 0, 'f', 1).arg(kind)
+            .arg(manifest.releaseStatus == "experimental" ? "·实验模型" : "");
         found.push_back({id.toStdString(), canon, label.toStdString(), manifest.normalization});
     };
 
     static const char* kPreferredNames[] = {
+        "albert-tiny-csc-int8",
+        "rbt3-csc-int8",
         "rbt3-csc-distilled-int8",
         "albert-tiny-csc-distilled-int8",
-        "rbt3-csc-int8",
-        "albert-tiny-csc-int8",
         "macbert4csc-int8",
         "csc-default"
     };

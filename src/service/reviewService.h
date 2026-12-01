@@ -23,6 +23,8 @@ namespace proofreader {
 struct ModelSession {
     std::string fingerprint;
     std::unique_ptr<ICscBackend> backend;
+    std::string contextFingerprint;
+    std::unique_ptr<ICscBackend> contextBackend;
 };
 
 // 校审产物（可跨线程按值传递，全为可拷贝类型）。

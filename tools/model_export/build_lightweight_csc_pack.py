@@ -153,6 +153,8 @@ def build(args):
     directory, revision = resolve_checkpoint(source, args.revision, args.local_files_only)
     tokenizer = AutoTokenizer.from_pretrained(str(directory), local_files_only=True)
     model = load_model(directory)
+    inherited = directory / "training-provenance.json"
+    base_training = json.loads(inherited.read_text(encoding="utf-8")) if inherited.exists() else None
     teacher_revision = None
     if args.finetune_steps:
         pairs = load_pairs(args.train_file)
@@ -200,20 +202,27 @@ def build(args):
     manifest = dict(id=output.name, version="1.1.0", runtime="onnx", format="onnx", model_file="model.onnx",
         opset=14, max_tokens=args.max_length, input_names=[i.name for i in sessions[1].get_inputs()],
         output_names=["logits"], tokenizer_type="bert_wordpiece", normalization=strategy, source_model=source,
-        sha256=sha256_file(output / "model.onnx"), vocab_sha256=sha256_file(output / "vocab.txt"))
+        sha256=sha256_file(output / "model.onnx"), vocab_sha256=sha256_file(output / "vocab.txt"),
+        release_status="reference" if args.preset == "macbert4csc" and not args.finetune_steps else "experimental")
+    if strategy == "direct_csc" and args.preset != "macbert4csc":
+        manifest["context_pack"] = args.context_pack
     provenance = dict(source_model=source, revision=revision, teacher=args.teacher, teacher_revision=teacher_revision,
         train_sha256=sha256_file(args.train_file) if args.train_file else None,
         validation_sha256=sha256_file(args.validation_file) if args.validation_file else None,
         steps=args.finetune_steps, seed=args.seed, batch_size=args.batch_size, max_length=args.max_length,
         learning_rate=args.learning_rate, keep_weight=args.keep_weight, distill_weight=args.distill_weight,
+        training_recipe="weighted-csc-ce+gold-agreeing-teacher-kl-v2",
         confusion_sha256=confusion_sha, builder_sha256=builder_sha256,
         transformers=transformers.__version__,
         quantization="ORT dynamic QUInt8", torch=torch.__version__, onnx=onnx.__version__, ort=ort.__version__,
         export_argmax_agreement=float(np.mean(agreements)), export_sample_count=len(agreements),
         model_bytes=(output / "model.onnx").stat().st_size,
-        qualification="experimental; export checks do not establish proofreading accuracy")
+        base_training=base_training,
+        qualification="export checks do not establish proofreading accuracy")
     for name, value in [("manifest.json", manifest), ("provenance.json", provenance)]:
         (output / name).write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.save_checkpoint:
+        (Path(args.save_checkpoint) / "training-provenance.json").write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if (directory / "README.md").exists():
         (output / "UPSTREAM_MODEL_CARD.md").write_bytes((directory / "README.md").read_bytes())
     for license_file in directory.glob("LICENSE*"):
@@ -233,6 +242,7 @@ def main():
     for name in ["checkpoint", "outdir", "endpoint", "train-file", "validation-file", "teacher", "save-checkpoint"]:
         p.add_argument("--" + name)
     p.add_argument("--revision", default="main")
+    p.add_argument("--context-pack", default="albert-tiny-context-int8", help="Sibling general MLM pack used to rank expression candidates")
     p.add_argument("--teacher-revision", default="main")
     p.add_argument("--finetune-steps", type=int, default=0)
     p.add_argument("--batch-size", type=int, default=24)

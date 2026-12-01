@@ -232,6 +232,8 @@ void ReviewWorker::run() {
         docType = cfg.docType;
     const auto issues = engine.check(snap.blocks, docType, result.partHint, obs);
     result.issues = issues;
+    const auto protection = inference::modelProtectionDictionary(termDict, userWords);
+    inference::protectExpressionIssues(snap.blocks, result.issues, protection);
 
     if (cancelled_()) {
         result.cancelled = true;
@@ -266,6 +268,26 @@ void ReviewWorker::run() {
             result.modelId = backend->modelId();
             result.modelVersion = backend->modelVersion();
 
+            const auto contextPath = resolveContextModelPack(mcfg);
+            const bool hasExpressions = std::any_of(result.issues.begin(), result.issues.end(), [](const auto& issue) {
+                return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
+            });
+            if (hasExpressions && !contextPath.empty()) {
+                auto contextConfig = mcfg;
+                contextConfig.modelPackDir = contextPath;
+                const auto contextKey = modelResourceFingerprint(contextConfig);
+                if (!session->contextBackend || session->contextFingerprint != contextKey || !session->contextBackend->available()) {
+                    session->contextBackend = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
+                    session->contextFingerprint = contextKey;
+                }
+                auto& context = *session->contextBackend;
+                if (context.available()) {
+                    emit progress(71, "用词与句式上下文复核中");
+                    inference::refineExpressionIssues(context, snap.blocks, result.issues, cache_.get(), contextKey, [this]() { return cancelled_(); });
+                }
+                if (!context.available()) result.warnings.push_back("上下文表达模型不可用，表达规则仍生效：" + context.unavailableReason());
+            }
+
             std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
             std::unordered_map<std::string, size_t> blockOrder;
             for (size_t bi = 0; bi < snap.blocks.size(); ++bi) {
@@ -286,7 +308,6 @@ void ReviewWorker::run() {
             };
 
             const auto selectedBlocks = inference::modelBlockSelection(snap.blocks, result.issues, mcfg.suspectOnly);
-            const auto protection = inference::modelProtectionDictionary(termDict, userWords);
             if (mcfg.suspectOnly) result.warnings.push_back("模型仅复核规则疑点及相邻段落；未覆盖其他段落，可能漏检。规则仍检查全文。");
             const size_t nBlocks = snap.blocks.size();
             for (size_t bi = 0; bi < nBlocks; ++bi) {

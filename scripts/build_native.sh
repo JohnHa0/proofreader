@@ -10,7 +10,7 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BUILD_TYPE="Release"
 WITH_GUI="ON"
-WITH_ONNX="OFF"
+WITH_ONNX="ON"
 WITH_HUNSPELL="ON"
 WITH_TESTS="ON"
 BUILD_DIR=""
@@ -23,7 +23,7 @@ build_native.sh — proofreader 当前 Linux 主机原生构建（统一入口�
 选项:
   --release | --debug             构建类型（默认 release）
   --with-gui | --without-gui      是否构建 GUI（默认 with）
-  --with-onnx | --without-onnx    是否启用 ONNX Runtime（默认 without；需 ORT 已安装，否则报错）
+  --with-onnx | --without-onnx    是否启用 ONNX Runtime（默认 with；需要匹配的 ORT 开发库）
   --with-hunspell | --without-hunspell  是否启用 Hunspell 英文拼写（默认 with）
   --with-tests | --without-tests  是否构建 CTest 测试（默认 with）
   --build-dir <dir>               构建目录（默认 build/<config>）

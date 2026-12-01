@@ -23,6 +23,8 @@ struct ModelManifest {
     std::string sha256;              // 模型文件 SHA256（hex 小写）
     std::string vocabSha256;         // 可选；新模型包同时校验词表，兼容旧包
     std::string sourceModel;         // 上游模型或训练检查点
+    std::string releaseStatus;       // experimental / reference / validated（可选）
+    std::string contextPack;         // optional sibling language-model pack for expression ranking
     std::string modelFile = "model.onnx";  // 包内模型文件名（默认 model.onnx）
 };
 

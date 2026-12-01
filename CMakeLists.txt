@@ -85,6 +85,14 @@ string(REPLACE "\n" "\\n" PROOF_BUILTIN_TERMS_JSON "${PROOF_BUILTIN_TERMS_JSON}"
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/generated/builtinTerminologyJson.inc
 "namespace proofreader::rules {\nconst char kBuiltInTerminologyJson[] = \"${PROOF_BUILTIN_TERMS_JSON}\";\n}\n")
 
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/expression_patterns.json PROOF_EXPRESSION_JSON)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/expression_patterns.json"
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/rules/builtin_rules.json"
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/terminology.json")
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/rules/expressionJson.inc.in
+               ${CMAKE_CURRENT_BINARY_DIR}/generated/expressionJson.inc @ONLY)
+
 add_library(proofreader-core STATIC
   src/common/unicode.cpp
   src/common/config.cpp
@@ -115,6 +123,7 @@ add_library(proofreader-core STATIC
   src/rules/r12NameConsistency.cpp
   src/rules/r13ChineseTypo.cpp
   src/rules/r14OfficialCompactRules.cpp
+  src/rules/r19Expression.cpp
   src/consistency/consistency.cpp
   src/rules/termDictionary.cpp
   src/rules/r09Terminology.cpp

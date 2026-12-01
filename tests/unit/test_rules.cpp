@@ -77,6 +77,47 @@ bool hasSubstr(const std::string& hay, const std::string& needle)
 class TestRules : public QObject {
     Q_OBJECT
 private slots:
+    void expressionFamiliesAndLiteralSpans() {
+        R19Expression detector;
+        struct Case { const char* text; const char* original; const char* suggestion; FixKind kind; };
+        const std::vector<Case> cases{
+            {"🚀应当增强工作效率。", "增强", "提高", FixKind::Replace},
+            {"请认@真落实工作。", "@", "", FixKind::Delete},
+            {"不断加强干部的管理水平。", "加强", "提高", FixKind::Replace},
+            {"大家要发挥优良传统。", "发挥", "发扬", FixKind::Replace},
+            {"充分发扬团队作用。", "发扬", "发挥", FixKind::Replace},
+            {"要改善基层的工作方法。", "改善", "改进", FixKind::Replace},
+            {"明天召开项目启动仪式。", "召开", "举行", FixKind::Replace},
+            {"虽然条件艰苦，所以大家没有放弃。", "所以", "但是", FixKind::Replace},
+            {"只有坚持改革，就能取得进步。", "就", "才", FixKind::Replace},
+            {"不仅提高效率，而是降低成本。", "而是", "而且", FixKind::Replace},
+            {"本着公开透明为原则。", "本着", "以", FixKind::Replace},
+            {"互相彼此沟通。", "彼此", "", FixKind::Delete},
+            {"目的是为了改善生活。", "为了", "", FixKind::Delete},
+            {"通过持续努力，使工作有序推进。", "通过持续努力，使", "", FixKind::ReviewOnly}
+        };
+        for (const auto& example : cases) {
+            const auto block = makeBlock("p", example.text);
+            const auto issues = detector.check(block, {block});
+            QVERIFY2(!issues.empty(), example.text);
+            QCOMPARE(issues[0].original, std::string(example.original));
+            QCOMPARE(issues[0].suggestion, std::string(example.suggestion));
+            QCOMPARE(issues[0].fixKind, example.kind);
+            QCOMPARE(unicode::sliceCp(block.textUtf8, issues[0].anchor.span.startCp, issues[0].anchor.span.endCp), issues[0].original);
+            QVERIFY(!issues[0].safeToOfferApply);
+        }
+        for (const auto* text : {"提高工作效率。", "增强责任意识。", "发扬优良传统。", "发挥团队作用。",
+                "召开专项工作会议。", "举行项目启动仪式。", "履行法定职责。", "执行处罚决定。",
+                "虽然条件艰苦，但是大家没有放弃。", "因为下雨，所以比赛取消了。", "只有三个人，就完成了任务。",
+                "只有这样，才能取得进步。", "不仅提高效率，而且降低成本。", "通过持续努力，我们取得了进步。"}) {
+            const auto block = makeBlock("p", text);
+            QVERIFY2(detector.check(block, {block}).empty(), text);
+        }
+        // The existing concrete wording fix takes precedence over a generic template.
+        const auto old = makeBlock("p", "本着以人为本为原则。");
+        QVERIFY(runRule({old}, "LANG.EXPRESSION").empty());
+        QVERIFY(!runRule({old}, "OFFICIAL.WORDING").empty());
+    }
     void documentRulesPreserveAnchors() {
         const auto blocks = std::vector<TextBlock>{
             makeBlock("p1", "一、工作安排"), makeBlock("p2", "三、工作安排"),
@@ -136,8 +177,8 @@ private slots:
     }
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
-        // v1.4.0 内置规则包共 18 条（R01–R18）
-        QCOMPARE(pack.rules.size(), static_cast<size_t>(18));
+        // v1.5.0 内置规则包共 19 条（R01–R19）
+        QCOMPARE(pack.rules.size(), static_cast<size_t>(19));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         int safeCount = 0;
         for (const auto& r : pack.rules) {
@@ -468,7 +509,7 @@ private slots:
             QJsonDocument::fromJson(builtInRulesJson()).object();
         QVERIFY(root.contains("package_version"));
         const auto rules = root["rules"].toArray();
-        QCOMPARE(rules.size(), 18);
+        QCOMPARE(rules.size(), 19);
         static const char* kRequired[] = {"rule_id", "version", "category",
                                           "severity", "document_types", "scope",
                                           "detector", "source_type", "enabled"};

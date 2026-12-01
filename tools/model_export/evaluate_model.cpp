@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
         {"limit", "Maximum examples; 0 means all", "count", "0"},
         {"confidence", "Full-vocabulary probability threshold", "value", "0.85"},
         {"threads", "CPU threads", "count", "2"},
+        {"no-confusion", "Ablation only: disable confusion-set filtering"},
         {"strategy", "auto/direct_csc/mlm_mask_verify", "name", "auto"}});
     parser.process(app);
     QFile input(parser.value("data"));
@@ -36,12 +37,14 @@ int main(int argc, char** argv) {
     OnnxRuntimeOptions options;
     options.threads = parser.value("threads").toInt();
     options.minConfidence = parser.value("confidence").toDouble();
+    options.requireConfusionSet = !parser.isSet("no-confusion");
     options.inferenceStrategy = parser.value("strategy").toStdString();
     QElapsedTimer timer; timer.start();
     OnnxCscBackend backend(parser.value("pack").toStdString(), options);
     const double loadMs = timer.nsecsElapsed() / 1e6;
     if (!backend.available()) { std::fprintf(stderr, "%s\n", backend.unavailableReason().c_str()); return 2; }
-    int expected = 0, predicted = 0, correct = 0, clean = 0, cleanFalse = 0, examples = 0;
+    int expected = 0, predicted = 0, correct = 0, clean = 0, cleanFalse = 0, cleanEdits = 0, examples = 0;
+    uint64_t cleanCharacters = 0;
     std::vector<double> durations;
     QJsonArray details;
     const int limit = parser.value("limit").toInt();
@@ -61,7 +64,10 @@ int main(int argc, char** argv) {
         durations.push_back(timer.nsecsElapsed() / 1e6);
         if (!backend.available()) { std::fprintf(stderr, "%s\n", backend.unavailableReason().c_str()); return 2; }
         expected += static_cast<int>(truth.size()); predicted += static_cast<int>(issues.size());
-        if (truth.empty()) { ++clean; if (!issues.empty()) ++cleanFalse; }
+        if (truth.empty()) {
+            ++clean; cleanCharacters += sourceIndex.size(); cleanEdits += static_cast<int>(issues.size());
+            if (!issues.empty()) ++cleanFalse;
+        }
         QJsonArray edits;
         for (const auto& issue : issues) {
             const auto found = truth.find(issue.anchor.span.startCp);
@@ -82,9 +88,12 @@ int main(int argc, char** argv) {
         {"model_sha256", QString::fromStdString(backend.manifest().sha256)},
         {"strategy", QString::fromStdString(backend.manifest().normalization)},
         {"confidence", options.minConfidence}, {"threads", options.threads}, {"examples", examples},
+        {"confusion_required", options.requireConfusionSet},
         {"expected_edits", expected}, {"predicted_edits", predicted}, {"correct_edits", correct},
         {"precision", predicted ? double(correct) / predicted : 0}, {"recall", expected ? double(correct) / expected : 0},
         {"clean_examples", clean}, {"clean_false_positives", cleanFalse}, {"session_load_ms", loadMs},
+        {"clean_characters", static_cast<double>(cleanCharacters)}, {"clean_false_positive_edits", cleanEdits},
+        {"false_edits_per_10000_clean_characters", cleanCharacters ? 10000.0 * cleanEdits / cleanCharacters : 0.0},
         {"sentence_p50_ms", durations[durations.size() / 2]},
         {"sentence_p95_ms", durations[std::min(durations.size() - 1, size_t(durations.size() * 0.95))]},
         {"peak_rss_kib", static_cast<double>(usage.ru_maxrss)}, {"details", details}};

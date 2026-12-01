@@ -423,7 +423,7 @@ void TestExport::ruleToApplyE2E() {
 
     // 真实规则包：PUNCT.DUPLICATE 已开启 autofix_safe（package 1.4.0）。
     const rules::RulePack pack = rules::loadRulePack(rulesJson);
-    QCOMPARE(pack.packageVersion, std::string("1.4.0"));
+    QCOMPARE(pack.packageVersion, std::string("1.5.0"));
     bool dupRuleSafe = false;
     for (const auto& r : pack.rules)
         if (r.ruleId == "PUNCT.DUPLICATE") dupRuleSafe = r.autofixSafe;

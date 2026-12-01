@@ -32,6 +32,8 @@ struct ModelRuntimeConfig {
     int threads = 2;                   // CPU 推理线程数 1..16
     double minConfidence = 0.85;       // 候选字置信度阈值 0.50..0.99
     bool suspectOnly = false; // opt-in: rule suspects and their neighboring paragraphs
+    bool contextReviewEnabled = true;
+    std::string contextPackDir;        // empty = use the companion named by the CSC pack
     bool requireConfusionSet = true;   // 启用公文音形混淆集防误报约束
     std::string inferenceStrategy = "auto";  // "auto" | "direct_csc" | "mlm_mask_verify"
     std::vector<ModelExtensionSlot> extensionSlots;
@@ -55,6 +57,7 @@ std::vector<DiscoveredModelPack> discoverLocalModelPacks();
 ModelRuntimeConfig resolveActiveModelConfig(const std::string& userConfigPath);
 
 std::string modelResourceFingerprint(const ModelRuntimeConfig& config);
+std::string resolveContextModelPack(const ModelRuntimeConfig& config);
 
 std::string backendKindToId(ModelBackendKind k);
 ModelBackendKind backendKindFromId(const std::string& id);

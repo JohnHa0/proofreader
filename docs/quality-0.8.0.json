@@ -1,0 +1,252 @@
+{
+  "schema": "proofreader-quality-v1",
+  "dataset": "official-proofreading-seed-v1",
+  "provenance": "Hand-authored synthetic regression labels; not a real-world accuracy benchmark. Add independently reviewed anonymized cases for product quality claims.",
+  "cases": 55,
+  "dataset_sha256": "4c45c1d56266bd413bff5c88b7ec30a9934f23a5ff2a95bff625bf44f268524b",
+  "software_versions": [
+    "0.8.0"
+  ],
+  "rule_pack_versions": [
+    "1.5.0"
+  ],
+  "input_hashes": {
+    "duplicate": "9173f8a9e00e8f754170d6e7a3157dac2294883bf8a5bab75da1d9e34cb9abf1",
+    "ellipsis-protected": "8fc8a74812c3512c43b312be5794c48493e677c075dad5c4b68f8901d7f484b9",
+    "function-repeat": "f367dccc27a703a2ac7a6d30ecd921c34d13629ac788d49957a5460f4c199f0b",
+    "legitimate-repeat": "a0dbad866b49667a4e377a6dc7e55944fdb6ff5e66c9ed074ebfae0ac04003c5",
+    "space": "88444868b46dfeda0b5d5aa10f1e40a36741fc2335293f73e705fc0d1deaba3f",
+    "english-space": "35672a189a5e42572c9eab24d07ea66dff2b5ecb300c1f1a83b4ae8fb78f84bf",
+    "leap-invalid": "22c9c327e5cc8079910e88731652526aeb0f3865664ea3ff4e4727ac49fe886f",
+    "leap-valid": "f52cb1bb74f76b7f748c347c2dc1b93fd970a0d2ce3a173d45979b21f36b5181",
+    "heading-gap": "4c33574768fe2a46e71e0a54851fb0687ad8af6ef27d5a65307fac14299f8d7b",
+    "heading-clean": "8dfa594f8cd1a2c37851c92cb9be2cba12b523bbb9aa4824f49d88baf3601d60",
+    "missing-attachment": "7bcb588c9832364245994fa7be5212fa9940b3f640e03eb36661aefe66eeea0e",
+    "attachment-present": "4aaf07f04469c35be17b72e7d48271527d99e01f720fbf7feb999298be5ee40a",
+    "numeric-decimal": "1ec13508e9243fa367092dbec6c4569f67d38cd8e907ba699705c647391581e5",
+    "numeric-equivalent": "927c681b797ee341e93d337775938d903db7d50f5aabcf6aa40ff352d0853fc9",
+    "numeric-period": "cb0c62553ebca0bfa73d413a2a41f8bb390513bd51c083e88c93d79edb4ab188",
+    "typo": "6291b78d834926e652b0d153e3983dec9f5b5f7bac4ef4725b0d7f4f1f2f3ed0",
+    "missing-char": "ef320241c549eef6adb36381b8dbf149a739091ae582d4a2281afce4660e1ac9",
+    "idiom": "1e7e6ac033e36378837b36f1a5dfcc47fb92ae6229a0ddffae8439df3ab886e7",
+    "chinese-boundary": "06640df6b82e48c592a414cc463b668784dc3ef7cf08a0fdd680e00a124ce949",
+    "docno": "d8ca65493eb91de0ab9da108b4f55de0cae3715ffde13a451b6d54142fd7732b",
+    "docno-clean": "636df9a673fd68246af7b4726b8eaed1fd03cc331f38a78f416d0cfd5249b37a",
+    "percent": "0339aab40eaf6662181c2d465a1828e42309365f4fef2bd27d64ce6b621fa2af",
+    "percent-clean": "0e5fcbbb47ad7416886d3fb329ebe2c2846d18085b27299fa5198aa1263c239d",
+    "punctuation-normalize": "be8171284177bbe23177c0dadc6ed4969c9e0e957bb40ee8e80fbb08ac496ba2",
+    "punctuation-clean": "eba2ad866e4b352a9cd1c4779400c5578d5f584c356f1f8653b5911b490c301f",
+    "official-phrase": "e4a65d8e1d85ba6952ae63bf59b504e4007e0a4a2526ac1bda50acacae7c3d38",
+    "official-clean": "ca49799eb7a753d2281643707f4db30779975606c0089a18f3e6ad797fe5bfb6",
+    "unit-case": "f6dda957df9ac3f83a7b2c956d45c6c38e1ae67154bbbe52f5cd9ab77cae5be1",
+    "unit-clean": "c2fa12cce332b3afb5c6b1631e147bbbc1dbcba682d233daa6e7604bd199e5ea",
+    "url-protected": "d7e5ba79f19a4f15cdfbbccc29ec1fbea3da5674ab8528779d6726a66fa04275",
+    "paired-extra-close": "cebd60fb188d8a3ed58b7cc03865faeb89b0055f3a8d58b570ca4245db92d42f",
+    "paired-balanced": "9276b5fc0f8c5e5e28a28fce02d07337d1d30cc2df6f8f155215ae4dc8902810",
+    "term-canonical-first": "c92f0a58e18cc72fccb1d7073f5811f669fecba1f7deabac6a9c585805346215",
+    "term-abbreviation-alone": "ded98561ae15282a8c4ed78b077af8bbef6d97f6eb5102f8ca4972708df1ad72",
+    "structure-incomplete": "74a9a357bdca6053627153f44d7f157680c896f73ffa8c4c68a4fa285f5b2d61",
+    "structure-complete": "1a5994c909137d645e0f8759ca4e9d81e0c3cc629d0cbfb7d7b87910f4a96277",
+    "name-prefix": "899bdf579d988ad924d2fc6303aea648467c7bb64514e6ca635972f9161c6712",
+    "name-unrelated": "8c0f9a2f764c3c165acdc41423cc80a29d8b08edd25c2eb5d5f76e390409bd8e",
+    "expression-efficiency": "6f5c9720ecc10799d55f849805d51a2fc9c514a0e84c4b435be6940247177721",
+    "expression-level": "8852f02b3b199a5866795835675948c9a2f5d583b74ed1a74218f8b5b6be6e88",
+    "expression-tradition": "71993f48ab5d1ade74d8284a4a945b13f326b0638f00a2cc39f3f48c2865dd67",
+    "expression-ceremony": "a20fbd09346a3e17e0efad682f2e9d0d3d6b8f26719be7edf571f471d2a604aa",
+    "expression-connective": "fc7bd199dfc991d0c791d0122485ae3e381d469c82ad073a25cbf305c6d36b9e",
+    "expression-condition": "9e536e374957b9f9a84162982e838279278546bb63391ba1e4085ec9d91ec980",
+    "expression-principle": "149001b26ef336fdb0e99ff5be7eaf44f0947ca5c1e2b6197e58322ad03b4527",
+    "expression-redundancy": "df7a3f15c72e1a8c605fd0bd49ef62721a1f6d4414a16df3d84ba6b8d40aca17",
+    "expression-subject": "3e3099ce72dc8a9846b2e235f7738726a7f86737a3bfbcfd3631a5913b06d5f6",
+    "expression-negative-0": "bb3e0848949095cb198c7bcbed8418e829a25dabb51b0176c898ab68a87d0f5d",
+    "expression-negative-1": "10112b26ee0aa64ce94a65058821f8ec316b9cd8d8889843e2476c44c296743a",
+    "expression-negative-2": "57af3e5a203448513ea83070321e392971a65ed543db25b6874c273b157033dc",
+    "expression-negative-3": "51f8bc6030aa3b9f5670733516aa1dfa0fdc2410fe402c0defe30cb2a62dc75c",
+    "expression-negative-4": "cfffd08b2c96ecd5be598618675b5012437f725bad88eb4ce858cb04f55bf7a9",
+    "expression-negative-5": "7fa3d6c69c2036bb802774c8f3b7e75644eba9ae61cf428db396fc95f2a069c0",
+    "expression-negative-6": "54f3dccacec050511a681d1f5a3c198a668ab261a58e8e3ec7752b691ed15bb8",
+    "expression-inline-symbol": "d522d15f6a83cd135778233aaec10eeb8b87d74a78412c4ff4efdc94dcb708b3"
+  },
+  "overall": {
+    "tp": 29,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "by_rule": {
+    "ATTACH.REFERENCE": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "DATE.EXPRESSION": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "DOCNO.FORMAT": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "FORMAT.SPACE_WIDTH": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "HEAD.NUMBERING": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "LANG.EXPRESSION": {
+      "tp": 10,
+      "fp": 0,
+      "fn": 0,
+      "cases": 17,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "NAME.CONSISTENCY": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "NUM.RANGE_PERCENT": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "NUMERIC.UNIT_CONSISTENCY": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 3,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "OFFICIAL.WORDING": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "PUNCT.DUPLICATE": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "PUNCT.PAIRED": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "PUNCT.STANDARD": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "SPELL.CHINESE": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "cases": 4,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "SPELL.ENGLISH": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "cases": 1,
+      "precision": null,
+      "recall": null,
+      "f1": null
+    },
+    "STRUCT.OFFICIAL": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "TERM.PROPER_NAME": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "UNIT.SYMBOL_NORM": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "WORD.REPEATED": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "cases": 2,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    }
+  },
+  "failures": []
+}

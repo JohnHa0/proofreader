@@ -1,6 +1,6 @@
 {
   "package": "builtin",
-  "package_version": "1.4.0",
+  "package_version": "1.5.0",
   "rules": [
     {
       "rule_id": "PUNCT.DUPLICATE",
@@ -390,6 +390,28 @@
       "effective_from": "2026-11-26",
       "effective_to": null,
       "autofix_safe": true,
+      "enabled": true
+    },
+    {
+      "rule_id": "LANG.EXPRESSION",
+      "version": "1.0.0",
+      "category": "grammar",
+      "severity": "suggestion",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "expression",
+      "source_type": "product-rule",
+      "source_title": "用词搭配、关联词、句式杂糅、语义重复与主语结构检查",
+      "source_clause": "",
+      "effective_from": "2026-12-01",
+      "effective_to": null,
+      "autofix_safe": false,
       "enabled": true
     }
   ]

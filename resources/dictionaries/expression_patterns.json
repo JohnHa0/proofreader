@@ -1,0 +1,209 @@
+{
+  "version": "1.0.0",
+  "patterns": [
+    {
+      "id": "collocation.efficiency",
+      "pattern": "(增强)[^，。；！？\\n]{0,32}(?:工作|生产|办事|运行|服务)效率",
+      "replacement": "提高",
+      "explanation": "动宾搭配可斟酌：效率通常用“提高”",
+      "review_only": false
+    },
+    {
+      "id": "collocation.level",
+      "pattern": "(加强|扩大)[^，。；！？\\n]{0,32}(?:技术|服务|管理|业务|保障)水平",
+      "replacement": "提高",
+      "explanation": "动宾搭配可斟酌：“水平”通常与“提高”搭配",
+      "review_only": false
+    },
+    {
+      "id": "collocation.tradition",
+      "pattern": "(发挥)[^，。；！？\\n]{0,32}(?:优良|光荣|革命)传统",
+      "replacement": "发扬",
+      "explanation": "“传统”通常与“发扬”搭配",
+      "review_only": false
+    },
+    {
+      "id": "collocation.role",
+      "pattern": "(发扬)[^，。；！？\\n]{0,32}(?:作用|优势)(?=[，。；！？、]|$)",
+      "replacement": "发挥",
+      "explanation": "“作用、优势”通常与“发挥”搭配",
+      "review_only": false
+    },
+    {
+      "id": "collocation.method",
+      "pattern": "(改善)[^，。；！？\\n]{0,32}(?:工作方法|工作作风|教学方法)",
+      "replacement": "改进",
+      "explanation": "“方法、作风”通常与“改进”搭配",
+      "review_only": false
+    },
+    {
+      "id": "collocation.conditions",
+      "pattern": "(改进)[^，。；！？\\n]{0,32}(?:生活条件|办学条件|生产条件)",
+      "replacement": "改善",
+      "explanation": "“条件”通常与“改善”搭配",
+      "review_only": false
+    },
+    {
+      "id": "collocation.decision",
+      "pattern": "(履行)[^，。；！？\\n]{0,32}(?:处罚决定|行政命令|判决)(?=[，。；！？、]|$)",
+      "replacement": "执行",
+      "explanation": "请核对“履行职责”与“执行决定、命令”的区别",
+      "review_only": false
+    },
+    {
+      "id": "collocation.duties",
+      "pattern": "(执行)[^，。；！？\\n]{0,32}(?:岗位职责|法定职责)(?=[，。；！？、]|$)",
+      "replacement": "履行",
+      "explanation": "职责通常用“履行”，请结合语境确认",
+      "review_only": false
+    },
+    {
+      "id": "collocation.ceremony",
+      "pattern": "(召开)[^，。；！？\\n]{0,32}(?:签约仪式|开工仪式|启动仪式)",
+      "replacement": "举行",
+      "explanation": "仪式通常用“举行”，会议通常用“召开”",
+      "review_only": false
+    },
+    {
+      "id": "collocation.achievement",
+      "pattern": "(建立)[^，。；！？\\n]{0,32}(?:显著成绩|优异成绩|良好成绩)",
+      "replacement": "取得",
+      "explanation": "“成绩”通常与“取得”搭配",
+      "review_only": false
+    },
+    {
+      "id": "collocation.system",
+      "pattern": "(取得)[^，。；！？\\n]{0,32}(?:管理制度|工作机制)(?=[，。；！？、]|$)",
+      "replacement": "建立",
+      "explanation": "制度、机制通常用“建立”",
+      "review_only": false
+    },
+    {
+      "id": "collocation.difficulty",
+      "pattern": "(提高)[^，。；！？\\n]{0,32}(?:实际困难|重重困难)(?=[，。；！？、]|$)",
+      "replacement": "克服",
+      "explanation": "请核对“克服困难”等动宾搭配",
+      "review_only": false
+    },
+    {
+      "id": "connective.concession",
+      "pattern": "虽然[^，,。；！？\\n]{1,32}[，,](所以)",
+      "replacement": "但是",
+      "explanation": "让步关系通常用“虽然……但是……”，请核对后句关系",
+      "review_only": false
+    },
+    {
+      "id": "connective.despite",
+      "pattern": "尽管[^，,。；！？\\n]{1,32}[，,](因此)",
+      "replacement": "但是",
+      "explanation": "请核对让步关系与因果关系是否混用",
+      "review_only": false
+    },
+    {
+      "id": "connective.cause",
+      "pattern": "因为[^，,。；！？\\n]{1,32}[，,](但是)",
+      "replacement": "所以",
+      "explanation": "请结合语义核对因果与转折关联词",
+      "review_only": true
+    },
+    {
+      "id": "connective.only",
+      "pattern": "只有(?:这样|如此|坚持[^，,。；！？\\n]{1,24}|通过[^，,。；！？\\n]{1,24})[，,](就)",
+      "replacement": "才",
+      "explanation": "必要条件通常用“只有……才……”",
+      "review_only": false
+    },
+    {
+      "id": "connective.if",
+      "pattern": "只要[^，,。；！？\\n]{1,32}[，,](才)",
+      "replacement": "就",
+      "explanation": "充分条件通常用“只要……就……”",
+      "review_only": false
+    },
+    {
+      "id": "connective.progressive",
+      "pattern": "不仅[^，,。；！？\\n]{1,32}[，,](而是)",
+      "replacement": "而且",
+      "explanation": "递进关系通常用“不仅……而且……”",
+      "review_only": false
+    },
+    {
+      "id": "connective.alternative",
+      "pattern": "不是(?!只|仅|光)[^，,。；！？\\n]{1,32}[，,](而且)",
+      "replacement": "而是",
+      "explanation": "请核对并列递进与否定转折关系",
+      "review_only": true
+    },
+    {
+      "id": "blend.principle",
+      "pattern": "(本着)[^，。；！？\\n]{1,24}为原则",
+      "replacement": "以",
+      "explanation": "“本着……原则”与“以……为原则”可能杂糅",
+      "review_only": false
+    },
+    {
+      "id": "blend.center",
+      "pattern": "(围绕)[^，。；！？\\n]{1,24}为中心",
+      "replacement": "以",
+      "explanation": "“围绕……”与“以……为中心”可能杂糅",
+      "review_only": false
+    },
+    {
+      "id": "blend.start",
+      "pattern": "(从)[^，。；！？\\n]{1,24}为出发点",
+      "replacement": "以",
+      "explanation": "可核对“从……出发”或“以……为出发点”",
+      "review_only": false
+    },
+    {
+      "id": "redundancy.reason",
+      "pattern": "原因是(由于)",
+      "replacement": "",
+      "explanation": "“原因是……”与“由于……”可能重复",
+      "review_only": false
+    },
+    {
+      "id": "redundancy.purpose",
+      "pattern": "目的是(为了)",
+      "replacement": "",
+      "explanation": "“目的是……”与“为了……”可择一表达",
+      "review_only": false
+    },
+    {
+      "id": "redundancy.mutual",
+      "pattern": "互相(彼此)",
+      "replacement": "",
+      "explanation": "“互相”与“彼此”语义重复，可斟酌精简",
+      "review_only": false
+    },
+    {
+      "id": "redundancy.witness",
+      "pattern": "亲眼目睹(到)",
+      "replacement": "",
+      "explanation": "“目睹”已包含看到的意思，可斟酌精简",
+      "review_only": false
+    },
+    {
+      "id": "subject.through",
+      "pattern": "((?:通过|经过)[^，,。；！？\\n]{1,24}[，,]使(?:得)?)",
+      "replacement": "",
+      "explanation": "介词结构后可能缺少主语，请核对是否补主语或调整“使”字句",
+      "review_only": true
+    },
+    {
+      "id": "subject.because",
+      "pattern": "(由于[^，,。；！？\\n]{1,24}[，,]使(?:得)?)",
+      "replacement": "",
+      "explanation": "请核对因果结构是否造成主语缺失，结合上下文补充或调整句式",
+      "review_only": true
+    },
+    {
+      "id": "input.inline-symbol",
+      "pattern": "(?<=[\\x{4E00}-\\x{9FFF}])([@#^]{1,4})(?=[\\x{4E00}-\\x{9FFF}])",
+      "replacement": "",
+      "explanation": "汉字之间可能混入了输入字符，请结合标记、账号等实际用途核对",
+      "review_only": false,
+      "category": "typo"
+    }
+  ]
+}

@@ -22,6 +22,7 @@
 #include "gui/ruleSettingsDialog.h"
 #include "gui/batchReviewDialog.h"
 #include "gui/modelConfigDialog.h"
+#include "inference/onnxBackend.h"
 #include "document/documentReader.h"
 #include "export/exportCommon.h"
 using namespace proofreader;
@@ -29,6 +30,40 @@ using namespace proofreader;
 class TestGui : public QObject {
     Q_OBJECT
 private slots:
+    void expressionSuggestionCanBeAcceptedAndExported() {
+        QTemporaryDir temporary;
+        const auto source = temporary.path() + "/expression.txt";
+        QFile file(source); QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QString("应当增强工作效率。\n").toUtf8()); file.close();
+        const auto hash = exporter::fileSha256Hex(source.toStdString());
+        MainWindow window;
+        window.service().setUserModelConfigPath(temporary.path() + "/model.json");
+        QVERIFY(window.openDocument(source));
+        const bool realModel = OnnxCscBackend::isOnnxCompiledIn() && !qgetenv("PROOF_TEST_CONTEXT_MODEL_PACK_DIR").isEmpty();
+        QVERIFY(QMetaObject::invokeMethod(&window, realModel ? "onFullReview" : "onQuickReview"));
+        auto* tree = window.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+        QTreeWidgetItem* expression = nullptr;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i)
+            if (tree->topLevelItem(i)->text(2) == "增强") expression = tree->topLevelItem(i);
+        QVERIFY(expression);
+        QCOMPARE(window.acceptAllSafe(), 0);
+        QString error;
+        QVERIFY(window.exportReport(temporary.path() + "/report.json", error));
+        QFile report(temporary.path() + "/report.json"); QVERIFY(report.open(QIODevice::ReadOnly));
+        const auto data = report.readAll();
+        QVERIFY(data.contains("LANG.EXPRESSION"));
+        if (realModel) QVERIFY(data.contains("context=albert-tiny-context-int8"));
+        tree->setCurrentItem(expression);
+        QVERIFY(QMetaObject::invokeMethod(&window, "onAccept"));
+        int applied = 0;
+        const auto output = temporary.path() + "/revised.txt";
+        QVERIFY2(window.exportTxtCopy(output, &applied, &error), qPrintable(error));
+        QCOMPARE(applied, 1);
+        QFile revised(output); QVERIFY(revised.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(revised.readAll()).contains("应当提高工作效率。"));
+        QCOMPARE(exporter::fileSha256Hex(source.toStdString()), hash);
+    }
     void asynchronousOpenExportAndCancel() {
         QTemporaryDir temporary;
         const auto path = temporary.path() + "/draft.txt";
@@ -105,6 +140,17 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
             tree->setCurrentItem(tree->topLevelItem(0));
             window.grab().save(dir + "/review.png");
+            const auto pack = qgetenv("PROOF_TEST_MODEL_PACK_DIR");
+            if (!pack.isEmpty()) {
+                ModelConfigDialog modelDialog(tmp.path() + "/screenshot-model.json");
+                modelDialog.setModelPackDir(QString::fromUtf8(pack));
+                modelDialog.resize(1100, 860);
+                modelDialog.show();
+                auto* badge = modelDialog.findChild<QLabel*>("modelValidationBadge");
+                QTRY_VERIFY_WITH_TIMEOUT(badge->text().contains("加载成功"), 10000);
+                QVERIFY(modelDialog.minimumSizeHint().width() <= 1280);
+                QVERIFY(modelDialog.grab().save(dir + "/model-config.png"));
+            }
         }
     }
     void txtCopyPreservesSurroundingText_data() {
@@ -521,8 +567,8 @@ private slots:
         QVERIFY(QFile::exists(packPath));
 
         QVERIFY(dlg.resetToBuiltInPack());
-        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.4.0"));
-        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(18));
+        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.5.0"));
+        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(19));
     }
 
     void commercialDocxAutoCorrectWithoutAdvisoryPollution() {

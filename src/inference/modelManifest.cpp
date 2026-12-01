@@ -70,6 +70,8 @@ bool loadModelManifest(const std::string& jsonText, ModelManifest& out,
     out.sha256 = toLower(getString(o, "sha256"));
     out.vocabSha256 = toLower(getString(o, "vocab_sha256"));
     out.sourceModel = getString(o, "source_model");
+    out.releaseStatus = getString(o, "release_status");
+    out.contextPack = getString(o, "context_pack");
     const std::string mf = getString(o, "model_file");
     if (!mf.empty()) out.modelFile = mf;
     if (out.modelFile.empty()) out.modelFile = "model.onnx";

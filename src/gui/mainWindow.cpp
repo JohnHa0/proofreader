@@ -131,6 +131,7 @@ QString MainWindow::categoryLabel(const std::string& cat) {
     if (cat == "punctuation") return QString::fromUtf8("标点符号");
     if (cat == "word") return QString::fromUtf8("重复字词");
     if (cat == "typo") return QString::fromUtf8("字词与语病");
+    if (cat == "grammar") return QString::fromUtf8("用词与句式");
     if (cat == "format") return QString::fromUtf8("版式与文号");
     if (cat == "date") return QString::fromUtf8("日期表达");
     if (cat == "structure") return QString::fromUtf8("标题结构");
@@ -234,7 +235,7 @@ void MainWindow::buildUi() {
 
     actQuick_ = bar->addAction(QString::fromUtf8("开始校审 (F5)"));
     actQuick_->setShortcut(QKeySequence(Qt::Key_F5));
-    actQuick_->setToolTip(QString::fromUtf8("执行本地 18 类公文规则、错字漏字、文号规范、专名与一致性检查（F5）"));
+    actQuick_->setToolTip(QString::fromUtf8("执行本地 19 类公文规则、错字漏字、文号规范、专名与一致性检查（F5）"));
     actFull_ = bar->addAction(QString::fromUtf8("深度模型校审"));
     actFull_->setShortcut(QKeySequence(Qt::SHIFT + Qt::Key_F5));
     actFull_->setEnabled(false);
@@ -680,7 +681,7 @@ void MainWindow::renderWelcomeGuide() {
         "<li><b>双轨审校与自动更正</b>：按 <code>F5</code> 启动校审。针对错别字、漏字、标点、空格、文号、单位等<b>自动更正项</b>，点击<b>“接受更正”</b>或<b>“一键全部更正”</b>即可在窗口内<b>直接替换为洁净定稿文字</b>；针对缺落款、缺附件、疑难日期等<b>人工核阅项</b>，仅作安全提示，绝不误改原文。</li>"
         "<li><b>导出定稿与审阅单</b>：点击<b>“导出更正后文档”</b>生成干净修正版 <code>_校订.docx</code> / <code>_校订.txt</code>（原件只读不动），或<b>“导出审阅报告”</b>留存 HTML/JSON 记录。</li>"
         "</ol>"
-        "<h3 style='color: #0F172A; margin-bottom: 6px;'>内置 18 类精悍本地校审规则（无需大模型开箱即用）</h3>"
+        "<h3 style='color: #0F172A; margin-bottom: 6px;'>内置 19 类精悍本地校审规则（无需大模型开箱即用）</h3>"
         "<ul style='margin-top: 4px; padding-left: 20px; color: #334155;'>"
         "<li><b>字词错漏与公文语病（R03/R13/R17）</b>：100+ 同音形近错别字与成语、核心专名/四字格漏字、双重否定失当、句式杂糅（如“超过…以上”“本着…为原则”）、法治/法制、报到/报道、考察/考查等。</li>"
         "<li><b>公文文号、数值与单位规范（R04/R05/R14/R15/R18）</b>：发文字号自动换六角括号<code>〔〕</code>并去前导零与“第”字、百分数区间自动补齐<code>%</code>（<code>10~20%→10%～20%</code>）、概数去顿号、减少用倍语病提示、法定计量单位（<code>km/kg/kW/kWh</code>）与常见缩写（<code>GDP/CPI/IPv6/5G</code>）大小写归一、多余空格一键净除。</li>"
@@ -929,7 +930,7 @@ void MainWindow::updateModelStatus() {
         watcher->deleteLater();
         if (generation != modelProbeGeneration_) return;
         modelAvailable_ = status.available;
-        statusModel_->setText(status.available ? ("引擎：规则 + " + QString::fromStdString(status.id)) : "引擎：18类本地增强规则");
+        statusModel_->setText(status.available ? ("引擎：规则 + " + QString::fromStdString(status.id)) : "引擎：19类本地增强规则");
         actFull_->setToolTip(status.available ? ("执行规则与本地模型校审（Shift+F5） · " + QString::fromStdString(status.id)) :
             ("模型未就绪：" + QString::fromStdString(status.reason) + "；可在设置与词典中配置"));
         updateActions();
@@ -1919,7 +1920,7 @@ void MainWindow::onOpenModelConfig() {
         statusBar()->showMessage(
             modelAvailable_
                 ? QString::fromUtf8("模型包已配置就绪，可点击“深度模型校审”执行检查")
-                : QString::fromUtf8("模型配置已保存（当前使用 18 类本地增强规则引擎）"),
+                : QString::fromUtf8("模型配置已保存（当前使用 19 类本地增强规则引擎）"),
             4000);
     }
 }
@@ -2277,7 +2278,7 @@ void MainWindow::onShortcutHelp() {
             "<h3>常用快捷键</h3>"
             "<ul>"
             "<li><b>Ctrl + O</b>：打开 DOCX / TXT 文档（支持直接拖放文件）</li>"
-            "<li><b>F5</b>：开始校审（18 类内置规则引擎）</li>"
+            "<li><b>F5</b>：开始校审（19 类内置规则引擎）</li>"
             "<li><b>Alt + A</b>：接受当前更正 / 标记已核阅（默认自动跳至下一条）</li>"
             "<li><b>Ctrl + Shift + A</b>：一键全部自动更正</li>"
             "<li><b>Alt + I</b>：忽略当前问题</li>"
@@ -2297,7 +2298,7 @@ void MainWindow::onAbout() {
             "<p style='margin-top:0;color:#475569;'>版本：<b>v%2</b>（构建日期：%3 · 架构：%4）</p>"
             "<p>面向党政机关与政企办公场景的轻量级、商业化<b>纯离线公文智能校审工作台</b>。</p>"
             "<ul>"
-            "<li><b>18 类精悍内置规则引擎 + ONNX INT8 轻量中文纠错模型</b>：支持 hfl/rbt3（~36MB）与 albert-tiny-chinese（~5MB）本地离线推理，叠加同音/形近混淆集守卫，覆盖错别字、漏字、否定失当、句式杂糅、发文字号六角括号规范、百分数/概数/倍数规范、法定计量单位大小写及全文一致性检查，并预留 ELECTRA/KenLM/GGUF 扩展管理槽位。</li>"
+            "<li><b>19 类精悍内置规则引擎 + ONNX INT8 轻量中文纠错模型</b>：支持 hfl/rbt3（~36MB）与 albert-tiny-chinese（~5MB）本地离线推理，叠加同音/形近混淆集守卫，覆盖错别字、漏字、否定失当、句式杂糅、发文字号六角括号规范、百分数/概数/倍数规范、法定计量单位大小写及全文一致性检查，并预留 ELECTRA/KenLM/GGUF 扩展管理槽位。</li>"
             "<li><b>定稿级自动更正工作流</b>：严格分离自动更正与人工核阅提示，接受即在窗口生成干净定稿并自动推进下一条。</li>"
             "<li><b>安全红线承诺</b>：100% 本地离线运行，零网络外发；原文档严格只读，仅输出全新修订副本。</li>"
             "</ul>"

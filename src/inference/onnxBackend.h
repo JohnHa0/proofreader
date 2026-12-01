@@ -36,6 +36,7 @@ public:
     std::string unavailableReason() const override { return runtimeError_.empty() ? unavailableReason_ : runtimeError_; }
 
     std::vector<Issue> suggest(const TextBlock& block) const override;
+    std::optional<double> replacementLogRatio(const TextBlock& block, const Issue& issue) const override;
 
     const ModelManifest& manifest() const { return manifest_; }
     const ManifestValidation& validation() const { return validation_; }

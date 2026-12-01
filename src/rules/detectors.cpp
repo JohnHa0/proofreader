@@ -21,6 +21,7 @@ std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors() {
     v.push_back(std::make_unique<R16PunctStandard>());
     v.push_back(std::make_unique<R17OfficialWording>());
     v.push_back(std::make_unique<R18UnitSymbolNorm>());
+    v.push_back(std::make_unique<R19Expression>());
     return v;
 }
 

@@ -25,6 +25,31 @@ const std::string kLong = "一二三四五六七八九十一二三四五六七�
 class TestInference : public QObject {
     Q_OBJECT
 private slots:
+    void expressionContextRankingCachesWithoutVetoingRules() {
+        struct Context : ICscBackend {
+            mutable int calls = 0;
+            std::string backendName() const override { return "context-test"; }
+            bool available() const override { return true; }
+            std::string unavailableReason() const override { return {}; }
+            std::vector<Issue> suggest(const TextBlock&) const override { return {}; }
+            std::optional<double> replacementLogRatio(const TextBlock&, const Issue&) const override { ++calls; return -0.5; }
+        } context;
+        TextBlock block; block.id = "p"; block.textUtf8 = "增强工作效率。";
+        Issue issue; issue.id = "x"; issue.sourceId = "LANG.EXPRESSION"; issue.anchor.blockId = "p";
+        issue.anchor.span = {0, 2}; issue.original = "增强"; issue.suggestion = "提高";
+        std::vector<Issue> issues{issue};
+        rules::BlockCheckCache cache(32);
+        inference::refineExpressionIssues(context, {block}, issues, &cache, "context-v1");
+        QCOMPARE(context.calls, 1); QCOMPARE(issues.size(), size_t(1));
+        QVERIFY(issues[0].explanation.find("未支持") != std::string::npos);
+        QCOMPARE(issues[0].fixKind, FixKind::Replace);
+        issues = {issue};
+        inference::refineExpressionIssues(context, {block}, issues, &cache, "context-v1");
+        QCOMPARE(context.calls, 1);
+        issues = {issue};
+        inference::refineExpressionIssues(context, {block}, issues, &cache, "context-v2");
+        QCOMPARE(context.calls, 2);
+    }
     void modelScopeAndCachedSuggestions() {
         struct Backend : ICscBackend {
             mutable int calls = 0;

@@ -6,7 +6,7 @@
       "binaryDir": "${sourceDir}/build/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "PROOF_WITH_ONNX": "OFF",
+        "PROOF_WITH_ONNX": "ON",
         "PROOF_BUILD_TESTS": "ON"
       }
     },
@@ -27,11 +27,32 @@
         "PROOF_WITH_ONNX": "OFF",
         "PROOF_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "rules-release",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/rules",
+      "cacheVariables": {
+        "PROOF_WITH_ONNX": "OFF"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "release", "configurePreset": "release" },
-    { "name": "debug", "configurePreset": "debug" },
-    { "name": "onnx-release", "configurePreset": "onnx-release" }
+    {
+      "name": "release",
+      "configurePreset": "release"
+    },
+    {
+      "name": "debug",
+      "configurePreset": "debug"
+    },
+    {
+      "name": "onnx-release",
+      "configurePreset": "onnx-release"
+    },
+    {
+      "name": "rules-release",
+      "configurePreset": "rules-release"
+    }
   ]
 }

@@ -53,9 +53,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     layout->setSpacing(10);
 
     auto* tip = new QLabel(QString::fromUtf8(
-        "本系统严格执行 100% 本地离线运行，绝不联网外发公文。主引擎已内置 ONNX Runtime CPU 推理、WordPiece 分词与"
-        "同音/形近约束与专名保护。支持 RBT3、ALBERT Tiny 和 MacBERT4CSC 本地模型包，体积以实际文件为准。"
-        "基础预训练模型与经过纠错训练的模型效果不同，请查看模型来源及评测记录。"));
+        "模型在本机运行，公文内容不会上传。选用本地模型包后，使用 Shift+F5 运行联合校审。"
+        "实验模型的建议需要结合上下文逐条确认，纠错能力与实测结果见模型说明。"));
     tip->setWordWrap(true);
     tip->setStyleSheet(QString::fromUtf8("color: #475569; font-size: 12px;"));
     layout->addWidget(tip);
@@ -73,20 +72,22 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     cg->setSpacing(8);
 
 #ifdef PROOF_HAVE_ONNX
-    const QString ortText = QString::fromUtf8("已编译 ONNX Runtime CPU 推理引擎（PROOF_WITH_ONNX=ON · 支持 INT8 动态量化）");
+    const QString ortText = QString::fromUtf8("ONNX Runtime CPU 引擎已启用");
     const QString ortStyle = QString::fromUtf8("color: #15803D; font-weight: 600;");
 #else
-    const QString ortText = QString::fromUtf8("当前构建未启用 ONNX Runtime（PROOF_WITH_ONNX=OFF，仅校验清单并安全回退规则模式）");
+    const QString ortText = QString::fromUtf8("此版本未包含模型引擎，请使用模型版安装包。规则校审仍可用。");
     const QString ortStyle = QString::fromUtf8("color: #B45309; font-weight: 600;");
 #endif
     runtimeStatusLabel_ = new QLabel(ortText);
     runtimeStatusLabel_->setStyleSheet(ortStyle);
     runtimeStatusLabel_->setWordWrap(true);
 
-    enableChk_ = new QCheckBox(QString::fromUtf8("启用深度模型校审增强（Shift+F5；若未配置或校验失败自动平滑回退 18 类规则模式）"));
+    enableChk_ = new QCheckBox(QString::fromUtf8("启用深度模型校审增强（Shift+F5；若未配置或校验失败自动平滑回退 19 类规则模式）"));
     enableChk_->setChecked(true);
 
     activeBackendCombo_ = new QComboBox;
+    activeBackendCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    activeBackendCombo_->setMinimumContentsLength(24);
     activeBackendCombo_->setObjectName("activeModelBackend");
     activeBackendCombo_->addItem(QString::fromUtf8("ONNX INT8 轻量纠错编码器（已实装：rbt3 / albert-tiny / macbert4csc）"),
                                  QStringLiteral("onnx_csc"));
@@ -100,7 +101,9 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     for (int i = 1; i < activeBackendCombo_->count(); ++i) backendItems->item(i)->setEnabled(false);
 
     presetCombo_ = new QComboBox;
-    applyPresetBtn_ = new QPushButton(QString::fromUtf8("选用此内置/本地模型包"));
+    presetCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    presetCombo_->setMinimumContentsLength(24);
+    applyPresetBtn_ = new QPushButton(QString::fromUtf8("选用模型"));
 
     dirEdit_ = new QLineEdit;
     dirEdit_->setPlaceholderText(QString::fromUtf8("包含 manifest.json、model.onnx 与 vocab.txt 的本地目录…"));
@@ -124,6 +127,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     confusionChk_->setChecked(true);
 
     strategyCombo_ = new QComboBox;
+    strategyCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    strategyCombo_->setMinimumContentsLength(16);
     strategyCombo_->addItem(QString::fromUtf8("自动匹配模型包（推荐）"), QStringLiteral("auto"));
     strategyCombo_->addItem(QString::fromUtf8("单遍纠错（适用于经过 CSC 训练的模型）"), QStringLiteral("direct_csc"));
     strategyCombo_->addItem(QString::fromUtf8("掩码复核（适用于基础预训练模型，耗时更多）"), QStringLiteral("mlm_mask_verify"));
@@ -157,6 +162,20 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     cg->addWidget(confusionChk_, 6, 1, 1, 3);
     suspectOnlyChk_ = new QCheckBox("仅复核规则疑点及相邻段落（更快，可能漏检）");
     cg->addWidget(suspectOnlyChk_, 7, 1, 1, 3);
+    contextReviewChk_ = new QCheckBox("启用用词与句式的上下文复核（配套语言模型）");
+    contextReviewChk_->setChecked(true);
+    cg->addWidget(contextReviewChk_, 8, 1, 1, 3);
+    contextDirEdit_ = new QLineEdit;
+    contextDirEdit_->setPlaceholderText("自动使用配套上下文模型；也可指定其他语言模型包");
+    auto* contextBrowse = new QPushButton("浏览目录…");
+    cg->addWidget(new QLabel("上下文模型"), 9, 0);
+    cg->addWidget(contextDirEdit_, 9, 1, 1, 2);
+    cg->addWidget(contextBrowse, 9, 3);
+    connect(contextBrowse, &QPushButton::clicked, this, [this]() {
+        const auto path = QFileDialog::getExistingDirectory(this, "选择上下文语言模型", contextDirEdit_->text());
+        if (!path.isEmpty()) { contextDirEdit_->setText(path); runValidation(); }
+    });
+    connect(contextReviewChk_, &QCheckBox::toggled, this, [this]() { runValidation(); });
     mainLay->addWidget(cfgBox);
 
     auto* valBox = new QGroupBox(QString::fromUtf8("模型清单解析与会话加载校验（manifest.json · SHA-256 · Ort::Session）"));
@@ -296,6 +315,8 @@ void ModelConfigDialog::loadFromFile() {
     confidenceSpin_->setValue(cfg.minConfidence);
     confusionChk_->setChecked(cfg.requireConfusionSet);
     suspectOnlyChk_->setChecked(cfg.suspectOnly);
+    contextReviewChk_->setChecked(cfg.contextReviewEnabled);
+    contextDirEdit_->setText(QString::fromStdString(cfg.contextPackDir));
     const int sIdx = strategyCombo_->findData(QString::fromStdString(cfg.inferenceStrategy));
     if (sIdx >= 0) strategyCombo_->setCurrentIndex(sIdx);
 
@@ -320,6 +341,8 @@ ModelRuntimeConfig ModelConfigDialog::runtimeConfig() const {
     cfg.minConfidence = confidenceSpin_->value();
     cfg.requireConfusionSet = confusionChk_->isChecked();
     cfg.suspectOnly = suspectOnlyChk_->isChecked();
+    cfg.contextReviewEnabled = contextReviewChk_->isChecked();
+    cfg.contextPackDir = contextDirEdit_->text().trimmed().toStdString();
     cfg.inferenceStrategy = strategyCombo_->currentData().toString().toStdString();
     cfg.extensionSlots.clear();
     for (const auto& sw : extWidgets_) {
@@ -399,7 +422,7 @@ void ModelConfigDialog::runValidation() {
     verifyBtn_->setEnabled(true);
     const ModelRuntimeConfig cfg = runtimeConfig();
     if (!cfg.enabled || (cfg.activeBackend == ModelBackendKind::OnnxCscEncoder && cfg.modelPackDir.empty())) {
-        validationBadge_->setText(QString::fromUtf8("状态：未配置或已停用模型（当前使用 18 类本地增强规则模式）"));
+        validationBadge_->setText(QString::fromUtf8("状态：未配置或已停用模型（当前使用 19 类本地增强规则模式）"));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #475569; font-weight: 600;"));
         manifestDetailEdit_->setPlainText(QString::fromUtf8(
             "推荐轻量级离线模型包布局（models/rbt3-csc-int8 或 models/albert-tiny-csc-int8）：\n"
@@ -410,7 +433,7 @@ void ModelConfigDialog::runValidation() {
             "  ├── confusion_set.txt   (可选：附加自定义同音形近字表)\n"
             "  ├── model_card.md\n"
             "  └── SHA256SUMS\n\n"
-            "提示：即使不加载模型，内置 18 类公文规则、专名词典与英文拼写检查也始终 100% 离线可用。"));
+            "提示：即使不加载模型，内置 19 类公文规则、专名词典与英文拼写检查也始终 100% 离线可用。"));
         return;
     }
 
@@ -421,7 +444,7 @@ void ModelConfigDialog::runValidation() {
                  QString::fromStdString(backend->unavailableReason())));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #B45309; font-weight: 600;"));
         manifestDetailEdit_->setPlainText(QString::fromUtf8(
-            "扩展槽位 [%1] 接口已预留就绪；在对应运行时插件挂载前，校审将自动安全回退至 18 类本地规则引擎。\n"
+            "扩展槽位 [%1] 接口已预留就绪；在对应运行时插件挂载前，校审将自动安全回退至 19 类本地规则引擎。\n"
             "如需立即使用深度中文纠错模型，请将“激活后端”切回“ONNX INT8 轻量纠错编码器”。")
             .arg(QString::fromStdString(backend->backendName())));
         return;
@@ -458,8 +481,12 @@ void ModelConfigDialog::runValidation() {
     lines << QString::fromUtf8("模型 ID     : %1").arg(QString::fromStdString(manifest.id));
     lines << QString::fromUtf8("模型版本    : %1").arg(QString::fromStdString(manifest.version));
     lines << QString::fromUtf8("模型来源    : %1").arg(QString::fromStdString(manifest.sourceModel));
+    const auto contextPath = resolveContextModelPack(cfg);
+    lines << QString("表达上下文  : %1").arg(contextPath.empty() ? "未配置（表达规则仍可使用）" : QString::fromStdString(contextPath));
+    if (manifest.releaseStatus == "experimental")
+        lines << QString::fromUtf8("发布状态    : 实验性增强；跨语料表现仍有差异，请结合上下文逐条确认建议");
     lines << QString::fromUtf8("能力范围    : 字符替换；漏字、多字与数量核算需使用相应规则或其他模型能力");
-    lines << QString::fromUtf8("权重体积    : %1 MB (%2)")
+    lines << QString::fromUtf8("权重体积    : %1 MiB (%2)")
                  .arg(QString::number(sizeMb, 'f', 2), QString::fromStdString(manifest.modelFile));
     lines << QString::fromUtf8("Runtime/格式: %1 / %2 (opset %3)")
                  .arg(QString::fromStdString(manifest.runtime),

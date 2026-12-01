@@ -13,6 +13,12 @@
 #include <vector>
 
 namespace proofreader::rules {
+class R19Expression : public IRuleChecker {
+public:
+    bool blockLocal() const override { return true; }
+    std::string ruleId() const override { return "expression"; }
+    std::vector<Issue> check(const TextBlock& block, const std::vector<TextBlock>& doc) const override;
+};
 
 // ---- 共享码点工具（对块文本 UTF-8） ----
 inline uint32_t blockCpCount(const TextBlock& b) {

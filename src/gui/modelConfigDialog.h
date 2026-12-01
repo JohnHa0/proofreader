@@ -70,6 +70,8 @@ private:
     QCheckBox* confusionChk_ = nullptr;
     QComboBox* strategyCombo_ = nullptr;
     QCheckBox* suspectOnlyChk_ = nullptr;
+    QCheckBox* contextReviewChk_ = nullptr;
+    QLineEdit* contextDirEdit_ = nullptr;
     QLabel* runtimeStatusLabel_ = nullptr;
     QLabel* validationBadge_ = nullptr;
     QTextEdit* manifestDetailEdit_ = nullptr;

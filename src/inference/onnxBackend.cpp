@@ -266,6 +266,81 @@ bool OnnxCscBackend::runForward(const std::vector<int64_t>& inputIds,
 #endif
 }
 
+std::optional<double> OnnxCscBackend::replacementLogRatio(const TextBlock& block, const Issue& issue) const {
+    const auto length = unicode::countCodePoints(issue.original);
+    const auto candidateLength = unicode::countCodePoints(issue.suggestion);
+    const auto maxLength = std::max(length, candidateLength);
+    if (!available() || issue.fixKind == FixKind::ReviewOnly || !length || maxLength + 2 > static_cast<uint32_t>(manifest_.maxTokens)) return std::nullopt;
+    const unicode::TextIndex text(block.textUtf8), candidate(issue.suggestion);
+    const auto margin = std::min<uint32_t>(64, (manifest_.maxTokens - maxLength - 2) / 2);
+    const auto left = issue.anchor.span.startCp > margin ? issue.anchor.span.startCp - margin : 0;
+    const auto right = std::min(text.size(), issue.anchor.span.endCp + margin);
+    if (length != candidateLength) {
+        const auto original = text.slice(left, right);
+        const auto start = issue.anchor.span.startCp - left, end = issue.anchor.span.endCp - left;
+        const unicode::TextIndex local(original);
+        std::vector<uint32_t> probes;
+        for (uint32_t pos = start; pos > 0; --pos)
+            if (tokenizer_.isSingleHanTokenId(tokenizer_.tokenToId(local.slice(pos - 1, pos)))) { probes.push_back(pos - 1); break; }
+        for (uint32_t pos = end; pos < local.size(); ++pos)
+            if (tokenizer_.isSingleHanTokenId(tokenizer_.tokenToId(local.slice(pos, pos + 1)))) { probes.push_back(pos); break; }
+        if (probes.empty()) return std::nullopt;
+        const auto changed = local.slice(0, start) + issue.suggestion + local.slice(end, local.size());
+        auto scoreBoundary = [&](const std::string& sentence, bool edited) -> std::optional<double> {
+            auto encoded = tokenizer_.encode(sentence, 0, manifest_.maxTokens, true);
+            std::vector<size_t> positions;
+            for (const auto probe : probes) {
+                const auto position = edited && probe >= end ? probe - length + candidateLength : probe;
+                for (size_t i = 0; i < encoded.tokens.size(); ++i)
+                    if (encoded.tokens[i].startCp == position && encoded.tokens[i].isSingleHan) { positions.push_back(i); break; }
+            }
+            if (positions.size() != probes.size()) return std::nullopt;
+            auto masked = encoded.inputIds;
+            for (const auto pos : positions) masked[pos] = tokenizer_.maskId();
+            std::vector<float> logits; size_t sequence = 0, vocabulary = 0;
+            if (!runForward(masked, encoded.attentionMask, encoded.tokenTypeIds, logits, sequence, vocabulary)) return std::nullopt;
+            double total = 0;
+            for (const auto pos : positions) {
+                const auto* row = logits.data() + pos * vocabulary;
+                const auto maximum = *std::max_element(row, row + vocabulary);
+                double denominator = 0;
+                for (size_t i = 0; i < vocabulary; ++i) denominator += std::exp(static_cast<double>(row[i] - maximum));
+                total += row[encoded.inputIds[pos]] - maximum - std::log(denominator);
+            }
+            return total / positions.size();
+        };
+        // Both variants predict the same unchanged boundary characters, keeping
+        // the comparison meaningful even when the proposed edit changes length.
+        const auto before = scoreBoundary(original, false), after = scoreBoundary(changed, true);
+        if (!before || !after) return std::nullopt;
+        return *after - *before;
+    }
+    auto encoded = tokenizer_.encode(text.slice(left, right), left, manifest_.maxTokens, true);
+    std::vector<size_t> positions;
+    std::vector<int64_t> replacements;
+    for (size_t pos = 0; pos < encoded.tokens.size(); ++pos) {
+        const auto& token = encoded.tokens[pos];
+        if (token.startCp < issue.anchor.span.startCp || token.endCp > issue.anchor.span.endCp || !token.isSingleHan) continue;
+        const auto offset = token.startCp - issue.anchor.span.startCp;
+        if (offset >= length) continue;
+        const auto id = tokenizer_.tokenToId(candidate.slice(offset, offset + 1));
+        if (!tokenizer_.isSingleHanTokenId(id)) return std::nullopt;
+        positions.push_back(pos); replacements.push_back(id);
+    }
+    if (positions.size() != length) return std::nullopt;
+    auto maskedIds = encoded.inputIds;
+    for (const auto pos : positions) maskedIds[pos] = tokenizer_.maskId();
+    std::vector<float> logits;
+    size_t sequence = 0, vocabulary = 0;
+    if (!runForward(maskedIds, encoded.attentionMask, encoded.tokenTypeIds, logits, sequence, vocabulary)) return std::nullopt;
+    double difference = 0;
+    for (size_t i = 0; i < positions.size(); ++i) {
+        const auto pos = positions[i];
+        difference += logits[pos * vocabulary + replacements[i]] - logits[pos * vocabulary + encoded.inputIds[pos]];
+    }
+    return difference / positions.size();
+}
+
 std::vector<Issue> OnnxCscBackend::suggest(const TextBlock& block) const {
     if (!available() || block.textUtf8.empty()) return {};
     if (block.role == "header" || block.role == "footer" || block.role == "footnote") {

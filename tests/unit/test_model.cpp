@@ -64,6 +64,24 @@ class TestModel : public QObject {
     Q_OBJECT
 
 private slots:
+    void realContextModelRanksCollocationsWhenConfigured() {
+        const auto path = qgetenv("PROOF_TEST_CONTEXT_MODEL_PACK_DIR");
+        if (path.isEmpty() || !OnnxCscBackend::isOnnxCompiledIn()) QSKIP("Optional contextual language model is not configured");
+        OnnxCscBackend context(path.toStdString());
+        QVERIFY2(context.available(), context.unavailableReason().c_str());
+        TextBlock block; block.id = "p"; block.textUtf8 = "增强工作效率。";
+        Issue issue; issue.anchor.span = {0, 2}; issue.original = "增强"; issue.suggestion = "提高";
+        const auto score = context.replacementLogRatio(block, issue);
+        QVERIFY(score.has_value()); QVERIFY(*score > 0);
+        block.textUtf8 = "请认@真办理工作。";
+        issue.anchor.span = {2, 3}; issue.original = "@"; issue.suggestion.clear(); issue.fixKind = FixKind::Delete;
+        QVERIFY(context.replacementLogRatio(block, issue).has_value());
+        block.textUtf8 = "本着公开透明为原则。";
+        issue.anchor.span = {0, 2}; issue.original = "本着"; issue.suggestion = "以"; issue.fixKind = FixKind::Replace;
+        QVERIFY(context.replacementLogRatio(block, issue).has_value());
+        issue.fixKind = FixKind::ReviewOnly;
+        QVERIFY(!context.replacementLogRatio(block, issue));
+    }
     void incompatibleLogitsAreReportedInsteadOfSuccessfulEmptyReview() {
         if (!OnnxCscBackend::isOnnxCompiledIn()) QSKIP("ONNX Runtime disabled");
         QTemporaryDir tmp;

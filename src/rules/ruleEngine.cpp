@@ -142,6 +142,19 @@ std::vector<Issue> RuleEngine::check(const std::vector<TextBlock>& blocks,
         ++ruleIdx;
     }
     auto result = IssueAggregator::aggregate(std::move(all));
+    // Prefer an existing concrete wording correction to a generic expression
+    // proposal on the same text, so accepting a group cannot apply both.
+    std::map<std::string, std::vector<Span>> concreteWording;
+    for (const auto& issue : result)
+        if ((issue.sourceId == "SPELL.CHINESE" || issue.sourceId == "OFFICIAL.WORDING") && issue.fixKind != FixKind::ReviewOnly)
+            concreteWording[issue.anchor.blockId].push_back(issue.anchor.span);
+    result.erase(std::remove_if(result.begin(), result.end(), [&](const auto& issue) {
+        if (issue.sourceId != "LANG.EXPRESSION" || issue.fixKind == FixKind::ReviewOnly) return false;
+        const auto found = concreteWording.find(issue.anchor.blockId);
+        return found != concreteWording.end() && std::any_of(found->second.begin(), found->second.end(), [&](const auto& span) {
+            return issue.anchor.span.startCp < span.endCp && span.startCp < issue.anchor.span.endCp;
+        });
+    }), result.end());
     std::map<std::string, size_t> blockOrder;
     for (size_t i = 0; i < blocks.size(); ++i) blockOrder[blocks[i].id] = i;
     std::stable_sort(result.begin(), result.end(), [&](const Issue& a, const Issue& b) {

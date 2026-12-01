@@ -93,6 +93,9 @@ public:
     virtual std::string unavailableReason() const = 0;
     // 候选建议（位置+候选+分数），绝不整段替换；失败返回空并给原因。
     virtual std::vector<Issue> suggest(const TextBlock& block) const = 0;
+    // Optional contextual ranking of a literal edit, including deletion and
+    // length changes. Positive scores favor the proposal, not calibrated accuracy.
+    virtual std::optional<double> replacementLogRatio(const TextBlock&, const Issue&) const { return std::nullopt; }
 };
 
 class IReviewExporter {

@@ -22,6 +22,7 @@ QString categoryLabel(const std::string& cat) {
     if (cat == "punctuation") return QString::fromUtf8("标点符号");
     if (cat == "word") return QString::fromUtf8("重复字词");
     if (cat == "typo") return QString::fromUtf8("错字漏字与语病");
+    if (cat == "grammar") return QString::fromUtf8("用词搭配与句式");
     if (cat == "format") return QString::fromUtf8("空白格式");
     if (cat == "date") return QString::fromUtf8("日期表达");
     if (cat == "structure") return QString::fromUtf8("标题与结构");

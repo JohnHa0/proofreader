@@ -83,6 +83,7 @@ static int cmdDoctor(const QString& modelConfig, const QString& modelPack) {
     {
         const auto mcfg = cliModelConfig(modelConfig, modelPack);
         auto backend = makeConfiguredModelBackend(mcfg);
+        const auto contextPath = resolveContextModelPack(mcfg);
         if (backend->available()) {
             std::printf("  model_backend: %s [%s v%s] (available, dir=%s)\n",
                         backend->backendName().c_str(),
@@ -92,6 +93,11 @@ static int cmdDoctor(const QString& modelConfig, const QString& modelPack) {
         } else {
             std::printf("  model_backend: %s (不可用：%s)\n",
                         backend->backendName().c_str(), backend->unavailableReason().c_str());
+        }
+        if (!contextPath.empty()) {
+            auto context = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
+            std::printf("  expression_context: %s (%s)\n", contextPath.c_str(),
+                context->available() ? "available" : context->unavailableReason().c_str());
         }
     }
     return 0;
@@ -356,6 +362,7 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
                                     ? cfg.docType
                                     : snap.kind;
     run.issues = engine.check(snap.blocks, docType, partHint);
+    inference::protectExpressionIssues(snap.blocks, run.issues, *run.modelProtection);
     run.ok = true;
     return run;
 }
@@ -423,6 +430,14 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         } else {
             modelUsed = false;
             modelPackVer = backend->modelId() + "-" + backend->modelVersion();
+            const auto contextPath = resolveContextModelPack(mcfg);
+            if (!contextPath.empty() && std::any_of(run.issues.begin(), run.issues.end(), [](const auto& issue) {
+                return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
+            })) {
+                auto context = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
+                if (context->available()) inference::refineExpressionIssues(*context, snap.blocks, run.issues, nullptr, "");
+                if (!context->available()) run.warnings.push_back("上下文表达模型不可用，表达规则仍生效：" + context->unavailableReason());
+            }
             std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
             std::unordered_map<std::string, size_t> blockOrder;
             for (size_t bi = 0; bi < snap.blocks.size(); ++bi) blockOrder[snap.blocks[bi].id] = bi;

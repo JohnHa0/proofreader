@@ -605,6 +605,286 @@
         "国家电网公司负责落实。"
       ],
       "expected": []
+    },
+    {
+      "id": "expression-efficiency",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "🚀应当增强工作效率。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 3,
+            "end_cp": 5
+          },
+          "original": "增强",
+          "suggestion": "提高"
+        }
+      ]
+    },
+    {
+      "id": "expression-level",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "不断加强干部的管理水平。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 4
+          },
+          "original": "加强",
+          "suggestion": "提高"
+        }
+      ]
+    },
+    {
+      "id": "expression-tradition",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "大家要发挥优良传统。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 3,
+            "end_cp": 5
+          },
+          "original": "发挥",
+          "suggestion": "发扬"
+        }
+      ]
+    },
+    {
+      "id": "expression-ceremony",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "明天召开项目启动仪式。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 4
+          },
+          "original": "召开",
+          "suggestion": "举行"
+        }
+      ]
+    },
+    {
+      "id": "expression-connective",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "虽然条件艰苦，所以大家没有放弃。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 7,
+            "end_cp": 9
+          },
+          "original": "所以",
+          "suggestion": "但是"
+        }
+      ]
+    },
+    {
+      "id": "expression-condition",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "只有坚持改革，就能取得进步。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 7,
+            "end_cp": 8
+          },
+          "original": "就",
+          "suggestion": "才"
+        }
+      ]
+    },
+    {
+      "id": "expression-principle",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "本着公开透明为原则。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 0,
+            "end_cp": 2
+          },
+          "original": "本着",
+          "suggestion": "以"
+        }
+      ]
+    },
+    {
+      "id": "expression-redundancy",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "互相彼此沟通。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 4
+          },
+          "original": "彼此",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "expression-subject",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "通过持续努力，使工作有序推进。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 0,
+            "end_cp": 8
+          },
+          "original": "通过持续努力，使",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "expression-negative-0",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "提高工作效率。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-negative-1",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "增强责任意识。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-negative-2",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "发扬优良传统。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-negative-3",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "召开专项工作会议。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-negative-4",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "虽然条件艰苦，但是大家没有放弃。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-negative-5",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "只有三个人，就完成了任务。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-negative-6",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "通过持续努力，我们取得了进步。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "expression-inline-symbol",
+      "rules": [
+        "LANG.EXPRESSION"
+      ],
+      "blocks": [
+        "请认@真落实工作。"
+      ],
+      "expected": [
+        {
+          "source_id": "LANG.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 3
+          },
+          "original": "@",
+          "suggestion": ""
+        }
+      ]
     }
   ],
   "rules_path": "../../resources/rules/builtin_rules.json"
