@@ -182,3 +182,7 @@ sha256sum proofreader_0.1.0_x86_64_portable.tar.gz
 - 离线验证 `verify_offline.sh`: **PASS=6 FAIL=0，RESULT: OK**
 - SHA256: 便携 `7f544306…716490`、deb `57a0bff4…3716490`（见 `dist/SHA256SUMS`）
 - ARM64 (aarch64/麒麟): **BLOCKED**，无真机，不交叉伪造。
+
+## 0.7.0 补充
+
+新版发布目录 `dist/release-0.7.0/`，含 deb、tar.gz 与 SHA256SUMS。GUI 新增 QtConcurrent 依赖，deb 控制信息已声明 `libqt5concurrent5`；核心规则 CLI 不依赖 QtConcurrent。匹配现有 conda 运行库前缀下已验证 doctor/check 及离屏 GUI 启动，未进行干净系统 deb 安装。使用方式和依赖边界仍按本文件的运行库前缀说明。

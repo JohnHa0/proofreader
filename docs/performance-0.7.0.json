@@ -1,0 +1,49 @@
+{
+  "platform": "x86_64",
+  "iterations": 3,
+  "single_paragraph": [
+    {
+      "chars": 3000,
+      "median_ms": 39.05,
+      "min_ms": 37.56,
+      "peak_rss_kb_last_run": 18128,
+      "issues": 0
+    },
+    {
+      "chars": 12000,
+      "median_ms": 39.38,
+      "min_ms": 38.01,
+      "peak_rss_kb_last_run": 18616,
+      "issues": 0
+    },
+    {
+      "chars": 50000,
+      "median_ms": 54.4,
+      "min_ms": 54.11,
+      "peak_rss_kb_last_run": 18692,
+      "issues": 0
+    }
+  ],
+  "many_paragraphs": {
+    "input_chars": 32000,
+    "issues_count": 0,
+    "iterations": 3,
+    "measurement": "parse + resource initialization + rules; excludes process startup and report rendering",
+    "min_ms": 32.542291,
+    "p50_ms": 36.04094,
+    "p95_ms": 43.870079,
+    "platform_arch": "x86_64",
+    "software_version": "0.7.0"
+  },
+  "dense_consistency": {
+    "input_chars": 24890,
+    "issues_count": 999,
+    "iterations": 3,
+    "measurement": "parse + resource initialization + rules; excludes process startup and report rendering",
+    "min_ms": 36.489982,
+    "p50_ms": 39.065403,
+    "p95_ms": 51.128142,
+    "platform_arch": "x86_64",
+    "software_version": "0.7.0"
+  }
+}

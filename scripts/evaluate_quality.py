@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import json
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,10 +25,15 @@ def main():
     totals = Counter(tp=0, fp=0, fn=0)
     per_rule = {}
     failures = []
+    software_versions, rule_versions = set(), set()
+    input_hashes = {}
     with tempfile.TemporaryDirectory(prefix='proof-quality-') as temporary:
         for case in dataset['cases']:
-            path = Path(temporary) / 'case.txt'
-            path.write_text('\n\n'.join(case['blocks']), encoding='utf-8')
+            if case.get('file'):
+                path = (args.dataset.parent / case['file']).resolve()
+            else:
+                path = Path(temporary) / 'case.txt'
+                path.write_text('\n\n'.join(case['blocks']), encoding='utf-8')
             command = [str(args.cli.resolve()), 'check', str(path), '--format', 'json']
             if dataset.get('rules_path'):
                 command += ['--rules', str((args.dataset.parent / dataset['rules_path']).resolve())]
@@ -36,6 +42,9 @@ def main():
             config.write_text(json.dumps({'hunspell_enabled': True, 'doc_type': 'all'}))
             run = subprocess.run(command + ['--config', str(config)], check=True, capture_output=True)
             report = json.loads(run.stdout)
+            software_versions.add(report['report']['software_version'])
+            rule_versions.add(report['report']['rules_pack_version'])
+            input_hashes[case['id']] = report['report']['file_sha256']
             targets = set(case['rules'])
             actual = Counter(identity(issue) for issue in report['issues'] if issue['source_id'] in targets)
             expected = Counter(identity(issue) for issue in case['expected'])
@@ -53,7 +62,9 @@ def main():
         return dict(counts, precision=tp/(tp+fp) if tp+fp else None, recall=tp/(tp+fn) if tp+fn else None,
                     f1=2*tp/(2*tp+fp+fn) if 2*tp+fp+fn else None)
     result = {'schema': 'proofreader-quality-v1', 'dataset': dataset['name'], 'provenance': dataset['provenance'],
-              'cases': len(dataset['cases']), 'overall': metrics(totals),
+              'cases': len(dataset['cases']), 'dataset_sha256': hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
+              'software_versions': sorted(software_versions), 'rule_pack_versions': sorted(rule_versions),
+              'input_hashes': input_hashes, 'overall': metrics(totals),
               'by_rule': {rule: metrics(counts) for rule, counts in sorted(per_rule.items())}, 'failures': failures}
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(result['overall'], ensure_ascii=False))

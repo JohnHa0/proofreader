@@ -17,11 +17,11 @@ with tempfile.TemporaryDirectory() as temporary:
                'cases': [{'id': 'missing-label', 'rules': ['PUNCT.DUPLICATE'],
                           'blocks': ['研究，，决定。'], 'expected': []}]}
     path, output = directory / 'cases.json', directory / 'report.json'
-    def evaluate():
+    def evaluate(expected_exit=1):
         path.write_text(json.dumps(dataset, ensure_ascii=False), encoding='utf-8')
         run = subprocess.run([sys.executable, str(root / 'scripts/evaluate_quality.py'),
                               '--cli', args.cli, '--dataset', str(path), '--output', str(output)], capture_output=True)
-        assert run.returncode == 1, (run.stdout, run.stderr)
+        assert run.returncode == expected_exit, (run.stdout, run.stderr)
         return json.loads(output.read_text())['overall']
     assert evaluate()['fp'] == 1
     dataset['cases'][0]['blocks'] = ['研究决定。']
@@ -29,4 +29,8 @@ with tempfile.TemporaryDirectory() as temporary:
         'anchor': {'block_id': 'para-1', 'start_cp': 2, 'end_cp': 4}, 'original': '，，', 'suggestion': '，'}]
     result = evaluate()
     assert result['fn'] == 1 and result['fp'] == 0
+    (directory / 'annotated.txt').write_text('研究，，决定。', encoding='utf-8')
+    dataset['cases'][0].pop('blocks')
+    dataset['cases'][0]['file'] = 'annotated.txt'
+    assert evaluate(0)['tp'] == 1
 print('Evaluator correctly reports false positives and false negatives.')

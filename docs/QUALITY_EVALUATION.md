@@ -13,7 +13,7 @@ python3 scripts/evaluate_quality.py \
 
 评测器按规则、块、Unicode 码点半开区间、原文、修改建议进行精确匹配。每例仅评估其 `rules` 中列出的规则，其他规则的输出不计入该例；该口径是定点规则评测，不是全文综合误报率。重复命中按多重集合计数，不能用重复结果提高分数。
 
-JSON 输出包括总体与分规则 TP/FP/FN、precision、recall、F1，以及每例漏报/误报详情；没有相应正例时指标为 null。若存在误报或漏报，进程非零退出。`quality.contract` 测试用故意错误的标注确认 FP/FN 机制生效。
+JSON 同时记录软件/规则包版本、数据集 SHA256 与各例输入摘要，便于复现。输出包括总体与分规则 TP/FP/FN、precision、recall、F1，以及每例漏报/误报详情；没有相应正例时指标为 null。若存在误报或漏报，进程非零退出。`quality.contract` 测试用故意错误的标注确认 FP/FN 机制生效。
 
 ## 导入真实脱敏标注
 
@@ -35,6 +35,8 @@ JSON 输出包括总体与分规则 TP/FP/FN、precision、recall、F1，以及�
   }]
 }
 ```
+
+也可用 `"file": "脱敏文件.docx"` 或 TXT 文件替代 `blocks`，路径相对于数据集文件；软件只读该文件，标注使用 inspect 实际块 ID 和码点区间。
 
 `blocks` 是抽取后的非空段落文本；为保持 TXT 读入位置一致，每段不带首尾空白或内含空行。`para-N` 从 1 开始。ReviewOnly 或 Delete 项的 suggestion 为空字符串。可用 `rules_path` 指定相对于数据集文件的规则包路径，便于固定版本对比；省略则使用 CLI 当前生效规则。
 

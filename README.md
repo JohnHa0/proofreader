@@ -3,7 +3,7 @@
 轻量级、**离线** 的公文（DOCX/TXT）校对辅助系统。C++17 + Qt 5 Widgets，
 双架构目标：飞腾腾锐 D2000（aarch64，主）与 x86_64 Linux。
 
-当前版本 **0.6.1**。本轮补齐批量与单文档配置一致性、TXT 无损格式导出、重叠修改与筛选交互，并优化 1280×800 工作台布局。详见 [产品复核报告](docs/REVIEW_2026-12-01.md) 与 [使用手册](docs/USER_GUIDE.md)。
+当前版本 **0.7.0**。新增全文数值/名称增强、增量缓存、异步打开与导出、同类建议分组审阅、校审方案和精确位置质量评测。详见 [0.7.0 升级与验收](docs/UPGRADE_0.7.0.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
 
 完整需求与实施计划见 [`implement.md`](implement.md)（任务书 V2.0）与
 [`实施方案.md`](实施方案.md)（任务分解 T0–T11）。
@@ -91,7 +91,7 @@ Ctrl+O 打开文档，F5 开始校审；TXT 支持报告导出，DOCX 支持符�
 
 性能对比与复现步骤见 [BENCHMARK.md](docs/BENCHMARK.md)。
 
-> 模型（CSC）当前为 `NullCscBackend`（无官方权重，BLOCKED），全面校审不产任何模型结果。
+> 已实现可选 ONNX 后端、分词/解码、模型资源复用与疑点邻域选择；本机验收构建仍为 ONNX=OFF、无真实权重，回退 `NullCscBackend`，未给出模型精度结论。
 > 详见 [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) 与 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)。
 
 ## 目录

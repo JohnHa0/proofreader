@@ -262,7 +262,7 @@ void ReviewWorker::run() {
                     .toStdString());
         } else {
             emit progress(72, "轻量模型校审中");
-            result.modelUsed = true;
+            result.modelUsed = false;
             result.modelId = backend->modelId();
             result.modelVersion = backend->modelVersion();
 
@@ -296,6 +296,7 @@ void ReviewWorker::run() {
                     return;
                 }
                 if (!selectedBlocks[bi]) continue;
+                result.modelUsed = true;
                 const int mpct = 72 + static_cast<int>((bi * 26) / std::max<size_t>(1, nBlocks));
                 if (mpct != lastPercent) {
                     lastPercent = mpct;

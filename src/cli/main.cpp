@@ -409,7 +409,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
             run.warnings.push_back("模型模式不可用（后端 " + backend->backendName() + "）：" +
                                    backend->unavailableReason() + "（已回退规则结果）");
         } else {
-            modelUsed = true;
+            modelUsed = false;
             modelPackVer = backend->modelId() + "-" + backend->modelVersion();
             std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
             std::unordered_map<std::string, size_t> blockOrder;
@@ -422,6 +422,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
             if (mcfg.suspectOnly) run.warnings.push_back("模型仅复核规则疑点及相邻段落，可能漏检其他段落。");
             for (size_t bi = 0; bi < snap.blocks.size(); ++bi) {
                 if (!selected[bi]) continue;
+                modelUsed = true;
                 const auto& b = snap.blocks[bi];
                 for (auto iss : backend->suggest(b)) {
                     bool ov = false;
