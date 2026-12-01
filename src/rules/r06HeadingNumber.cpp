@@ -5,10 +5,15 @@
 #include <QString>
 #include <QRegularExpression>
 #include <string>
+#include <map>
 
 namespace proofreader::rules {
 
 namespace {
+const QRegularExpression& headingPattern(const QString& pattern) {
+    thread_local std::map<QString, QRegularExpression> expressions;
+    return expressions.try_emplace(pattern, pattern).first->second;
+}
 // 中文数字 1..999（一、九十九、一百、一百二十三）
 int parseCnNumber(const std::string& s) {
     auto cpAt = [](const std::string& w, size_t i) -> uint32_t {
@@ -123,7 +128,7 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
         QString tailSep;
 
         if (const QRegularExpressionMatch m =
-                QRegularExpression(QStringLiteral("^第([一二三四五六七八九十百]+|\\d{1,3})([章节条款项])"))
+                headingPattern(QStringLiteral("^第([一二三四五六七八九十百]+|\\d{1,3})([章节条款项])"))
                     .match(text, 0);
             m.hasMatch()) {
             level = 1;
@@ -135,7 +140,7 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             if (ok) { num = v; style = Style::ChapterNum; }
             else { num = parseCnNumber(numStr.toStdString()); style = Style::ChapterCn; }
         } else if (const QRegularExpressionMatch m =
-                QRegularExpression(QStringLiteral("^[一二三四五六七八九十百]+、"))
+                headingPattern(QStringLiteral("^[一二三四五六七八九十百]+、"))
                     .match(text, 0);
             m.hasMatch()) {
             level = 1;
@@ -143,7 +148,7 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             num = parseCnNumber(text.left(m.capturedEnd() - 1).toStdString());
             style = Style::CnDun;
         } else if (const QRegularExpressionMatch m =
-                       QRegularExpression(QStringLiteral("^（[一二三四五六七八九十百]+）"))
+                       headingPattern(QStringLiteral("^（[一二三四五六七八九十百]+）"))
                            .match(text, 0);
                    m.hasMatch()) {
             level = 2;
@@ -151,7 +156,7 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             num = parseCnNumber(text.mid(1, m.capturedEnd() - 2).toStdString());
             style = Style::CnParen;
         } else if (const QRegularExpressionMatch m =
-                       QRegularExpression(QStringLiteral("^(\\d{1,3}\\.)(\\d{1,3})([.\\s　])"))
+                       headingPattern(QStringLiteral("^(\\d{1,3}\\.)(\\d{1,3})([.\\s　])"))
                            .match(text, 0);
                    m.hasMatch()) {
             level = 2;
@@ -163,7 +168,7 @@ std::optional<std::vector<Issue>> R06HeadingNumber::checkDocument(const std::vec
             style = Style::SubSec;
             if (!ok || num <= 0) { level = 0; }
         } else if (const QRegularExpressionMatch m =
-                       QRegularExpression(QStringLiteral("^(\\d{1,3})([.、])"))
+                       headingPattern(QStringLiteral("^(\\d{1,3})([.、])"))
                            .match(text, 0);
                    m.hasMatch()) {
             level = 3;

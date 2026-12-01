@@ -193,8 +193,12 @@ void ReviewWorker::run() {
     for (const auto& w : resWarns) result.warnings.push_back(w);
     for (const auto& w : engine.warnings()) result.warnings.push_back(w);
 
-    for (const auto& r : engine.rules())
+    int enabledRules = 0;
+    for (const auto& r : engine.rules()) {
         result.rules.emplace_back(r.ruleId, r.version);
+        if (r.enabled) ++enabledRules;
+    }
+    if (enabledRules == 0) result.warnings.push_back("当前没有启用的规则，本次未执行规则校审；可在规则管理中调整。");
 
     // 规则校审（带进度 + 取消）
     emit progress(15, "规则校审中");
@@ -449,10 +453,11 @@ bool ReviewService::addToUserDict(const QString& term) {
     const QString path = userDictPath_.isEmpty() ? defaultUserDictPath() : userDictPath_;
 
     // 幂等：已存在则不重复追加。
-    QStringList existing;
+    bool needsSeparator = false;
     QFile f(path);
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         const QByteArray data = f.readAll();
+        needsSeparator = !data.isEmpty() && !data.endsWith('\n');
         std::istringstream iss(data.toStdString());
         std::string line;
         while (std::getline(iss, line)) {
@@ -462,7 +467,6 @@ bool ReviewService::addToUserDict(const QString& term) {
                 emit dictUpdated(path);
                 return true;  // 已存在
             }
-            existing << QString::fromStdString(line);
         }
         f.close();
     }
@@ -473,7 +477,7 @@ bool ReviewService::addToUserDict(const QString& term) {
         return false;
     }
     if (!f.open(QIODevice::Append | QIODevice::Text)) return false;
-    const auto bytes = (trimmed + "\n").toUtf8();
+    const auto bytes = ((needsSeparator ? "\n" : "") + trimmed + "\n").toUtf8();
     if (f.write(bytes) != bytes.size() || !f.flush()) return false;
     f.close();
 

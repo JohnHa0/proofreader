@@ -48,6 +48,13 @@ def main():
         many = json.loads(run.stdout)
         many.pop('document', None)
         result['many_paragraphs'] = many
+        source = root / 'numeric-dense.txt'
+        source.write_text('\n\n'.join(f'2026年，国家电网公司营业收入为{i}.5万元。' for i in range(1000)), encoding='utf-8')
+        run = subprocess.run([str(cli), 'bench', str(source), '--iterations', str(args.iterations)],
+                             capture_output=True, check=True)
+        dense = json.loads(run.stdout)
+        dense.pop('document', None)
+        result['dense_consistency'] = dense
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(result, ensure_ascii=False, indent=2))
 

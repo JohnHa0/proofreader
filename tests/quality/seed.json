@@ -1,0 +1,611 @@
+{
+  "name": "official-proofreading-seed-v1",
+  "provenance": "Hand-authored synthetic regression labels; not a real-world accuracy benchmark. Add independently reviewed anonymized cases for product quality claims.",
+  "cases": [
+    {
+      "id": "duplicate",
+      "rules": [
+        "PUNCT.DUPLICATE"
+      ],
+      "blocks": [
+        "研究，，决定。"
+      ],
+      "expected": [
+        {
+          "source_id": "PUNCT.DUPLICATE",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 4
+          },
+          "original": "，，",
+          "suggestion": "，"
+        }
+      ]
+    },
+    {
+      "id": "ellipsis-protected",
+      "rules": [
+        "PUNCT.DUPLICATE"
+      ],
+      "blocks": [
+        "会议讨论……并作出决定。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "function-repeat",
+      "rules": [
+        "WORD.REPEATED"
+      ],
+      "blocks": [
+        "推进的的工作。"
+      ],
+      "expected": [
+        {
+          "source_id": "WORD.REPEATED",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 4
+          },
+          "original": "的的",
+          "suggestion": "的"
+        }
+      ]
+    },
+    {
+      "id": "legitimate-repeat",
+      "rules": [
+        "WORD.REPEATED"
+      ],
+      "blocks": [
+        "人人参与，天天学习。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "space",
+      "rules": [
+        "FORMAT.SPACE_WIDTH"
+      ],
+      "blocks": [
+        "研 究决定。"
+      ],
+      "expected": [
+        {
+          "source_id": "FORMAT.SPACE_WIDTH",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 1,
+            "end_cp": 2
+          },
+          "original": " ",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "english-space",
+      "rules": [
+        "FORMAT.SPACE_WIDTH"
+      ],
+      "blocks": [
+        "Open Source Project"
+      ],
+      "expected": []
+    },
+    {
+      "id": "leap-invalid",
+      "rules": [
+        "DATE.EXPRESSION"
+      ],
+      "blocks": [
+        "日期为2025年2月29日。"
+      ],
+      "expected": [
+        {
+          "source_id": "DATE.EXPRESSION",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 3,
+            "end_cp": 13
+          },
+          "original": "2025年2月29日",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "leap-valid",
+      "rules": [
+        "DATE.EXPRESSION"
+      ],
+      "blocks": [
+        "日期为2024年2月29日。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "heading-gap",
+      "rules": [
+        "HEAD.NUMBERING"
+      ],
+      "blocks": [
+        "一、总体安排",
+        "三、具体任务"
+      ],
+      "expected": [
+        {
+          "source_id": "HEAD.NUMBERING",
+          "anchor": {
+            "block_id": "para-2",
+            "start_cp": 0,
+            "end_cp": 2
+          },
+          "original": "三、",
+          "suggestion": "二、"
+        }
+      ]
+    },
+    {
+      "id": "heading-clean",
+      "rules": [
+        "HEAD.NUMBERING"
+      ],
+      "blocks": [
+        "一、总体安排",
+        "二、具体任务"
+      ],
+      "expected": []
+    },
+    {
+      "id": "missing-attachment",
+      "rules": [
+        "ATTACH.REFERENCE"
+      ],
+      "blocks": [
+        "请参阅附件2。"
+      ],
+      "expected": [
+        {
+          "source_id": "ATTACH.REFERENCE",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 3,
+            "end_cp": 6
+          },
+          "original": "附件2",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "attachment-present",
+      "rules": [
+        "ATTACH.REFERENCE"
+      ],
+      "blocks": [
+        "请参阅附件1。",
+        "附件：1.实施方案"
+      ],
+      "expected": []
+    },
+    {
+      "id": "numeric-decimal",
+      "rules": [
+        "NUMERIC.UNIT_CONSISTENCY"
+      ],
+      "blocks": [
+        "2026年，国家电网公司营业收入为1.5万元。",
+        "2026年，国家电网公司营业收入为2.5万元。"
+      ],
+      "expected": [
+        {
+          "source_id": "NUMERIC.UNIT_CONSISTENCY",
+          "anchor": {
+            "block_id": "para-2",
+            "start_cp": 17,
+            "end_cp": 22
+          },
+          "original": "2.5万元",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "numeric-equivalent",
+      "rules": [
+        "NUMERIC.UNIT_CONSISTENCY"
+      ],
+      "blocks": [
+        "2026年，国家电网公司营业收入为1.5万元。",
+        "2026年，国家电网公司营业收入为15000元。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "numeric-period",
+      "rules": [
+        "NUMERIC.UNIT_CONSISTENCY"
+      ],
+      "blocks": [
+        "2025年，国家电网公司营业收入为1.5万元。",
+        "2026年，国家电网公司营业收入为2.5万元。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "typo",
+      "rules": [
+        "SPELL.CHINESE"
+      ],
+      "blocks": [
+        "事情以经发生。"
+      ],
+      "expected": [
+        {
+          "source_id": "SPELL.CHINESE",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 4
+          },
+          "original": "以经",
+          "suggestion": "已经"
+        }
+      ]
+    },
+    {
+      "id": "missing-char",
+      "rules": [
+        "SPELL.CHINESE"
+      ],
+      "blocks": [
+        "应当坚持以人民中心。"
+      ],
+      "expected": [
+        {
+          "source_id": "SPELL.CHINESE",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 4,
+            "end_cp": 9
+          },
+          "original": "以人民中心",
+          "suggestion": "以人民为中心"
+        }
+      ]
+    },
+    {
+      "id": "idiom",
+      "rules": [
+        "SPELL.CHINESE"
+      ],
+      "blocks": [
+        "各部门应当按步就班。"
+      ],
+      "expected": [
+        {
+          "source_id": "SPELL.CHINESE",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 5,
+            "end_cp": 9
+          },
+          "original": "按步就班",
+          "suggestion": "按部就班"
+        }
+      ]
+    },
+    {
+      "id": "chinese-boundary",
+      "rules": [
+        "SPELL.CHINESE"
+      ],
+      "blocks": [
+        "贯彻落地，坚持实事求是，第二个阶段十二个部门参与。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "docno",
+      "rules": [
+        "DOCNO.FORMAT"
+      ],
+      "blocks": [
+        "见国办发[2026]03号。"
+      ],
+      "expected": [
+        {
+          "source_id": "DOCNO.FORMAT",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 1,
+            "end_cp": 13
+          },
+          "original": "国办发[2026]03号",
+          "suggestion": "国办发〔2026〕3号"
+        }
+      ]
+    },
+    {
+      "id": "docno-clean",
+      "rules": [
+        "DOCNO.FORMAT"
+      ],
+      "blocks": [
+        "国办发〔2026〕3号"
+      ],
+      "expected": []
+    },
+    {
+      "id": "percent",
+      "rules": [
+        "NUM.RANGE_PERCENT"
+      ],
+      "blocks": [
+        "增长10~20%。"
+      ],
+      "expected": [
+        {
+          "source_id": "NUM.RANGE_PERCENT",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 8
+          },
+          "original": "10~20%",
+          "suggestion": "10%～20%"
+        }
+      ]
+    },
+    {
+      "id": "percent-clean",
+      "rules": [
+        "NUM.RANGE_PERCENT"
+      ],
+      "blocks": [
+        "增长10%～20%。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "punctuation-normalize",
+      "rules": [
+        "PUNCT.STANDARD"
+      ],
+      "blocks": [
+        "研究...决定。"
+      ],
+      "expected": [
+        {
+          "source_id": "PUNCT.STANDARD",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 5
+          },
+          "original": "...",
+          "suggestion": "……"
+        }
+      ]
+    },
+    {
+      "id": "punctuation-clean",
+      "rules": [
+        "PUNCT.STANDARD"
+      ],
+      "blocks": [
+        "研究……决定。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "official-phrase",
+      "rules": [
+        "OFFICIAL.WORDING"
+      ],
+      "blocks": [
+        "建设法制政府。"
+      ],
+      "expected": [
+        {
+          "source_id": "OFFICIAL.WORDING",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 2,
+            "end_cp": 6
+          },
+          "original": "法制政府",
+          "suggestion": "法治政府"
+        }
+      ]
+    },
+    {
+      "id": "official-clean",
+      "rules": [
+        "OFFICIAL.WORDING"
+      ],
+      "blocks": [
+        "建设法治政府。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "unit-case",
+      "rules": [
+        "UNIT.SYMBOL_NORM"
+      ],
+      "blocks": [
+        "距离为10KM。"
+      ],
+      "expected": [
+        {
+          "source_id": "UNIT.SYMBOL_NORM",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 5,
+            "end_cp": 7
+          },
+          "original": "KM",
+          "suggestion": "km"
+        }
+      ]
+    },
+    {
+      "id": "unit-clean",
+      "rules": [
+        "UNIT.SYMBOL_NORM"
+      ],
+      "blocks": [
+        "距离为10km。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "url-protected",
+      "rules": [
+        "SPELL.ENGLISH"
+      ],
+      "blocks": [
+        "https://example.com/path/file.txt"
+      ],
+      "expected": []
+    },
+    {
+      "id": "paired-extra-close",
+      "rules": [
+        "PUNCT.PAIRED"
+      ],
+      "blocks": [
+        "研究决定）。"
+      ],
+      "expected": [
+        {
+          "source_id": "PUNCT.PAIRED",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 4,
+            "end_cp": 5
+          },
+          "original": "）",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "paired-balanced",
+      "rules": [
+        "PUNCT.PAIRED"
+      ],
+      "blocks": [
+        "（研究决定）。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "term-canonical-first",
+      "rules": [
+        "TERM.PROPER_NAME"
+      ],
+      "blocks": [
+        "中国人民银行发布通知。",
+        "人民银行负责落实。"
+      ],
+      "expected": []
+    },
+    {
+      "id": "term-abbreviation-alone",
+      "rules": [
+        "TERM.PROPER_NAME"
+      ],
+      "blocks": [
+        "人民银行负责落实。"
+      ],
+      "expected": [
+        {
+          "source_id": "TERM.PROPER_NAME",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 0,
+            "end_cp": 4
+          },
+          "original": "人民银行",
+          "suggestion": "中国人民银行"
+        }
+      ]
+    },
+    {
+      "id": "structure-incomplete",
+      "rules": [
+        "STRUCT.OFFICIAL"
+      ],
+      "blocks": [
+        "关于加强管理工作的通知",
+        "请认真执行。"
+      ],
+      "expected": [
+        {
+          "source_id": "STRUCT.OFFICIAL",
+          "anchor": {
+            "block_id": "para-1",
+            "start_cp": 0,
+            "end_cp": 11
+          },
+          "original": "关于加强管理工作的通知",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "structure-complete",
+      "rules": [
+        "STRUCT.OFFICIAL"
+      ],
+      "blocks": [
+        "关于加强管理工作的通知",
+        "国办发〔2026〕12号",
+        "各市人民政府：",
+        "请认真执行。",
+        "省人民政府",
+        "2026年1月2日"
+      ],
+      "expected": []
+    },
+    {
+      "id": "name-prefix",
+      "rules": [
+        "NAME.CONSISTENCY"
+      ],
+      "blocks": [
+        "华东师范大学完成招生。",
+        "华东师范大学出版社负责落实。"
+      ],
+      "expected": [
+        {
+          "source_id": "NAME.CONSISTENCY",
+          "anchor": {
+            "block_id": "para-2",
+            "start_cp": 0,
+            "end_cp": 9
+          },
+          "original": "华东师范大学出版社",
+          "suggestion": ""
+        }
+      ]
+    },
+    {
+      "id": "name-unrelated",
+      "rules": [
+        "NAME.CONSISTENCY"
+      ],
+      "blocks": [
+        "华东师范大学完成招生。",
+        "国家电网公司负责落实。"
+      ],
+      "expected": []
+    }
+  ],
+  "rules_path": "../../resources/rules/builtin_rules.json"
+}

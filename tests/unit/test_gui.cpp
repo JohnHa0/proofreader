@@ -72,6 +72,20 @@ private slots:
         QCOMPARE(window.ignoreVisibleGroup(), 2);
         QCOMPARE(window.decisionCount(), 2);
     }
+    void rulePresetCanBeEditedBeforeSaving() {
+        QTemporaryDir temporary;
+        const auto path = temporary.path() + "/rules.json";
+        RuleSettingsDialog dialog(path);
+        dialog.applyPreset("text");
+        const auto overrides = dialog.currentOverrides();
+        QVERIFY(overrides.count("STRUCT.OFFICIAL"));
+        QVERIFY(!overrides.at("STRUCT.OFFICIAL").enabled);
+        QVERIFY(!QFile::exists(path));
+        QString error; QVERIFY(dialog.saveToFile(&error));
+        QVERIFY(QFile::exists(path));
+        dialog.applyPreset("balanced");
+        QVERIFY(dialog.currentOverrides().empty());
+    }
     void compactLayout() {
         MainWindow window;
         window.resize(1280, 800);

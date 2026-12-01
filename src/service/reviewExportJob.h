@@ -5,7 +5,7 @@
 namespace proofreader {
 // Immutable export snapshot, independent of QWidget and the current document.
 struct ReviewExportJob {
-    ReviewResult result_;
+    std::shared_ptr<const ReviewResult> result_;
     std::vector<Issue> issues_;
     std::unordered_map<std::string, ReviewDecision::Action> decisionMap_;
     exporter::ReportMeta metadata;

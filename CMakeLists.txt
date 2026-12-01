@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(proofreader VERSION 0.6.1 LANGUAGES CXX)
+project(proofreader VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -186,6 +186,16 @@ endif()
 
 if(PROOF_BUILD_TESTS)
   enable_testing()
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME quality.contract COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/quality/test_evaluator.py --cli $<TARGET_FILE:proofreader-cli>)
+    add_test(NAME quality.seed COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/scripts/evaluate_quality.py
+      --cli $<TARGET_FILE:proofreader-cli>
+      --dataset ${CMAKE_CURRENT_SOURCE_DIR}/tests/quality/seed.json
+      --output ${CMAKE_CURRENT_BINARY_DIR}/quality-seed.json)
+  endif()
   add_executable(proofreader-tests tests/unit/test_basic.cpp)
   target_link_libraries(proofreader-tests PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.basic COMMAND proofreader-tests)
@@ -345,7 +355,7 @@ set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${_DEB_ARCH}")
 set(CPACK_DEBIAN_PACKAGE_DEPENDS
     "libc6,libqt5core5,libqt5xml5,libzip5,libhunspell-1.7-0")
 if(PROOF_BUILD_GUI)
-  list(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS "libqt5widgets5")
+  list(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS "libqt5widgets5" "libqt5concurrent5")
 endif()
 
 set(CPACK_GENERATOR "TGZ;DEB")

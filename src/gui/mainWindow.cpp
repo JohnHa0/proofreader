@@ -157,8 +157,8 @@ QString MainWindow::formatSuggestionColumn(const Issue& iss) {
 
 bool MainWindow::isIssueLocationEditable(const Issue& iss) const {
     if (!hasResult_) return false;
-    if (result_.kind == "docx") {
-        return exporter::isPatchLocationSafe(result_.snapshot, iss);
+    if (result_->kind == "docx") {
+        return exporter::isPatchLocationSafe(result_->snapshot, iss);
     }
     return iss.anchor.span.endCp > iss.anchor.span.startCp;
 }
@@ -168,8 +168,8 @@ bool MainWindow::isIssueAutoApplicable(const Issue& iss) const {
     if (iss.fixKind == FixKind::ReviewOnly) return false;
     if (iss.fixKind == FixKind::Replace && iss.suggestion.empty()) return false;
     if (!iss.safeToOfferApply) return false;
-    if (result_.kind == "docx") {
-        return exporter::isApplySupported(result_.snapshot, iss);
+    if (result_->kind == "docx") {
+        return exporter::isApplySupported(result_->snapshot, iss);
     }
     return iss.anchor.span.endCp > iss.anchor.span.startCp;
 }
@@ -743,10 +743,12 @@ void MainWindow::requestOpenDocument(const QString& file, bool reviewAfter) {
 }
 
 void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap) {
+    QSignalBlocker searchReset(searchEdit_), severityReset(sevFilter_), stateReset(stateFilter_);
+    searchEdit_->clear(); sevFilter_->setCurrentIndex(0); stateFilter_->setCurrentIndex(0);
     filePath_ = QFileInfo(file).absoluteFilePath();
     setWindowTitle(appWindowTitle(QFileInfo(file).fileName()));
     hasResult_ = false;
-    result_ = {};
+    result_ = std::make_shared<ReviewResult>();
     noticeLabel_->setText(QString::fromUtf8("文档已加载，点击工具栏“开始校审 (F5)”执行智能检查。"));
     blocks_.clear();
     previewStyles_.clear();
@@ -809,21 +811,21 @@ void MainWindow::onCancel() {
 
 exporter::ReportMeta MainWindow::reportMeta() const {
     exporter::ReportMeta meta;
-    meta.sourcePath = result_.file;
-    meta.fileSha256 = result_.sourceSha256;
-    meta.kind = result_.kind;
-    meta.hasModel = result_.modelUsed;
-    meta.runMode = result_.modelUsed ? "rules+model" : "rules";
-    meta.modelPackVersion = result_.modelUsed
-        ? (result_.modelId + (result_.modelVersion.empty() ? "" : ("-" + result_.modelVersion)))
+    meta.sourcePath = result_->file;
+    meta.fileSha256 = result_->sourceSha256;
+    meta.kind = result_->kind;
+    meta.hasModel = result_->modelUsed;
+    meta.runMode = result_->modelUsed ? "rules+model" : "rules";
+    meta.modelPackVersion = result_->modelUsed
+        ? (result_->modelId + (result_->modelVersion.empty() ? "" : ("-" + result_->modelVersion)))
         : "";
-    meta.rulesPackVersion = result_.rulesPackVersion;
+    meta.rulesPackVersion = result_->rulesPackVersion;
     meta.softwareVersion = PROOFREADER_VERSION;
     meta.platformArch = QSysInfo::currentCpuArchitecture().toStdString();
     meta.generatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
     meta.checkScope = "正文/标题/表格文本（按各规则范围检查）";
-    meta.uncheckedStructures = exporter::collectUncheckedStructures(result_.snapshot);
-    meta.warnings = result_.warnings;
+    meta.uncheckedStructures = exporter::collectUncheckedStructures(result_->snapshot);
+    meta.warnings = result_->warnings;
     for (const auto& d : decisions_)
         meta.reviewStates[d.issueId] = d.action == ReviewDecision::Action::Accepted ? "accepted" :
             d.action == ReviewDecision::Action::Ignored ? "ignored" : "added_to_dict";
@@ -859,7 +861,7 @@ void MainWindow::onExportReport() {
 }
 
 void MainWindow::onExportCopy() {
-    if (result_.kind == "txt") {
+    if (result_->kind == "txt") {
         QString path = QFileDialog::getSaveFileName(
             this, QString::fromUtf8("导出更正后文本副本"),
             QFileInfo(filePath_).absolutePath() + "/" + QFileInfo(filePath_).completeBaseName() + "_校订.txt",
@@ -881,6 +883,7 @@ void MainWindow::onExportCopy() {
 void MainWindow::requestExport(const QString& path, bool report) {
     if (!hasResult_ || busy_) return;
     auto job = std::make_shared<ReviewExportJob>(exportJob());
+    exporting_ = true;
     setBusy(true);
     actCancel_->setEnabled(false);
     progressBar_->setRange(0, 0);
@@ -889,6 +892,7 @@ void MainWindow::requestExport(const QString& path, bool report) {
     connect(watcher, &QFutureWatcher<exporter::WriteResult>::finished, this, [this, watcher, path, report]() {
         const auto result = watcher->result();
         watcher->deleteLater();
+        exporting_ = false;
         progressBar_->setRange(0, 100);
         setBusy(false);
         onIssueSelectionChanged();
@@ -903,7 +907,7 @@ void MainWindow::requestExport(const QString& path, bool report) {
             QString error;
             result.ok = job->saveReport(path, error);
             result.error = error.toStdString();
-        } else if (job->result_.kind == "txt") {
+        } else if (job->result_->kind == "txt") {
             QString error;
             result.ok = job->saveTxt(path, &result.applied, &error);
             result.error = error.toStdString();
@@ -913,20 +917,27 @@ void MainWindow::requestExport(const QString& path, bool report) {
 }
 
 void MainWindow::updateModelStatus() {
-    const auto mcfg = service_.activeModelConfig();
-    auto backend = makeConfiguredModelBackend(mcfg);
-    modelAvailable_ = backend->available();
-    if (modelAvailable_) {
-        statusModel_->setText(QString::fromUtf8("引擎：18类规则 + %1")
-            .arg(QString::fromStdString(backend->modelId())));
-        actFull_->setToolTip(QString::fromUtf8("执行 18 类公文规则 + 本地轻量模型（%1）深度校审（Shift+F5）")
-            .arg(QString::fromStdString(backend->modelId())));
-    } else {
-        statusModel_->setText(QString::fromUtf8("引擎：18类本地增强规则"));
-        actFull_->setToolTip(QString::fromUtf8("模型未就绪：%1（点击“模型配置…”管理）")
-            .arg(QString::fromStdString(backend->unavailableReason())));
-    }
+    const auto config = service_.activeModelConfig();
+    const auto generation = ++modelProbeGeneration_;
+    modelAvailable_ = false;
+    statusModel_->setText("引擎：规则可用 · 正在检查模型");
     updateActions();
+    struct Status { bool available; std::string id; std::string reason; };
+    auto* watcher = new QFutureWatcher<Status>(this);
+    connect(watcher, &QFutureWatcher<Status>::finished, this, [this, watcher, generation]() {
+        const auto status = watcher->result();
+        watcher->deleteLater();
+        if (generation != modelProbeGeneration_) return;
+        modelAvailable_ = status.available;
+        statusModel_->setText(status.available ? ("引擎：规则 + " + QString::fromStdString(status.id)) : "引擎：18类本地增强规则");
+        actFull_->setToolTip(status.available ? ("执行规则与本地模型校审（Shift+F5） · " + QString::fromStdString(status.id)) :
+            ("模型未就绪：" + QString::fromStdString(status.reason) + "；可在设置与词典中配置"));
+        updateActions();
+    });
+    watcher->setFuture(QtConcurrent::run([config]() {
+        auto backend = makeConfiguredModelBackend(config);
+        return Status{backend->available(), backend->modelId(), backend->unavailableReason()};
+    }));
 }
 
 void MainWindow::updateActions() {
@@ -976,7 +987,7 @@ void MainWindow::updateActions() {
     if (groupFilter_) groupFilter_->setEnabled(!busy_ && hasResult_);
     if (acceptGroupBtn_) acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0);
     if (ignoreGroupBtn_) ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0);
-    actCancel_->setEnabled(busy_);
+    actCancel_->setEnabled(busy_ && !exporting_);
     if (busy_) clearCard();
 }
 
@@ -1026,6 +1037,7 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         }
     }
 
+    previewEdit_->setUpdatesEnabled(false);
     QTextCursor cur(previewEdit_->document());
     cur.beginEditBlock();
 
@@ -1240,6 +1252,7 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         off += displayTxt.size();
     }
     cur.endEditBlock();
+    previewEdit_->setUpdatesEnabled(true);
 
     if (previewAppliedBadge_) {
         if (hasResult_ && showRevised && liveAppliedCount_ > 0) {
@@ -1359,7 +1372,7 @@ void MainWindow::updateNoticeSummary() {
     }
     if (!sessionNotice_.isEmpty())
         lines << sessionNotice_;
-    for (const auto& w : result_.warnings)
+    for (const auto& w : result_->warnings)
         lines << QString::fromStdString(w);
     noticeLabel_->setText(lines.join("\n"));
 }
@@ -1393,7 +1406,7 @@ int MainWindow::ignoreVisibleGroup() {
         decisions_.push_back({issue.id, ReviewDecision::Action::Ignored});
         item->setText(4, "已忽略"); ++count;
     }
-    applyFilters(); updateNoticeSummary(); updateActions(); persistSession();
+    applyFilters(); refreshPreviewHighlights(currentIndex_); updateNoticeSummary(); updateActions(); persistSession();
     statusBar()->showMessage(QString("已忽略本组 %1 处，可单条或全部撤销").arg(count), 5000);
     return count;
 }
@@ -1757,8 +1770,8 @@ bool MainWindow::saveSession() const {
     QJsonObject root;
     root.insert(QStringLiteral("schema"), QStringLiteral("proofreader-session-v2"));
     root.insert(QStringLiteral("source_file"), QFileInfo(filePath_).fileName());
-    root.insert(QStringLiteral("source_sha256"), QString::fromStdString(result_.sourceSha256));
-    root.insert("rules_pack_version", QString::fromStdString(result_.rulesPackVersion));
+    root.insert(QStringLiteral("source_sha256"), QString::fromStdString(result_->sourceSha256));
+    root.insert("rules_pack_version", QString::fromStdString(result_->rulesPackVersion));
     root.insert(QStringLiteral("updated_at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
     QJsonArray arr;
@@ -1809,12 +1822,12 @@ int MainWindow::loadSession() {
     if (root.value(QStringLiteral("schema")).toString() != QStringLiteral("proofreader-session-v2"))
         return 0;
     const std::string savedHash = root.value(QStringLiteral("source_sha256")).toString().toStdString();
-    if (savedHash.empty() || savedHash != result_.sourceSha256) {
+    if (savedHash.empty() || savedHash != result_->sourceSha256) {
         sessionNotice_ = QString::fromUtf8("提示：检测到源文档已变动，未恢复旧版审阅记录。");
         return 0;
     }
 
-    if (root.contains("rules_pack_version") && root.value("rules_pack_version").toString().toStdString() != result_.rulesPackVersion) {
+    if (root.contains("rules_pack_version") && root.value("rules_pack_version").toString().toStdString() != result_->rulesPackVersion) {
         sessionNotice_ = "规则包版本已变化，请重新审阅本次建议；历史会话文件保留。";
         return 0;
     }
@@ -2304,7 +2317,7 @@ void MainWindow::onProgress(int percent, const QString& stage) {
 }
 
 void MainWindow::onReviewFinished(const ReviewResult& result) {
-    result_ = result;
+    result_ = std::make_shared<ReviewResult>(result);
     hasResult_ = true;
     setBusy(false);
     blocks_ = result.blocks;

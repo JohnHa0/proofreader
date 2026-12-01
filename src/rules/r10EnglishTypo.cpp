@@ -83,7 +83,7 @@ std::vector<Issue> R10EnglishTypo::check(const TextBlock& block, const std::vect
 
     // 保护区间：URL 与含 / \ 的路径
     std::vector<std::pair<uint32_t, uint32_t>> protectedRanges;
-    const QRegularExpression urlRe(QStringLiteral("https?://\\S+|www\\.[\\S]+"));
+    thread_local const QRegularExpression urlRe(QStringLiteral("https?://\\S+|www\\.[\\S]+"));
     auto it = urlRe.globalMatch(qtext);
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
@@ -92,7 +92,7 @@ std::vector<Issue> R10EnglishTypo::check(const TextBlock& block, const std::vect
                                        cpOf(m.capturedStart(0) + m.capturedLength(0))});
     }
     // 路径：包含 / 或 \ 的连续非空白串
-    const QRegularExpression pathRe(QStringLiteral("\\S+[/\\\\]\\S+"));
+    thread_local const QRegularExpression pathRe(QStringLiteral("\\S+[/\\\\]\\S+"));
     it = pathRe.globalMatch(qtext);
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
@@ -108,7 +108,7 @@ std::vector<Issue> R10EnglishTypo::check(const TextBlock& block, const std::vect
     };
 
     // 扫描英文单词段（纯字母）
-    const QRegularExpression wordRe(QStringLiteral("[A-Za-z]+"));
+    thread_local const QRegularExpression wordRe(QStringLiteral("[A-Za-z]+"));
     it = wordRe.globalMatch(qtext);
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();

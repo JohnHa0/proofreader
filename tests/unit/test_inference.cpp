@@ -8,6 +8,7 @@
 
 #include "common/unicode.h"
 #include "inference/cacheKey.h"
+#include "inference/reviewPolicy.h"
 #include "inference/wordpieceTokenizer.h"
 #include "inference/cscDecoder.h"
 #include "inference/modelConfig.h"
@@ -24,6 +25,34 @@ const std::string kLong = "一二三四五六七八九十一二三四五六七�
 class TestInference : public QObject {
     Q_OBJECT
 private slots:
+    void modelScopeAndCachedSuggestions() {
+        struct Backend : ICscBackend {
+            mutable int calls = 0;
+            std::string backendName() const override { return "fake-test"; }
+            bool available() const override { return true; }
+            std::string unavailableReason() const override { return {}; }
+            std::vector<Issue> suggest(const TextBlock& block) const override {
+                ++calls; Issue issue; issue.anchor.blockId = block.id; issue.original = block.textUtf8;
+                return {issue};
+            }
+        } backend;
+        rules::BlockCheckCache cache(16);
+        std::vector<TextBlock> blocks(5);
+        for (size_t i = 0; i < blocks.size(); ++i) { blocks[i].id = std::to_string(i); blocks[i].textUtf8 = "核对"; }
+        Issue suspect; suspect.anchor.blockId = "2"; suspect.category = "typo";
+        const auto selected = inference::modelBlockSelection(blocks, {suspect}, true);
+        QVERIFY(!selected[0]); QVERIFY(selected[1]); QVERIFY(selected[2]); QVERIFY(selected[3]); QVERIFY(!selected[4]);
+        int hits = 0;
+        inference::cachedModelSuggestions(backend, blocks[0], &cache, "model-v1", &hits);
+        inference::cachedModelSuggestions(backend, blocks[0], &cache, "model-v1", &hits);
+        QCOMPARE(backend.calls, 1); QCOMPARE(hits, 1);
+        inference::cachedModelSuggestions(backend, blocks[0], &cache, "model-v2", &hits);
+        QCOMPARE(backend.calls, 2);
+        auto config = ModelRuntimeConfig::defaults();
+        const auto fingerprint = modelResourceFingerprint(config);
+        config.minConfidence = 0.92;
+        QVERIFY(modelResourceFingerprint(config) != fingerprint);
+    }
     void tokenizerAndDecoderContract() {
         inference::WordPieceTokenizer tokenizer;
         std::string error;
@@ -53,6 +82,7 @@ private slots:
         const auto path = (temporary.path() + "/model.json").toStdString();
         auto config = ModelRuntimeConfig::defaults();
         config.enabled = false;
+        config.suspectOnly = true;
         config.modelPackDir = temporary.path().toStdString();
         config.threads = 3;
         config.minConfidence = 0.91;
@@ -60,6 +90,7 @@ private slots:
         QVERIFY(config.saveToFile(path));
         const auto saved = ModelRuntimeConfig::loadFromFile(path);
         QCOMPARE(saved.threads, 3);
+        QVERIFY(saved.suspectOnly);
         QCOMPARE(saved.minConfidence, 0.91);
         QCOMPARE(saved.inferenceStrategy, std::string("direct_csc"));
         QVERIFY(resolveActiveModelConfig(path).modelPackDir.empty());

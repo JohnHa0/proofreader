@@ -83,6 +83,21 @@ private slots:
     void longDocCompletes();
     void cancellationHonored();
     void userDictAddAndDedup();
+    void serviceReusesOnlyUnchangedResources() {
+        QTemporaryDir temporary;
+        const auto path = temporary.path() + "/draft.txt";
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("甲，，乙。\n\n丙，，丁。"); file.close();
+        ReviewService service; service.setUserDictPath(temporary.path() + "/words.txt");
+        bool cancelled = false;
+        auto cold = runReview(service, path, false, 10000, &cancelled);
+        QVERIFY(cold.ok); QVERIFY(cold.cacheMisses > 0);
+        auto warm = runReview(service, path, false, 10000, &cancelled);
+        QVERIFY(warm.ok); QVERIFY(warm.cacheHits > 0); QCOMPARE(warm.cacheMisses, 0);
+        QCOMPARE(warm.issues.size(), cold.issues.size());
+        QVERIFY(service.addToUserDict("localword"));
+        auto changed = runReview(service, path, false, 10000, &cancelled);
+        QVERIFY(changed.ok); QCOMPARE(changed.cacheHits, 0); QVERIFY(changed.cacheMisses > 0);
+    }
     void restartFromFinishedSlot() {
         ReviewService svc;
         int completed = 0;
@@ -184,6 +199,7 @@ void TestService::userDictAddAndDedup() {
     svc.setUserDictPath(dict);
     QCOMPARE(svc.userDictPath(), dict);
 
+    QFile initial(dict); QVERIFY(initial.open(QIODevice::WriteOnly)); initial.write("existingword"); initial.close();
     QVERIFY(svc.addToUserDict("专有名词A"));
     QVERIFY(svc.addToUserDict("专有名词A"));  // 幂等：不重复写入
     QVERIFY(svc.addToUserDict("另一个词B"));
@@ -197,6 +213,7 @@ void TestService::userDictAddAndDedup() {
     ts.setCodec("UTF-8");
     const QString content = ts.readAll();
     f.close();
+    QVERIFY(content.startsWith("existingword\n"));
     QCOMPARE(content.count("专有名词A"), 1);  // 去重成功
     QCOMPARE(content.count("另一个词B"), 1);
 }

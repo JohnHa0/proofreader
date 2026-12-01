@@ -96,6 +96,18 @@ RuleSettingsDialog::RuleSettingsDialog(const QString& overridePath,
     packBar->addWidget(resetPackBtn_);
     layout->addLayout(packBar);
 
+    auto* presets = new QHBoxLayout;
+    auto* presetCombo = new QComboBox;
+    presetCombo->addItem("常规公文（沿用规则默认）", "balanced");
+    presetCombo->addItem("错字、标点与格式", "text");
+    presetCombo->addItem("全文一致性复核", "consistency");
+    auto* applyPresetButton = new QPushButton("应用校审方案");
+    applyPresetButton->setToolTip("只调整此面板的开关，保存后生效；可继续逐条微调");
+    presets->addWidget(new QLabel("校审方案"));
+    presets->addWidget(presetCombo, 1); presets->addWidget(applyPresetButton);
+    layout->addLayout(presets);
+    connect(applyPresetButton, &QPushButton::clicked, this, [this, presetCombo]() { applyPreset(presetCombo->currentData().toString()); });
+
     table_ = new QTableWidget(0, 7);
     table_->setHorizontalHeaderLabels(QStringList()
         << QString::fromUtf8("启用")
@@ -319,6 +331,15 @@ void RuleSettingsDialog::onImportRulePack() {
 void RuleSettingsDialog::onResetBuiltInPack() {
     resetToBuiltInPack();
     QMessageBox::information(this, QString::fromUtf8("已恢复"), QString::fromUtf8("已恢复使用软件内置基线规则包。"));
+}
+
+void RuleSettingsDialog::applyPreset(const QString& preset) {
+    if (preset == "balanced") { onResetDefaults(); return; }
+    for (const auto& rule : basePack_.rules) {
+        const bool context = rule.category == "consistency" || rule.category == "date" || rule.category == "terminology" || rule.ruleId == "HEAD.NUMBERING";
+        const bool enabled = preset == "consistency" ? context : (rule.category != "structure" && !context);
+        setRuleOverride(rule.ruleId, enabled);
+    }
 }
 
 void RuleSettingsDialog::setRuleOverride(const std::string& ruleId, bool enabled,

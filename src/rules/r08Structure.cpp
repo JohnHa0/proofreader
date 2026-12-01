@@ -23,6 +23,7 @@ bool allHanOnly(const std::string& text) {
     int n = 0;
     uint32_t i = 0;
     const uint32_t total = unicode::countCodePoints(text);
+    if (total < 2 || total > 40) return false;
     while (i < total) {
         const uint32_t cp = unicode::codePointAt(text, i);
         if (!isHan(cp)) return false;

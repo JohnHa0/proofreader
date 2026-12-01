@@ -186,12 +186,14 @@ private:
     QLabel* statusVersion_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
 
-    ReviewResult result_;
+    std::shared_ptr<ReviewResult> result_ = std::make_shared<ReviewResult>();
     bool hasResult_ = false;
     bool busy_ = false;
     bool opening_ = false;
+    bool exporting_ = false;
     bool openCancelled_ = false;
     bool modelAvailable_ = false;
+    unsigned modelProbeGeneration_ = 0;
     QString filePath_;
     bool lastFullMode_ = false;
     std::vector<TextBlock> blocks_;

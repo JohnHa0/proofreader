@@ -21,6 +21,7 @@ public:
                                 const QString& userRulesPackPath = QString(),
                                 QWidget* parent = nullptr);
 
+    void applyPreset(const QString& preset);
     void setRuleOverride(const std::string& ruleId, bool enabled, const std::string& severity = "");
     std::map<std::string, rules::RuleOverride> currentOverrides() const;
     bool importRulePackFromFile(const QString& jsonPath, QString* errorOut = nullptr);

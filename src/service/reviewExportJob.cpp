@@ -13,13 +13,13 @@ int cpToU16(const std::string& text, uint32_t cp) {
 }
 }
 bool ReviewExportJob::saveReport(const QString& path, QString& error) const {
-    if (QFileInfo(path).canonicalFilePath() == QFileInfo(QString::fromStdString(result_.file)).canonicalFilePath()) {
+    if (QFileInfo(path).canonicalFilePath() == QFileInfo(QString::fromStdString(result_->file)).canonicalFilePath()) {
         error = "报告路径不能与源文档相同"; return false;
     }
     const auto& meta = metadata;
     const auto text = path.endsWith(".json", Qt::CaseInsensitive)
-        ? exporter::renderJsonReport(meta, result_.snapshot, issues_)
-        : exporter::renderHtmlReport(meta, result_.snapshot, issues_);
+        ? exporter::renderJsonReport(meta, result_->snapshot, issues_)
+        : exporter::renderHtmlReport(meta, result_->snapshot, issues_);
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) ||
         file.write(text.data(), text.size()) != static_cast<qint64>(text.size()) || !file.commit()) {
@@ -30,10 +30,10 @@ bool ReviewExportJob::saveReport(const QString& path, QString& error) const {
 
 exporter::WriteResult ReviewExportJob::saveDocx(const QString& path) const {
     exporter::WriteResult failure;
-    if (result_.kind != "docx") {
+    if (result_->kind != "docx") {
         failure.error = "请先完成 DOCX 校审"; return failure;
     }
-    if (exporter::fileSha256Hex(result_.file) != result_.sourceSha256) {
+    if (exporter::fileSha256Hex(result_->file) != result_->sourceSha256) {
         failure.error = "源文档已变化，请重新校审后再导出副本"; return failure;
     }
 
@@ -42,7 +42,7 @@ exporter::WriteResult ReviewExportJob::saveDocx(const QString& path) const {
     for (const auto& i : issues_) {
         auto it = decisionMap_.find(i.id);
         if (it != decisionMap_.end() && it->second == ReviewDecision::Action::Accepted &&
-            exporter::isApplySupported(result_.snapshot, i)) {
+            exporter::isApplySupported(result_->snapshot, i)) {
             byBlock[i.anchor.blockId].push_back(&i);
         }
     }
@@ -64,12 +64,12 @@ exporter::WriteResult ReviewExportJob::saveDocx(const QString& path) const {
         }
     }
     if (accepted.empty()) { failure.error = "请先接受至少一条可自动更正的建议"; return failure; }
-    return exporter::DocxCopyWriter::writeCopy(result_.file, path.toStdString(), accepted, result_.snapshot, {});
+    return exporter::DocxCopyWriter::writeCopy(result_->file, path.toStdString(), accepted, result_->snapshot, {});
 }
 
 bool ReviewExportJob::saveTxt(const QString& path, int* appliedOut, QString* errorOut) const {
     if (appliedOut) *appliedOut = 0;
-    if (result_.kind != "txt") {
+    if (result_->kind != "txt") {
         if (errorOut) *errorOut = QString::fromUtf8("当前不是已完成校审的 TXT 文档");
         return false;
     }
@@ -77,7 +77,7 @@ bool ReviewExportJob::saveTxt(const QString& path, int* appliedOut, QString* err
         if (errorOut) *errorOut = QString::fromUtf8("目标文件已存在或路径为空，拒绝覆盖：%1").arg(path);
         return false;
     }
-    if (exporter::fileSha256Hex(result_.file) != result_.sourceSha256) {
+    if (exporter::fileSha256Hex(result_->file) != result_->sourceSha256) {
         if (errorOut) *errorOut = QString::fromUtf8("源文档已变化，请重新校审后再导出");
         return false;
     }
@@ -86,17 +86,17 @@ bool ReviewExportJob::saveTxt(const QString& path, int* appliedOut, QString* err
     for (const auto& iss : issues_) {
         const auto dit = decisionMap_.find(iss.id);
         if (dit != decisionMap_.end() && dit->second == ReviewDecision::Action::Accepted &&
-            exporter::isApplySupported(result_.snapshot, iss)) {
+            exporter::isApplySupported(result_->snapshot, iss)) {
             byBlock[iss.anchor.blockId].push_back(&iss);
         }
     }
 
     int applied = 0;
-    QString output = QString::fromStdString(result_.snapshot.textUtf8);
+    QString output = QString::fromStdString(result_->snapshot.textUtf8);
     struct Edit { int start; int end; QString replacement; };
     std::vector<Edit> edits;
-    for (const auto& block : result_.blocks) {
-        const auto start = result_.snapshot.textBlockStartsU16.at(block.id);
+    for (const auto& block : result_->blocks) {
+        const auto start = result_->snapshot.textBlockStartsU16.at(block.id);
         auto candidates = byBlock[block.id];
         std::stable_sort(candidates.begin(), candidates.end(), [](const Issue* a, const Issue* b) {
             return a->anchor.span.startCp < b->anchor.span.startCp;
@@ -119,7 +119,7 @@ bool ReviewExportJob::saveTxt(const QString& path, int* appliedOut, QString* err
         if (errorOut) *errorOut = "请先接受至少一条可自动更正的建议";
         return false;
     }
-    const auto& snapshot = result_.snapshot;
+    const auto& snapshot = result_->snapshot;
     auto* codec = QTextCodec::codecForName(snapshot.textEncoding.c_str());
     QTextCodec::ConverterState state(QTextCodec::IgnoreHeader);
     QByteArray utf8 = codec->fromUnicode(output.constData(), output.size(), &state);

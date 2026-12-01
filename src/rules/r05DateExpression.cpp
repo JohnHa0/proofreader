@@ -10,6 +10,10 @@
 namespace proofreader::rules {
 
 namespace {
+const QRegularExpression& datePattern(const QString& pattern) {
+    thread_local std::map<QString, QRegularExpression> expressions;
+    return expressions.try_emplace(pattern, pattern).first->second;
+}
 bool isLeap(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
 int daysInMonth(int y, int m) {
     static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -71,14 +75,14 @@ std::vector<DateOccurrence> collectDates(const QString& text) {
             occ.push_back(std::move(o));
         }
     };
-    run(QRegularExpression(
+    run(datePattern(
              QStringLiteral("(?<!\\d)(\\d{4})年(\\d{1,2})月(\\d{1,2})日")),
         true);
-    run(QRegularExpression(
+    run(datePattern(
              QStringLiteral("(?<!\\d)(\\d{4})[./\\-](\\d{1,2})[./\\-](\\d{1,2})(?!\\d)")),
         true);
     // (?<!\d年)：排除完整年月日中内嵌的“M月D日”（如“2026年13月1日”），避免重复提示
-    run(QRegularExpression(QStringLiteral("(?<!\\d年)(?<![\\d./\\-])(\\d{1,2})月(\\d{1,2})日")),
+    run(datePattern(QStringLiteral("(?<!\\d年)(?<![\\d./\\-])(\\d{1,2})月(\\d{1,2})日")),
         false);
     return occ;
 }
@@ -150,7 +154,7 @@ std::optional<std::vector<Issue>> R05DateExpression::checkDocument(const std::ve
         // 无“日”的“YYYY年M月”仅做月份有效性检查
         // (?!日|\d{1,2}日|[./\-]\d)：排除完整日期/点分日期语境，
         // 避免“2026年13月1日”被完整日期与独立月份两条规则重复提示
-        QRegularExpression re(
+        thread_local const QRegularExpression re(
             QStringLiteral("(?<!\\d)(\\d{4})年(\\d{1,2})月(?!日|\\d{1,2}日|[./\\-]\\d)"));
         QRegularExpressionMatchIterator it = re.globalMatch(text);
         while (it.hasNext()) {
