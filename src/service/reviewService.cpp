@@ -23,8 +23,9 @@
 #include <QThread>
 
 #include <algorithm>
-#include <sstream>
 #include <memory>
+#include <sstream>
+#include <unordered_map>
 
 namespace proofreader {
 
@@ -198,11 +199,12 @@ void ReviewWorker::run() {
     emit progress(15, "规则校审中");
     rules::CheckObserver obs;
     int lastPercent = -1;
-    obs.onProgress = [this, &lastPercent](int ruleIdx, int ruleTotal, int blockIdx, int blockTotal) {
+    const int ruleSpanPct = fullMode_ ? 55 : 80;
+    obs.onProgress = [this, &lastPercent, ruleSpanPct](int ruleIdx, int ruleTotal, int blockIdx, int blockTotal) {
         const int totalUnits = std::max(1, ruleTotal) * std::max(1, blockTotal);
         const int done = std::max(0, ruleIdx) * std::max(1, blockTotal) + std::max(0, blockIdx);
         const int pct = 15 + static_cast<int>(
-            (static_cast<long long>(done) * 80) / totalUnits);
+            (static_cast<long long>(done) * ruleSpanPct) / totalUnits);
         if (pct != lastPercent) {
             lastPercent = pct;
             emit progress(pct, "规则校审中");
@@ -225,16 +227,14 @@ void ReviewWorker::run() {
         return;
     }
 
-    // 模型校审（可选增强）：通过工厂选择后端（未配置模型包 → NullCscBackend；
-    // 配置了模型包 → OnnxCscBackend，manifest 校验/哈希/兼容失败自动回退规则模式）。
-    // 后端不可用时仅追加诚实告警，绝不伪造错字结果（implement.md 红线 / §P5.1 / T8）。
+    // 轻量模型校审（v0.6.0）：通过多槽位配置工厂选择后端（主引擎 ONNX INT8 rbt3 / albert-tiny，
+    // 或预留扩展槽位；未配置或校验失败自动回退规则模式）。
     if (fullMode_) {
-        QString packDir = modelPackDir_;
-        if (packDir.isEmpty()) {
-            const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
-            if (!envPack.isEmpty()) packDir = QString::fromUtf8(envPack);
+        ModelRuntimeConfig mcfg = resolveActiveModelConfig(userModelConfigPath_.toStdString());
+        if (!modelPackDir_.isEmpty()) {
+            mcfg.modelPackDir = modelPackDir_.toStdString();
         }
-        auto backend = makeCscBackend(packDir.toStdString());
+        auto backend = makeConfiguredModelBackend(mcfg);
         if (!backend->available()) {
             result.warnings.push_back(
                 QString("模型模式不可用（后端 %1）：%2（当前为规则模式，模型为可选增强）")
@@ -242,12 +242,59 @@ void ReviewWorker::run() {
                     .arg(QString::fromStdString(backend->unavailableReason()))
                     .toStdString());
         } else {
-            for (const auto& b : snap.blocks) {
-                for (auto iss : backend->suggest(b)) {
+            emit progress(72, "轻量模型校审中");
+            result.modelUsed = true;
+            result.modelId = backend->modelId();
+            result.modelVersion = backend->modelVersion();
+
+            std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
+            std::unordered_map<std::string, size_t> blockOrder;
+            for (size_t bi = 0; bi < snap.blocks.size(); ++bi) {
+                blockOrder[snap.blocks[bi].id] = bi;
+            }
+            for (const auto& rIss : result.issues) {
+                if (rIss.anchor.span.endCp > rIss.anchor.span.startCp) {
+                    occupiedByBlock[rIss.anchor.blockId].push_back(rIss.anchor.span);
+                }
+            }
+            auto overlapsRule = [&](const std::string& bid, const Span& sp) -> bool {
+                const auto it = occupiedByBlock.find(bid);
+                if (it == occupiedByBlock.end()) return false;
+                for (const auto& ex : it->second) {
+                    if (sp.startCp < ex.endCp && ex.startCp < sp.endCp) return true;
+                }
+                return false;
+            };
+
+            const size_t nBlocks = snap.blocks.size();
+            for (size_t bi = 0; bi < nBlocks; ++bi) {
+                if (cancelled_()) {
+                    result.cancelled = true;
+                    result.elapsedMs = timer.elapsed();
+                    emit cancelled();
+                    return;
+                }
+                const int mpct = 72 + static_cast<int>((bi * 26) / std::max<size_t>(1, nBlocks));
+                if (mpct != lastPercent) {
+                    lastPercent = mpct;
+                    emit progress(mpct, "轻量模型校审中");
+                }
+                for (auto iss : backend->suggest(snap.blocks[bi])) {
+                    if (overlapsRule(iss.anchor.blockId, iss.anchor.span)) continue;
+                    if (iss.anchor.part.empty()) iss.anchor.part = result.partHint;
                     if (iss.sourceKind.empty()) iss.sourceKind = "model";
+                    occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
                     result.issues.push_back(std::move(iss));
                 }
             }
+
+            std::stable_sort(result.issues.begin(), result.issues.end(),
+                             [&](const Issue& a, const Issue& b) {
+                const size_t oa = blockOrder.count(a.anchor.blockId) ? blockOrder[a.anchor.blockId] : 0;
+                const size_t ob = blockOrder.count(b.anchor.blockId) ? blockOrder[b.anchor.blockId] : 0;
+                if (oa != ob) return oa < ob;
+                return a.anchor.span.startCp < b.anchor.span.startCp;
+            });
         }
     }
 
@@ -370,26 +417,12 @@ QString ReviewService::userModelConfigPath() const {
     return userModelConfigPath_.isEmpty() ? defaultUserModelConfigPath() : userModelConfigPath_;
 }
 
+ModelRuntimeConfig ReviewService::activeModelConfig() const {
+    return resolveActiveModelConfig(userModelConfigPath().toStdString());
+}
+
 QString ReviewService::activeModelPackDir() const {
-    const QString cfgPath = userModelConfigPath();
-    if (!cfgPath.isEmpty() && QFileInfo::exists(cfgPath)) {
-        QFile f(cfgPath);
-        if (f.open(QIODevice::ReadOnly)) {
-            QJsonParseError err{};
-            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-            if (err.error == QJsonParseError::NoError && doc.isObject()) {
-                const QJsonObject o = doc.object();
-                if (o.value(QStringLiteral("enabled")).toBool(true)) {
-                    const QString dir = o.value(QStringLiteral("model_pack_path")).toString().trimmed();
-                    if (!dir.isEmpty()) return dir;
-                } else {
-                    return QString();  // 用户已主动禁用模型
-                }
-            }
-        }
-    }
-    const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
-    return envPack.isEmpty() ? QString() : QString::fromUtf8(envPack);
+    return QString::fromStdString(activeModelConfig().modelPackDir);
 }
 
 bool ReviewService::addToUserDict(const QString& term) {
@@ -441,10 +474,11 @@ void ReviewService::startReview(const QString& path, bool fullMode,
     const QString termDictPath = userTermDictPath();
     const QString rulesOverridePath = userRulesOverridePath();
     const QString rulesPackPath = userRulesPackPath();
+    const QString modelCfgPath = userModelConfigPath();
     const QString modelPackDir = activeModelPackDir();
     worker_ = new ReviewWorker(path, fullMode, dictPath, &cancelFlag_, nullptr,
                                termDictPath, docTypeOverride, rulesOverridePath,
-                               rulesPackPath, modelPackDir);
+                               rulesPackPath, modelPackDir, modelCfgPath);
 
     worker_->moveToThread(thread_);
 

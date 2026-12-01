@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(proofreader VERSION 0.5.0 LANGUAGES CXX)
+project(proofreader VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(PROOF_WITH_ONNX "Enable ONNX Runtime backend (default OFF in P0)" OFF)
+option(PROOF_WITH_ONNX "Enable ONNX Runtime CPU backend (auto-detected when ON)" ON)
 option(PROOF_WITH_HUNSPELL "Enable Hunspell English typo (default ON)" ON)
 option(PROOF_BUILD_GUI "Build Qt Widgets GUI" ON)
 option(PROOF_BUILD_TESTS "Build CTest unit tests" ON)
@@ -24,6 +24,22 @@ if(PROOF_BUILD_GUI)
 endif()
 if(PROOF_BUILD_TESTS)
   find_package(Qt5 REQUIRED COMPONENTS Test)
+endif()
+
+set(PROOF_HAVE_ONNX FALSE)
+if(PROOF_WITH_ONNX)
+  find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+    HINTS ${CMAKE_PREFIX_PATH} $ENV{CONDA_PREFIX} /usr/local /usr
+    PATH_SUFFIXES include/onnxruntime onnxruntime include/onnxruntime/core/session)
+  find_library(ONNXRUNTIME_LIBRARY NAMES onnxruntime
+    HINTS ${CMAKE_PREFIX_PATH} $ENV{CONDA_PREFIX} /usr/local /usr
+    PATH_SUFFIXES lib lib64)
+  if(ONNXRUNTIME_INCLUDE_DIR AND ONNXRUNTIME_LIBRARY)
+    set(PROOF_HAVE_ONNX TRUE)
+    message(STATUS "Found ONNX Runtime CPU: ${ONNXRUNTIME_LIBRARY} (headers: ${ONNXRUNTIME_INCLUDE_DIR})")
+  else()
+    message(WARNING "ONNX Runtime not found; building without ONNX inference (safe fallback to rules). Pass -DPROOF_WITH_ONNX=OFF to silence.")
+  endif()
 endif()
 
 find_package(PkgConfig QUIET)
@@ -72,6 +88,9 @@ add_library(proofreader-core STATIC
   src/common/config.cpp
   src/inference/nullCscBackend.cpp
   src/inference/modelManifest.cpp
+  src/inference/wordpieceTokenizer.cpp
+  src/inference/cscDecoder.cpp
+  src/inference/modelConfig.cpp
   src/inference/onnxBackend.cpp
   src/inference/sentenceWindow.cpp
   src/inference/cacheKey.cpp
@@ -131,6 +150,13 @@ if(PROOF_HAVE_HUNSPELL)
     target_link_directories(proofreader-core PUBLIC ${HUNSPELL_LIBRARY_DIRS})
     target_link_libraries(proofreader-core PUBLIC ${HUNSPELL_LIBRARIES})
   endif()
+endif()
+if(PROOF_HAVE_ONNX)
+  target_compile_definitions(proofreader-core PUBLIC PROOF_WITH_ONNX=1 PROOF_HAVE_ONNX=1)
+  target_include_directories(proofreader-core PUBLIC ${ONNXRUNTIME_INCLUDE_DIR})
+  target_link_libraries(proofreader-core PUBLIC ${ONNXRUNTIME_LIBRARY})
+  get_filename_component(_ORT_LIBDIR "${ONNXRUNTIME_LIBRARY}" DIRECTORY)
+  set_property(TARGET proofreader-core APPEND PROPERTY INTERFACE_LINK_OPTIONS "-Wl,-rpath,${_ORT_LIBDIR}")
 endif()
 
 add_executable(proofreader-cli src/cli/main.cpp)
@@ -229,8 +255,10 @@ if(PROOF_BUILD_TESTS)
   target_link_libraries(proofreader-tests-export PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.export COMMAND proofreader-tests-export)
 
-  # 模型层测试（P4/T8）：Manifest 校验 + 后端工厂 + 缺失回退（不造虚假结果）
+  # 模型层测试（P4/T8 + v0.6 ONNX 推理测试）：Manifest 校验 + 分词/解码 + 实模推理与回退
   add_executable(proofreader-tests-model tests/unit/test_model.cpp)
+  target_compile_definitions(proofreader-tests-model PRIVATE
+    PROOF_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(proofreader-tests-model PRIVATE proofreader-core Qt5::Test)
   add_test(NAME unit.model COMMAND proofreader-tests-model)
 

@@ -34,6 +34,7 @@
 #include <QFileInfo>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 
 using namespace proofreader;
 using namespace proofreader::rules;
@@ -63,11 +64,20 @@ static int cmdDoctor() {
 #else
     std::printf("  hunspell     : NOT built (PROOF_WITH_HUNSPELL=OFF)\n");
 #endif
+#ifdef PROOF_HAVE_ONNX
+    std::printf("  onnx_runtime : built-in CPU (PROOF_WITH_ONNX=ON)\n");
+#else
+    std::printf("  onnx_runtime : NOT built (PROOF_WITH_ONNX=OFF)\n");
+#endif
     {
-        const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
-        auto backend = makeCscBackend(envPack.constData());
+        const auto mcfg = resolveActiveModelConfig("");
+        auto backend = makeConfiguredModelBackend(mcfg);
         if (backend->available()) {
-            std::printf("  model_backend: %s (available)\n", backend->backendName().c_str());
+            std::printf("  model_backend: %s [%s v%s] (available, dir=%s)\n",
+                        backend->backendName().c_str(),
+                        backend->modelId().c_str(),
+                        backend->modelVersion().c_str(),
+                        mcfg.modelPackDir.c_str());
         } else {
             std::printf("  model_backend: %s (不可用：%s)\n",
                         backend->backendName().c_str(), backend->unavailableReason().c_str());
@@ -362,14 +372,14 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     }
     if (file.isEmpty()) {
         std::fprintf(stderr,
-                     "usage: proofreader-cli check <file> [--mode rules] "
+                     "usage: proofreader-cli check <file> [--mode rules|full] "
                      "[--format json|html] [--output <path>] [--rules <path>] "
                      "[--terminology <path>] [--dict-dir <path>] [--user-dict <path>] "
                      "[--config <path>]\n");
         return 2;
     }
-    if (mode != "rules") {
-        std::fprintf(stderr, "check: 当前仅支持 --mode rules（model 模式将在后续阶段实现）\n");
+    if (mode != "rules" && mode != "full" && mode != "model") {
+        std::fprintf(stderr, "check: --mode 仅支持 rules 或 full（规则+轻量模型）\n");
         return 2;
     }
     if (format != "json" && format != "html") {
@@ -387,16 +397,61 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         return 1;
     }
     const DocumentSnapshot& snap = run.snap();
+    const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
+
+    bool modelUsed = false;
+    std::string modelPackVer;
+    if (mode == "full" || mode == "model") {
+        const auto mcfg = resolveActiveModelConfig("");
+        auto backend = makeConfiguredModelBackend(mcfg);
+        if (!backend->available()) {
+            run.warnings.push_back("模型模式不可用（后端 " + backend->backendName() + "）：" +
+                                   backend->unavailableReason() + "（已回退规则结果）");
+        } else {
+            modelUsed = true;
+            modelPackVer = backend->modelId() + "-" + backend->modelVersion();
+            std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
+            std::unordered_map<std::string, size_t> blockOrder;
+            for (size_t bi = 0; bi < snap.blocks.size(); ++bi) blockOrder[snap.blocks[bi].id] = bi;
+            for (const auto& rIss : run.issues) {
+                if (rIss.anchor.span.endCp > rIss.anchor.span.startCp)
+                    occupiedByBlock[rIss.anchor.blockId].push_back(rIss.anchor.span);
+            }
+            for (const auto& b : snap.blocks) {
+                for (auto iss : backend->suggest(b)) {
+                    bool ov = false;
+                    for (const auto& ex : occupiedByBlock[iss.anchor.blockId]) {
+                        if (iss.anchor.span.startCp < ex.endCp && ex.startCp < iss.anchor.span.endCp) {
+                            ov = true;
+                            break;
+                        }
+                    }
+                    if (ov) continue;
+                    if (iss.anchor.part.empty()) iss.anchor.part = partHint;
+                    if (iss.sourceKind.empty()) iss.sourceKind = "model";
+                    occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
+                    run.issues.push_back(std::move(iss));
+                }
+            }
+            std::stable_sort(run.issues.begin(), run.issues.end(),
+                             [&](const Issue& a, const Issue& b) {
+                const size_t oa = blockOrder.count(a.anchor.blockId) ? blockOrder[a.anchor.blockId] : 0;
+                const size_t ob = blockOrder.count(b.anchor.blockId) ? blockOrder[b.anchor.blockId] : 0;
+                if (oa != ob) return oa < ob;
+                return a.anchor.span.startCp < b.anchor.span.startCp;
+            });
+        }
+    }
 
     // 报告头元数据（issue-schema-v1）。完全离线。
     exporter::ReportMeta meta;
     meta.sourcePath = file.toStdString();
     meta.fileSha256 = exporter::fileSha256Hex(file.toStdString());
     meta.kind = snap.kind;
-    meta.runMode = "rules";
+    meta.runMode = modelUsed ? "rules+model" : "rules";
     meta.rulesPackVersion = run.rulesPackVersion;
-    meta.hasModel = false;
-    meta.modelPackVersion = "";  // 纯规则模式 → JSON null
+    meta.hasModel = modelUsed;
+    meta.modelPackVersion = modelPackVer;
     meta.softwareVersion = PROOFREADER_VERSION;
     meta.platformArch = QSysInfo::currentCpuArchitecture().toStdString();
     meta.generatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();

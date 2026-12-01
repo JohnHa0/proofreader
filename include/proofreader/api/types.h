@@ -86,6 +86,8 @@ class ICscBackend {
 public:
     virtual ~ICscBackend() = default;
     virtual std::string backendName() const = 0;
+    virtual std::string modelId() const { return backendName(); }
+    virtual std::string modelVersion() const { return ""; }
     virtual bool available() const = 0;
     virtual std::string unavailableReason() const = 0;
     // 候选建议（位置+候选+分数），绝不整段替换；失败返回空并给原因。

@@ -4,21 +4,21 @@
 #include "inference/modelManifest.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTextEdit>
 #include <QVBoxLayout>
 
@@ -26,14 +26,18 @@ namespace proofreader {
 
 ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     : QDialog(parent), configPath_(configPath) {
-    setWindowTitle(QString::fromUtf8("离线校审模型（CSC）安装与配置"));
-    resize(780, 520);
+    setWindowTitle(QString::fromUtf8("离线校审模型与扩展引擎管理中心"));
+    resize(860, 620);
     setStyleSheet(QString::fromUtf8(
         "QDialog { background: #F7F9FC; }"
+        "QTabWidget::pane { border: 1px solid #DCE3EC; border-radius: 6px; background: #FFFFFF; padding: 8px; }"
+        "QTabBar::tab { background: #EEF2F6; border: 1px solid #DCE3EC; border-bottom: none; "
+        "  padding: 7px 16px; margin-right: 4px; border-top-left-radius: 6px; border-top-right-radius: 6px; color: #475569; }"
+        "QTabBar::tab:selected { background: #FFFFFF; color: #1D4ED8; font-weight: 600; }"
         "QGroupBox { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
         "  margin-top: 10px; padding-top: 10px; font-weight: 600; color: #1F2937; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
-        "QLineEdit, QSpinBox, QTextEdit { background: #FFFFFF; border: 1px solid #CFD8E3; "
+        "QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTextEdit { background: #FFFFFF; border: 1px solid #CFD8E3; "
         "  border-radius: 4px; padding: 4px 8px; }"
         "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; "
         "  padding: 5px 12px; color: #1E293B; }"
@@ -46,19 +50,26 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     layout->setSpacing(10);
 
     auto* tip = new QLabel(QString::fromUtf8(
-        "本软件严格遵循全离线运行原则，不联网下载模型。请指定本地离线中文纠错（CSC）模型包目录"
-        "（需包含 manifest.json、model.onnx 与词表文件），保存后如校验通过将自动激活“全面校审”功能。"));
+        "本系统严格执行 100% 本地离线运行，绝不联网外发公文。主引擎已内置 ONNX Runtime CPU 推理、WordPiece 分词与"
+        "公文同音/形近防误报解码器（支持 hfl/rbt3 ~36MB 与 albert-tiny-chinese ~5MB INT8 模型包），并为其余三类进阶模型预留插件化管理槽位。"));
     tip->setWordWrap(true);
     tip->setStyleSheet(QString::fromUtf8("color: #475569; font-size: 12px;"));
     layout->addWidget(tip);
 
-    // 引擎与路径配置组
-    auto* cfgBox = new QGroupBox(QString::fromUtf8("模型包位置与运行配置"));
+    tabs_ = new QTabWidget;
+
+    // ==================== Tab 1：主推已集成 ONNX INT8 轻量中文纠错引擎 ====================
+    auto* tabMain = new QWidget;
+    auto* mainLay = new QVBoxLayout(tabMain);
+    mainLay->setContentsMargins(6, 6, 6, 6);
+    mainLay->setSpacing(8);
+
+    auto* cfgBox = new QGroupBox(QString::fromUtf8("主引擎配置（ONNX INT8 轻量中文纠错模型）"));
     auto* cg = new QGridLayout(cfgBox);
     cg->setSpacing(8);
 
 #ifdef PROOF_HAVE_ONNX
-    const QString ortText = QString::fromUtf8("已编译 ONNX Runtime CPU 引擎（PROOF_WITH_ONNX=ON）");
+    const QString ortText = QString::fromUtf8("已编译 ONNX Runtime CPU 推理引擎（PROOF_WITH_ONNX=ON · 支持 INT8 动态量化）");
     const QString ortStyle = QString::fromUtf8("color: #15803D; font-weight: 600;");
 #else
     const QString ortText = QString::fromUtf8("当前构建未启用 ONNX Runtime（PROOF_WITH_ONNX=OFF，仅校验清单并安全回退规则模式）");
@@ -68,34 +79,78 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     runtimeStatusLabel_->setStyleSheet(ortStyle);
     runtimeStatusLabel_->setWordWrap(true);
 
-    enableChk_ = new QCheckBox(QString::fromUtf8("启用全面校审模型增强（若校验失败将自动回退规则模式）"));
+    enableChk_ = new QCheckBox(QString::fromUtf8("启用深度模型校审增强（Shift+F5；若未配置或校验失败自动平滑回退 18 类规则模式）"));
     enableChk_->setChecked(true);
 
+    activeBackendCombo_ = new QComboBox;
+    activeBackendCombo_->addItem(QString::fromUtf8("ONNX INT8 轻量纠错编码器（已实装：rbt3 / albert-tiny / macbert4csc）"),
+                                 QStringLiteral("onnx_csc"));
+    activeBackendCombo_->addItem(QString::fromUtf8("ELECTRA-Small 疑似错漏字判别器（扩展槽位 A）"),
+                                 QStringLiteral("onnx_electra"));
+    activeBackendCombo_->addItem(QString::fromUtf8("KenLM 量化统计语言模型（扩展槽位 B）"),
+                                 QStringLiteral("kenlm_ngram"));
+    activeBackendCombo_->addItem(QString::fromUtf8("GGUF 微型指令公文语病模型（扩展槽位 C）"),
+                                 QStringLiteral("gguf_llm"));
+
+    presetCombo_ = new QComboBox;
+    applyPresetBtn_ = new QPushButton(QString::fromUtf8("选用此内置/本地模型包"));
+
     dirEdit_ = new QLineEdit;
-    dirEdit_->setPlaceholderText(QString::fromUtf8("选择包含 manifest.json 的本地模型包目录…"));
+    dirEdit_->setPlaceholderText(QString::fromUtf8("包含 manifest.json、model.onnx 与 vocab.txt 的本地目录…"));
     browseBtn_ = new QPushButton(QString::fromUtf8("浏览目录…"));
     clearBtn_ = new QPushButton(QString::fromUtf8("卸载/清空"));
-    verifyBtn_ = new QPushButton(QString::fromUtf8("重新校验"));
+    verifyBtn_ = new QPushButton(QString::fromUtf8("立即校验加载"));
 
     threadsSpin_ = new QSpinBox;
     threadsSpin_->setRange(1, 16);
     threadsSpin_->setValue(2);
-    threadsSpin_->setToolTip(QString::fromUtf8("ONNX Runtime CPU intra_op_num_threads 推荐 2~4"));
+    threadsSpin_->setToolTip(QString::fromUtf8("ONNX Runtime CPU intra_op_num_threads，办公机推荐 2~4"));
 
-    cg->addWidget(new QLabel(QString::fromUtf8("推理引擎")), 0, 0);
+    confidenceSpin_ = new QDoubleSpinBox;
+    confidenceSpin_->setRange(0.50, 0.99);
+    confidenceSpin_->setSingleStep(0.02);
+    confidenceSpin_->setDecimals(2);
+    confidenceSpin_->setValue(0.85);
+    confidenceSpin_->setToolTip(QString::fromUtf8("模型输出替换建议的最低 Softmax 置信度阈值（越高越严谨，推荐 0.82~0.90）"));
+
+    confusionChk_ = new QCheckBox(QString::fromUtf8("启用公文音近/形近混淆集防误报约束（防止模型篡改生僻专名）"));
+    confusionChk_->setChecked(true);
+
+    strategyCombo_ = new QComboBox;
+    strategyCombo_->addItem(QString::fromUtf8("自动匹配模型包（推荐）"), QStringLiteral("auto"));
+    strategyCombo_->addItem(QString::fromUtf8("单遍直出纠错（direct_csc · 极速）"), QStringLiteral("direct_csc"));
+    strategyCombo_->addItem(QString::fromUtf8("单遍 + 掩码复核（mlm_mask_verify · 深度）"), QStringLiteral("mlm_mask_verify"));
+
+    cg->addWidget(new QLabel(QString::fromUtf8("编译引擎")), 0, 0);
     cg->addWidget(runtimeStatusLabel_, 0, 1, 1, 3);
     cg->addWidget(enableChk_, 1, 0, 1, 4);
-    cg->addWidget(new QLabel(QString::fromUtf8("模型包目录")), 2, 0);
-    cg->addWidget(dirEdit_, 2, 1);
-    cg->addWidget(browseBtn_, 2, 2);
-    cg->addWidget(clearBtn_, 2, 3);
-    cg->addWidget(new QLabel(QString::fromUtf8("CPU 线程数")), 3, 0);
-    cg->addWidget(threadsSpin_, 3, 1);
-    cg->addWidget(verifyBtn_, 3, 2, 1, 2);
-    layout->addWidget(cfgBox);
+    cg->addWidget(new QLabel(QString::fromUtf8("激活后端")), 2, 0);
+    cg->addWidget(activeBackendCombo_, 2, 1, 1, 3);
+    cg->addWidget(new QLabel(QString::fromUtf8("发现本地包")), 3, 0);
+    cg->addWidget(presetCombo_, 3, 1, 1, 2);
+    cg->addWidget(applyPresetBtn_, 3, 3);
+    cg->addWidget(new QLabel(QString::fromUtf8("模型包目录")), 4, 0);
+    cg->addWidget(dirEdit_, 4, 1);
+    cg->addWidget(browseBtn_, 4, 2);
+    cg->addWidget(clearBtn_, 4, 3);
 
-    // 清单与完整性校验面板
-    auto* valBox = new QGroupBox(QString::fromUtf8("清单解析与完整性校验（manifest.json & SHA-256）"));
+    auto* paramRow = new QWidget;
+    auto* pl = new QHBoxLayout(paramRow);
+    pl->setContentsMargins(0, 0, 0, 0);
+    pl->setSpacing(10);
+    pl->addWidget(new QLabel(QString::fromUtf8("CPU 线程:")));
+    pl->addWidget(threadsSpin_);
+    pl->addWidget(new QLabel(QString::fromUtf8("最低置信度:")));
+    pl->addWidget(confidenceSpin_);
+    pl->addWidget(new QLabel(QString::fromUtf8("推理策略:")));
+    pl->addWidget(strategyCombo_, 1);
+    pl->addWidget(verifyBtn_);
+    cg->addWidget(new QLabel(QString::fromUtf8("推理参数")), 5, 0);
+    cg->addWidget(paramRow, 5, 1, 1, 3);
+    cg->addWidget(confusionChk_, 6, 1, 1, 3);
+    mainLay->addWidget(cfgBox);
+
+    auto* valBox = new QGroupBox(QString::fromUtf8("模型清单解析与会话加载校验（manifest.json · SHA-256 · Ort::Session）"));
     auto* vl = new QVBoxLayout(valBox);
     validationBadge_ = new QLabel;
     validationBadge_->setWordWrap(true);
@@ -103,14 +158,81 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     manifestDetailEdit_->setReadOnly(true);
     vl->addWidget(validationBadge_);
     vl->addWidget(manifestDetailEdit_, 1);
-    layout->addWidget(valBox, 1);
+    mainLay->addWidget(valBox, 1);
 
-    // 底部按钮
+    tabs_->addTab(tabMain, QString::fromUtf8("主纠错引擎（已集成 ONNX INT8）"));
+
+    // ==================== Tab 2：预留扩展引擎插件槽位管理 ====================
+    auto* tabExt = new QWidget;
+    auto* extLay = new QVBoxLayout(tabExt);
+    extLay->setContentsMargins(6, 6, 6, 6);
+    extLay->setSpacing(10);
+
+    auto* extIntro = new QLabel(QString::fromUtf8(
+        "以下扩展槽位已统一对接 ICscBackend 工厂接口与 proofreader-model-config-v2 配置规范，供后续按需挂载进阶模型包：\n"
+        "• 槽位 A（onnx_electra）：hfl/chinese-electra-180g-small-discriminator (~13MB)，专司漏字/多字可疑位置判别；\n"
+        "• 槽位 B（kenlm_ngram）：KenLM 8~25MB 量化字符级 N-gram 语言模型，微秒级无神经算子低配机兜底；\n"
+        "• 槽位 C（gguf_llm）：Qwen3-0.6B / Qwen2.5-0.5B GGUF Q4_K_M (~360MB)，仅对疑似病句做受控字符级 Diff 建议。"));
+    extIntro->setWordWrap(true);
+    extIntro->setStyleSheet(QString::fromUtf8("color: #334155; font-size: 12px; background: #F8FAFC; "
+                                              "border: 1px solid #E2E8F0; border-radius: 6px; padding: 8px;"));
+    extLay->addWidget(extIntro);
+
+    const auto defCfg = ModelRuntimeConfig::defaults();
+    for (const auto& slot : defCfg.extensionSlots) {
+        auto* box = new QGroupBox(QString::fromStdString(slot.displayName));
+        auto* g = new QGridLayout(box);
+        g->setSpacing(6);
+
+        ExtSlotWidgets sw;
+        sw.slotId = slot.slotId;
+        sw.displayName = slot.displayName;
+        sw.enabledChk = new QCheckBox(QString::fromUtf8("登记启用该扩展槽位（ID: %1）")
+                                          .arg(QString::fromStdString(slot.slotId)));
+        sw.enabledChk->setChecked(slot.enabled);
+        sw.dirEdit = new QLineEdit;
+        sw.dirEdit->setPlaceholderText(QString::fromUtf8("选择本地扩展模型包目录…"));
+        auto* bBtn = new QPushButton(QString::fromUtf8("浏览…"));
+        sw.paramEdit = new QLineEdit(QString::fromStdString(slot.extraParam));
+        sw.statusLbl = new QLabel;
+        sw.statusLbl->setWordWrap(true);
+        sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
+
+        g->addWidget(sw.enabledChk, 0, 0, 1, 3);
+        g->addWidget(new QLabel(QString::fromUtf8("模型路径:")), 1, 0);
+        g->addWidget(sw.dirEdit, 1, 1);
+        g->addWidget(bBtn, 1, 2);
+        g->addWidget(new QLabel(QString::fromUtf8("运行参数:")), 2, 0);
+        g->addWidget(sw.paramEdit, 2, 1, 1, 2);
+        g->addWidget(new QLabel(QString::fromUtf8("槽位状态:")), 3, 0);
+        g->addWidget(sw.statusLbl, 3, 1, 1, 2);
+
+        QLineEdit* targetEdit = sw.dirEdit;
+        connect(bBtn, &QPushButton::clicked, this, [this, targetEdit]() {
+            const QString d = QFileDialog::getExistingDirectory(
+                this, QString::fromUtf8("选择扩展模型目录"), targetEdit->text());
+            if (!d.isEmpty()) {
+                targetEdit->setText(d);
+                refreshExtensionStatuses();
+            }
+        });
+        connect(sw.enabledChk, &QCheckBox::toggled, this, [this](bool) { refreshExtensionStatuses(); });
+        connect(sw.dirEdit, &QLineEdit::textChanged, this, [this](const QString&) { refreshExtensionStatuses(); });
+
+        extWidgets_.push_back(sw);
+        extLay->addWidget(box);
+    }
+    extLay->addStretch(1);
+    tabs_->addTab(tabExt, QString::fromUtf8("扩展模型预留槽位（3 类接口）"));
+
+    layout->addWidget(tabs_, 1);
+
+    // 底部按钮栏
     auto* bottom = new QHBoxLayout;
     pathLabel_ = new QLabel(QString::fromUtf8("配置文件：") + configPath_);
     pathLabel_->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 11px;"));
     pathLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    saveBtn_ = new QPushButton(QString::fromUtf8("保存配置"));
+    saveBtn_ = new QPushButton(QString::fromUtf8("保存模型配置"));
     saveBtn_->setObjectName(QStringLiteral("primaryBtn"));
     cancelBtn_ = new QPushButton(QString::fromUtf8("取消"));
     bottom->addWidget(pathLabel_, 1);
@@ -120,35 +242,85 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
 
     connect(browseBtn_, &QPushButton::clicked, this, &ModelConfigDialog::onBrowseDir);
     connect(clearBtn_, &QPushButton::clicked, this, &ModelConfigDialog::onClearDir);
+    connect(applyPresetBtn_, &QPushButton::clicked, this, &ModelConfigDialog::onApplyPresetClicked);
     connect(verifyBtn_, &QPushButton::clicked, this, &ModelConfigDialog::onVerifyClicked);
     connect(saveBtn_, &QPushButton::clicked, this, &ModelConfigDialog::onSaveClicked);
     connect(cancelBtn_, &QPushButton::clicked, this, &QDialog::reject);
     connect(enableChk_, &QCheckBox::toggled, this, [this](bool) { runValidation(); });
+    connect(activeBackendCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int) { runValidation(); });
 
+    populateDiscoveredPresets();
     loadFromFile();
+    refreshExtensionStatuses();
     runValidation();
 }
 
-void ModelConfigDialog::loadFromFile() {
-    if (configPath_.isEmpty() || !QFileInfo::exists(configPath_)) {
-        const QByteArray envPack = qgetenv("PROOF_MODEL_PACK_DIR");
-        if (!envPack.isEmpty()) dirEdit_->setText(QString::fromUtf8(envPack));
+void ModelConfigDialog::populateDiscoveredPresets() {
+    presetCombo_->clear();
+    const auto packs = discoverLocalModelPacks();
+    if (packs.empty()) {
+        presetCombo_->addItem(QString::fromUtf8("（暂未在 models/ 下发现本地模型包）"), QString());
+        applyPresetBtn_->setEnabled(false);
         return;
     }
-    QFile f(configPath_);
-    if (!f.open(QIODevice::ReadOnly)) return;
-    QJsonParseError err{};
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject()) return;
-    const QJsonObject o = doc.object();
-    enableChk_->setChecked(o.value(QStringLiteral("enabled")).toBool(true));
-    dirEdit_->setText(o.value(QStringLiteral("model_pack_path")).toString());
-    threadsSpin_->setValue(o.value(QStringLiteral("threads")).toInt(2));
+    for (const auto& p : packs) {
+        presetCombo_->addItem(QString::fromStdString(p.label + " — " + p.path),
+                              QString::fromStdString(p.path));
+    }
+    applyPresetBtn_->setEnabled(true);
+}
+
+void ModelConfigDialog::loadFromFile() {
+    const ModelRuntimeConfig cfg = resolveActiveModelConfig(configPath_.toStdString());
+    enableChk_->setChecked(cfg.enabled);
+    const int bIdx = activeBackendCombo_->findData(QString::fromStdString(backendKindToId(cfg.activeBackend)));
+    if (bIdx >= 0) activeBackendCombo_->setCurrentIndex(bIdx);
+    dirEdit_->setText(QString::fromStdString(cfg.modelPackDir));
+    threadsSpin_->setValue(cfg.threads);
+    confidenceSpin_->setValue(cfg.minConfidence);
+    confusionChk_->setChecked(cfg.requireConfusionSet);
+    const int sIdx = strategyCombo_->findData(QString::fromStdString(cfg.inferenceStrategy));
+    if (sIdx >= 0) strategyCombo_->setCurrentIndex(sIdx);
+
+    for (auto& sw : extWidgets_) {
+        for (const auto& s : cfg.extensionSlots) {
+            if (s.slotId == sw.slotId) {
+                sw.enabledChk->setChecked(s.enabled);
+                sw.dirEdit->setText(QString::fromStdString(s.packDir));
+                sw.paramEdit->setText(QString::fromStdString(s.extraParam));
+                break;
+            }
+        }
+    }
+}
+
+ModelRuntimeConfig ModelConfigDialog::runtimeConfig() const {
+    ModelRuntimeConfig cfg = ModelRuntimeConfig::defaults();
+    cfg.enabled = enableChk_->isChecked();
+    cfg.activeBackend = backendKindFromId(activeBackendCombo_->currentData().toString().toStdString());
+    cfg.modelPackDir = dirEdit_->text().trimmed().toStdString();
+    cfg.threads = threadsSpin_->value();
+    cfg.minConfidence = confidenceSpin_->value();
+    cfg.requireConfusionSet = confusionChk_->isChecked();
+    cfg.inferenceStrategy = strategyCombo_->currentData().toString().toStdString();
+    cfg.extensionSlots.clear();
+    for (const auto& sw : extWidgets_) {
+        cfg.extensionSlots.push_back({
+            sw.slotId,
+            sw.displayName,
+            sw.enabledChk->isChecked(),
+            sw.dirEdit->text().trimmed().toStdString(),
+            sw.paramEdit->text().trimmed().toStdString()
+        });
+    }
+    return cfg;
 }
 
 void ModelConfigDialog::setModelPackDir(const QString& dir, bool enabled) {
     dirEdit_->setText(dir);
     enableChk_->setChecked(enabled);
+    activeBackendCombo_->setCurrentIndex(0);
     runValidation();
 }
 
@@ -173,31 +345,71 @@ void ModelConfigDialog::onClearDir() {
     runValidation();
 }
 
-void ModelConfigDialog::onVerifyClicked() {
+void ModelConfigDialog::onApplyPresetClicked() {
+    const QString path = presetCombo_->currentData().toString();
+    if (path.isEmpty()) return;
+    dirEdit_->setText(path);
+    enableChk_->setChecked(true);
+    activeBackendCombo_->setCurrentIndex(0);
     runValidation();
 }
 
+void ModelConfigDialog::onVerifyClicked() {
+    populateDiscoveredPresets();
+    refreshExtensionStatuses();
+    runValidation();
+}
+
+void ModelConfigDialog::refreshExtensionStatuses() {
+    const auto cfg = runtimeConfig();
+    for (auto& sw : extWidgets_) {
+        ModelRuntimeConfig probe = cfg;
+        probe.enabled = true;
+        probe.activeBackend = backendKindFromId(sw.slotId);
+        auto backend = makeConfiguredModelBackend(probe);
+        if (backend->available()) {
+            sw.statusLbl->setText(QString::fromUtf8("已就绪 (%1)").arg(QString::fromStdString(backend->backendName())));
+            sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #15803D; font-size: 12px; font-weight: 600;"));
+        } else {
+            sw.statusLbl->setText(QString::fromStdString(backend->unavailableReason()));
+            sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
+        }
+    }
+}
+
 void ModelConfigDialog::runValidation() {
-    const QString dir = dirEdit_->text().trimmed();
-    if (!enableChk_->isChecked() || dir.isEmpty()) {
-        validationBadge_->setText(QString::fromUtf8("状态：未配置或已停用模型（当前将使用规则模式）"));
+    const ModelRuntimeConfig cfg = runtimeConfig();
+    if (!cfg.enabled || (cfg.activeBackend == ModelBackendKind::OnnxCscEncoder && cfg.modelPackDir.empty())) {
+        validationBadge_->setText(QString::fromUtf8("状态：未配置或已停用模型（当前使用 18 类本地增强规则模式）"));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #475569; font-weight: 600;"));
         manifestDetailEdit_->setPlainText(QString::fromUtf8(
-            "模型包标准目录布局示例：\n"
-            "  model-packs/csc-small-0.1/\n"
-            "  ├── manifest.json\n"
-            "  ├── model.onnx\n"
-            "  ├── vocab.txt / tokenizer.json\n"
+            "推荐轻量级离线模型包布局（models/rbt3-csc-int8 或 models/albert-tiny-csc-int8）：\n"
+            "  models/rbt3-csc-int8/\n"
+            "  ├── manifest.json       (含模型 ID、opset、normalization 与 SHA-256)\n"
+            "  ├── model.onnx          (INT8 动态量化权重，约 5MB ~ 36MB)\n"
+            "  ├── vocab.txt           (BERT/RoBERTa WordPiece 中文词表)\n"
+            "  ├── confusion_set.txt   (可选：附加自定义同音形近字表)\n"
             "  ├── model_card.md\n"
-            "  ├── LICENSE\n"
             "  └── SHA256SUMS\n\n"
-            "提示：无模型权重时，全部 12 条公文规则、专名词典与英文拼写检查仍完整可用。"));
+            "提示：即使不加载模型，内置 18 类公文规则、专名词典与英文拼写检查也始终 100% 离线可用。"));
         return;
     }
 
-    auto backend = makeCscBackend(dir.toStdString());
+    auto backend = makeConfiguredModelBackend(cfg);
+    if (cfg.activeBackend != ModelBackendKind::OnnxCscEncoder) {
+        validationBadge_->setText(QString::fromUtf8("当前选中扩展槽位 [%1]：%2")
+            .arg(QString::fromStdString(backend->backendName()),
+                 QString::fromStdString(backend->unavailableReason())));
+        validationBadge_->setStyleSheet(QString::fromUtf8("color: #B45309; font-weight: 600;"));
+        manifestDetailEdit_->setPlainText(QString::fromUtf8(
+            "扩展槽位 [%1] 接口已预留就绪；在对应运行时插件挂载前，校审将自动安全回退至 18 类本地规则引擎。\n"
+            "如需立即使用深度中文纠错模型，请将“激活后端”切回“ONNX INT8 轻量纠错编码器”。")
+            .arg(QString::fromStdString(backend->backendName())));
+        return;
+    }
+
+    const QString dir = QString::fromStdString(cfg.modelPackDir);
     const QString mPath = QDir(dir).filePath(QStringLiteral("manifest.json"));
-    QStringList lines;
     if (!QFileInfo::exists(mPath)) {
         validationBadge_->setText(QString::fromUtf8("校验失败：目录中缺少 manifest.json"));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #DC2626; font-weight: 600;"));
@@ -220,20 +432,32 @@ void ModelConfigDialog::runValidation() {
         return;
     }
 
+    const QFileInfo modelFi(QDir(dir).filePath(QString::fromStdString(manifest.modelFile)));
+    const double sizeMb = modelFi.exists() ? (modelFi.size() / (1024.0 * 1024.0)) : 0.0;
+
+    QStringList lines;
     lines << QString::fromUtf8("模型 ID     : %1").arg(QString::fromStdString(manifest.id));
     lines << QString::fromUtf8("模型版本    : %1").arg(QString::fromStdString(manifest.version));
+    lines << QString::fromUtf8("权重体积    : %1 MB (%2)")
+                 .arg(QString::number(sizeMb, 'f', 2), QString::fromStdString(manifest.modelFile));
     lines << QString::fromUtf8("Runtime/格式: %1 / %2 (opset %3)")
                  .arg(QString::fromStdString(manifest.runtime),
                       QString::fromStdString(manifest.format))
                  .arg(manifest.opset);
-    lines << QString::fromUtf8("最大 Token  : %1").arg(manifest.maxTokens);
-    lines << QString::fromUtf8("Tokenizer   : %1").arg(QString::fromStdString(manifest.tokenizerType));
-    lines << QString::fromUtf8("期望模型文件: %1").arg(QString::fromStdString(manifest.modelFile));
-    lines << QString::fromUtf8("期望 SHA256 : %1").arg(QString::fromStdString(manifest.sha256));
-    lines << QString::fromUtf8("后端实例    : %1").arg(QString::fromStdString(backend->backendName()));
+    lines << QString::fromUtf8("最大窗口长度: %1 tokens").arg(manifest.maxTokens);
+    lines << QString::fromUtf8("分词与策略  : %1 · %2")
+                 .arg(QString::fromStdString(manifest.tokenizerType),
+                      QString::fromStdString(manifest.normalization));
+    lines << QString::fromUtf8("SHA-256 校验: %1").arg(QString::fromStdString(manifest.sha256));
+    lines << QString::fromUtf8("防误报保护  : %1（最低置信度 %2）")
+                 .arg(cfg.requireConfusionSet ? QString::fromUtf8("公文同音/形近混淆集已开启")
+                                              : QString::fromUtf8("已关闭混淆集限制"),
+                      QString::number(cfg.minConfidence, 'f', 2));
 
     if (backend->available()) {
-        validationBadge_->setText(QString::fromUtf8("校验通过：模型包已就绪，可用于全面校审"));
+        validationBadge_->setText(
+            QString::fromUtf8("校验并加载成功：%1 已就绪，可使用“深度模型校审 (Shift+F5)”")
+                .arg(QString::fromStdString(manifest.id)));
         validationBadge_->setStyleSheet(QString::fromUtf8("color: #15803D; font-weight: 600;"));
     } else {
         validationBadge_->setText(QString::fromUtf8("不可用（将安全回退规则模式）：%1")
@@ -246,24 +470,9 @@ void ModelConfigDialog::runValidation() {
 }
 
 bool ModelConfigDialog::saveToFile(QString* errorOut) const {
-    if (configPath_.isEmpty()) {
-        if (errorOut) *errorOut = QString::fromUtf8("模型配置文件路径为空");
-        return false;
-    }
-    const QDir dir = QFileInfo(configPath_).absoluteDir();
-    if (!dir.mkpath(".")) {
-        if (errorOut) *errorOut = QString::fromUtf8("无法创建目录：%1").arg(dir.absolutePath());
-        return false;
-    }
-    QJsonObject o;
-    o.insert(QStringLiteral("schema"), QStringLiteral("proofreader-model-config-v1"));
-    o.insert(QStringLiteral("enabled"), enableChk_->isChecked());
-    o.insert(QStringLiteral("model_pack_path"), dirEdit_->text().trimmed());
-    o.insert(QStringLiteral("threads"), threadsSpin_->value());
-    const QByteArray bytes = QJsonDocument(o).toJson(QJsonDocument::Indented);
-    QSaveFile f(configPath_);
-    if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
-        if (errorOut) *errorOut = f.errorString();
+    std::string err;
+    if (!runtimeConfig().saveToFile(configPath_.toStdString(), &err)) {
+        if (errorOut) *errorOut = QString::fromStdString(err);
         return false;
     }
     return true;

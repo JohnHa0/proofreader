@@ -1,37 +1,64 @@
 #pragma once
-// OnnxCscBackend 骨架（implement.md §P5.1 / T8）。
-// 按 ModelManifest 校验本地模型包；ONNX Runtime 未编译或缺权重时
-// available()==false 并给出诚实原因，由调用方自动回退规则模式。
-// 绝不伪造错字结果；真实 CPU 推理（ORT Session）属 T9（当前 BLOCKED）。
+// OnnxCscBackend（v0.6.0 真实 CPU ONNX Runtime 推理实现）：
+//   - 支持轻量级中文纠错编码器模型：hfl/rbt3（~36MB INT8）、albert-tiny-chinese（~5MB INT8）、macbert4csc（INT8）
+//   - 内置纯 C++ WordPiece 分词器 + 公文音形混淆集防误报解码器 + 句子分窗去重
+//   - 同时支持 direct_csc（单遍直出纠错）与 mlm_mask_verify（低概率疑点掩码验证）双模式
+//   - 完全离线；未编译 ORT 或模型校验失败时诚实返回原因并自动回退规则引擎。
 #include "proofreader/api/types.h"
+#include "inference/cscDecoder.h"
+#include "inference/modelConfig.h"
 #include "inference/modelManifest.h"
+#include "inference/wordpieceTokenizer.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace proofreader {
 
+struct OnnxRuntimeOptions {
+    int threads = 2;
+    double minConfidence = 0.85;
+    bool requireConfusionSet = true;
+    std::string inferenceStrategy = "auto";  // "auto" | "direct_csc" | "mlm_mask_verify"
+};
+
 class OnnxCscBackend final : public ICscBackend {
 public:
-    // modelPackDir 为空表示“未配置模型包”（回退规则模式）。
-    explicit OnnxCscBackend(const std::string& modelPackDir);
+    explicit OnnxCscBackend(const std::string& modelPackDir,
+                            const OnnxRuntimeOptions& opts = OnnxRuntimeOptions{});
+    ~OnnxCscBackend() override;
 
     std::string backendName() const override { return "onnx"; }
+    std::string modelId() const override { return manifest_.id.empty() ? "onnx" : manifest_.id; }
+    std::string modelVersion() const override { return manifest_.version; }
     bool available() const override { return available_; }
     std::string unavailableReason() const override { return unavailableReason_; }
-    // 骨架阶段不产生任何候选；即便 available_ 为 true（未来 ORT 构建）也在此实现推理。
-    std::vector<Issue> suggest(const TextBlock&) const override { return {}; }
 
-    // 供测试/诊断：加载得到的清单与校验问题（诚实暴露）。
+    std::vector<Issue> suggest(const TextBlock& block) const override;
+
     const ModelManifest& manifest() const { return manifest_; }
     const ManifestValidation& validation() const { return validation_; }
+    static bool isOnnxCompiledIn();
 
 private:
     void init(const std::string& modelPackDir);
     bool onnxRuntimeCompiled() const;
+    bool runForward(const std::vector<int64_t>& inputIds,
+                    const std::vector<int64_t>& attentionMask,
+                    const std::vector<int64_t>& tokenTypeIds,
+                    std::vector<float>& logitsOut,
+                    size_t& seqLenOut,
+                    size_t& vocabSizeOut) const;
 
+    struct OrtHolder;
+    std::unique_ptr<OrtHolder> ort_;
+
+    OnnxRuntimeOptions opts_;
     ModelManifest manifest_{};
     ManifestValidation validation_{};
+    inference::WordPieceTokenizer tokenizer_;
+    inference::ConfusionSet confusion_;
     bool available_ = false;
     std::string unavailableReason_;
 };

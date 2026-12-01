@@ -700,7 +700,11 @@ exporter::ReportMeta MainWindow::reportMeta() const {
     meta.sourcePath = result_.file;
     meta.fileSha256 = result_.sourceSha256;
     meta.kind = result_.kind;
-    meta.runMode = "rules";
+    meta.hasModel = result_.modelUsed;
+    meta.runMode = result_.modelUsed ? "rules+model" : "rules";
+    meta.modelPackVersion = result_.modelUsed
+        ? (result_.modelId + (result_.modelVersion.empty() ? "" : ("-" + result_.modelVersion)))
+        : "";
     meta.rulesPackVersion = result_.rulesPackVersion;
     meta.softwareVersion = PROOFREADER_VERSION;
     meta.platformArch = QSysInfo::currentCpuArchitecture().toStdString();
@@ -881,13 +885,14 @@ void MainWindow::onExportCopy() {
 }
 
 void MainWindow::updateModelStatus() {
-    const QString packDir = service_.activeModelPackDir();
-    auto backend = makeCscBackend(packDir.toStdString());
+    const auto mcfg = service_.activeModelConfig();
+    auto backend = makeConfiguredModelBackend(mcfg);
     modelAvailable_ = backend->available();
     if (modelAvailable_) {
-        statusModel_->setText(QString::fromUtf8("模型：就绪 (%1)")
-            .arg(QString::fromStdString(backend->backendName())));
-        actFull_->setToolTip(QString::fromUtf8("使用规则 + 本地 CSC 模型进行深度校审"));
+        statusModel_->setText(QString::fromUtf8("引擎：18类规则 + %1")
+            .arg(QString::fromStdString(backend->modelId())));
+        actFull_->setToolTip(QString::fromUtf8("执行 18 类公文规则 + 本地轻量模型（%1）深度校审（Shift+F5）")
+            .arg(QString::fromStdString(backend->modelId())));
     } else {
         statusModel_->setText(QString::fromUtf8("引擎：18类本地增强规则"));
         actFull_->setToolTip(QString::fromUtf8("模型未就绪：%1（点击“模型配置…”管理）")
@@ -2151,7 +2156,7 @@ void MainWindow::onAbout() {
             "<p style='margin-top:0;color:#475569;'>版本：<b>v%2</b>（构建日期：%3 · 架构：%4）</p>"
             "<p>面向党政机关与政企办公场景的轻量级、商业化<b>纯离线公文智能校审工作台</b>。</p>"
             "<ul>"
-            "<li><b>18 类精悍内置规则引擎</b>：错别字、漏字、否定失当、句式杂糅、发文字号六角括号规范、百分数/概数/倍数规范、标点精细规范、法定计量单位大小写、多级标题跳号、25+ 部委专名词典及全文一致性检查。</li>"
+            "<li><b>18 类精悍内置规则引擎 + ONNX INT8 轻量中文纠错模型</b>：支持 hfl/rbt3（~36MB）与 albert-tiny-chinese（~5MB）本地离线推理，叠加同音/形近混淆集守卫，覆盖错别字、漏字、否定失当、句式杂糅、发文字号六角括号规范、百分数/概数/倍数规范、法定计量单位大小写及全文一致性检查，并预留 ELECTRA/KenLM/GGUF 扩展管理槽位。</li>"
             "<li><b>定稿级自动更正工作流</b>：严格分离自动更正与人工核阅提示，接受即在窗口生成干净定稿并自动推进下一条。</li>"
             "<li><b>安全红线承诺</b>：100% 本地离线运行，零网络外发；原文档严格只读，仅输出全新修订副本。</li>"
             "</ul>"

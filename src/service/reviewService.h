@@ -5,6 +5,7 @@
 // 完全离线；不修改原始文档。
 #include "proofreader/api/types.h"
 #include "document/documentSnapshot.h"
+#include "inference/modelConfig.h"
 
 #include <QObject>
 #include <QString>
@@ -31,6 +32,9 @@ struct ReviewResult {
     std::vector<Issue> issues;
     std::vector<std::string> warnings;
     std::vector<std::pair<std::string, std::string>> rules;  // (rule_id, version)
+    bool modelUsed = false;
+    std::string modelId;
+    std::string modelVersion;
     int64_t elapsedMs = 0;
     bool cancelled = false; // 是否被用户取消（结果不完整）
 };
@@ -52,13 +56,16 @@ public:
                  const QString& docTypeOverride = QString(),
                  const QString& userRulesOverridePath = QString(),
                  const QString& userRulesPackPath = QString(),
-                 const QString& modelPackDir = QString())
+                 const QString& modelPackDir = QString(),
+                 const QString& userModelConfigPath = QString())
         : QObject(parent), path_(path), fullMode_(fullMode),
           userDictPath_(userDictPath), userTermDictPath_(userTermDictPath),
           docTypeOverride_(docTypeOverride),
           userRulesOverridePath_(userRulesOverridePath),
           userRulesPackPath_(userRulesPackPath),
-          modelPackDir_(modelPackDir), cancelFlag_(cancelFlag) {}
+          modelPackDir_(modelPackDir),
+          userModelConfigPath_(userModelConfigPath),
+          cancelFlag_(cancelFlag) {}
 
 public slots:
     void run();
@@ -79,6 +86,7 @@ private:
     QString userRulesOverridePath_;
     QString userRulesPackPath_;
     QString modelPackDir_;
+    QString userModelConfigPath_;
     std::atomic<bool>* cancelFlag_ = nullptr;
 };
 
@@ -116,6 +124,7 @@ public:
     // 离线模型配置（持久化于用户目录）。
     void setUserModelConfigPath(const QString& path);
     QString userModelConfigPath() const;
+    ModelRuntimeConfig activeModelConfig() const;
     QString activeModelPackDir() const;
 
 signals:
