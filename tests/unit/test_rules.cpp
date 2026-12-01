@@ -94,6 +94,21 @@ private slots:
             {"本着公开透明为原则。", "本着", "以", FixKind::Replace},
             {"互相彼此沟通。", "彼此", "", FixKind::Delete},
             {"目的是为了改善生活。", "为了", "", FixKind::Delete},
+            {"改进基层的生产条件。", "改进", "改善", FixKind::Replace},
+            {"必须履行处罚决定。", "履行", "执行", FixKind::Replace},
+            {"认真执行法定职责。", "执行", "履行", FixKind::Replace},
+            {"我们要建立优异成绩。", "建立", "取得", FixKind::Replace},
+            {"各部门要取得工作机制。", "取得", "建立", FixKind::Replace},
+            {"大家要提高重重困难。", "提高", "克服", FixKind::Replace},
+            {"尽管预算紧张，因此我们继续推进。", "因此", "但是", FixKind::Replace},
+            {"因为下雨，但是比赛取消了。", "但是", "", FixKind::ReviewOnly},
+            {"只要措施到位，才能取得成效。", "才", "就", FixKind::Replace},
+            {"不是缺少能力，而且缺少准备。", "而且", "", FixKind::ReviewOnly},
+            {"围绕群众需求为中心。", "围绕", "以", FixKind::Replace},
+            {"从群众需求为出发点。", "从", "以", FixKind::Replace},
+            {"原因是由于沟通不足。", "由于", "", FixKind::Delete},
+            {"我亲眼目睹到事故发生。", "到", "", FixKind::Delete},
+            {"由于暴雨，使道路中断。", "由于暴雨，使", "", FixKind::ReviewOnly},
             {"通过持续努力，使工作有序推进。", "通过持续努力，使", "", FixKind::ReviewOnly}
         };
         for (const auto& example : cases) {
@@ -110,6 +125,12 @@ private slots:
                 "召开专项工作会议。", "举行项目启动仪式。", "履行法定职责。", "执行处罚决定。",
                 "虽然条件艰苦，但是大家没有放弃。", "因为下雨，所以比赛取消了。", "只有三个人，就完成了任务。",
                 "只有这样，才能取得进步。", "不仅提高效率，而且降低成本。", "通过持续努力，我们取得了进步。"}) {
+            const auto block = makeBlock("p", text);
+            QVERIFY2(detector.check(block, {block}).empty(), text);
+        }
+        for (const auto* text : {"充分发挥优良传统的优势。", "增强工作效率意识。", "扩大服务水平评价范围。",
+                "改善工作方法的适应性。", "改进生产条件的保障机制。", "召开项目启动仪式筹备会议。",
+                "建立良好成绩评估体系。", "执行法定职责清单中的要求。", "请发送到 test@example.com。"}) {
             const auto block = makeBlock("p", text);
             QVERIFY2(detector.check(block, {block}).empty(), text);
         }

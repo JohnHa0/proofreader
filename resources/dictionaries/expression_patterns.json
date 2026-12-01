@@ -3,21 +3,21 @@
   "patterns": [
     {
       "id": "collocation.efficiency",
-      "pattern": "(增强)[^，。；！？\\n]{0,32}(?:工作|生产|办事|运行|服务)效率",
+      "pattern": "(增强)[^，。；！？\\n]{0,32}(?:工作|生产|办事|运行|服务)效率(?=[，。；！？、和与及]|以及|$)",
       "replacement": "提高",
       "explanation": "动宾搭配可斟酌：效率通常用“提高”",
       "review_only": false
     },
     {
       "id": "collocation.level",
-      "pattern": "(加强|扩大)[^，。；！？\\n]{0,32}(?:技术|服务|管理|业务|保障)水平",
+      "pattern": "(加强|扩大)[^，。；！？\\n]{0,32}(?:技术|服务|管理|业务|保障)水平(?=[，。；！？、和与及]|以及|$)",
       "replacement": "提高",
       "explanation": "动宾搭配可斟酌：“水平”通常与“提高”搭配",
       "review_only": false
     },
     {
       "id": "collocation.tradition",
-      "pattern": "(发挥)[^，。；！？\\n]{0,32}(?:优良|光荣|革命)传统",
+      "pattern": "(发挥)[^，。；！？\\n]{0,32}(?:优良|光荣|革命)传统(?=[，。；！？、和与及]|以及|$)",
       "replacement": "发扬",
       "explanation": "“传统”通常与“发扬”搭配",
       "review_only": false
@@ -31,14 +31,14 @@
     },
     {
       "id": "collocation.method",
-      "pattern": "(改善)[^，。；！？\\n]{0,32}(?:工作方法|工作作风|教学方法)",
+      "pattern": "(改善)[^，。；！？\\n]{0,32}(?:工作方法|工作作风|教学方法)(?=[，。；！？、和与及]|以及|$)",
       "replacement": "改进",
       "explanation": "“方法、作风”通常与“改进”搭配",
       "review_only": false
     },
     {
       "id": "collocation.conditions",
-      "pattern": "(改进)[^，。；！？\\n]{0,32}(?:生活条件|办学条件|生产条件)",
+      "pattern": "(改进)[^，。；！？\\n]{0,32}(?:生活条件|办学条件|生产条件)(?=[，。；！？、和与及]|以及|$)",
       "replacement": "改善",
       "explanation": "“条件”通常与“改善”搭配",
       "review_only": false
@@ -59,14 +59,14 @@
     },
     {
       "id": "collocation.ceremony",
-      "pattern": "(召开)[^，。；！？\\n]{0,32}(?:签约仪式|开工仪式|启动仪式)",
+      "pattern": "(召开)[^，。；！？\\n]{0,32}(?:签约仪式|开工仪式|启动仪式)(?=[，。；！？、和与及]|以及|$)",
       "replacement": "举行",
       "explanation": "仪式通常用“举行”，会议通常用“召开”",
       "review_only": false
     },
     {
       "id": "collocation.achievement",
-      "pattern": "(建立)[^，。；！？\\n]{0,32}(?:显著成绩|优异成绩|良好成绩)",
+      "pattern": "(建立)[^，。；！？\\n]{0,32}(?:显著成绩|优异成绩|良好成绩)(?=[，。；！？、和与及]|以及|$)",
       "replacement": "取得",
       "explanation": "“成绩”通常与“取得”搭配",
       "review_only": false

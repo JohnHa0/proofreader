@@ -51,6 +51,10 @@ std::vector<Issue> R19Expression::check(const TextBlock& block, const std::vecto
             issue.category = pattern.category;
             issue.fixKind = pattern.reviewOnly ? FixKind::ReviewOnly : (issue.suggestion.empty() ? FixKind::Delete : FixKind::Replace);
             issue.advisoryHint = pattern.reviewOnly ? issue.explanation : "表达建议，请结合上下文确认后接受";
+            if (pattern.reviewOnly && !issue.suggestion.empty()) {
+                issue.advisoryHint += "；可考虑“" + issue.suggestion + "”等表述";
+                issue.suggestion.clear();
+            }
             issue.safeToOfferApply = false;
             result.push_back(std::move(issue));
         }

@@ -168,7 +168,6 @@ if(PROOF_HAVE_ONNX)
   target_include_directories(proofreader-core PUBLIC ${ONNXRUNTIME_INCLUDE_DIR})
   target_link_libraries(proofreader-core PUBLIC ${ONNXRUNTIME_LIBRARY})
   get_filename_component(_ORT_LIBDIR "${ONNXRUNTIME_LIBRARY}" DIRECTORY)
-  set_property(TARGET proofreader-core APPEND PROPERTY INTERFACE_LINK_OPTIONS "-Wl,-rpath,${_ORT_LIBDIR}")
 endif()
 
 add_executable(proofreader-cli src/cli/main.cpp)
@@ -362,7 +361,14 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/PACKAGING.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/USER_GUIDE.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/KNOWN_LIMITATIONS.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/MODEL_INTEGRATION.md
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/UPGRADE_0.8.0.md
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-evaluation-0.8.0.json
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-performance-0.8.0.json
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-packs-0.8.0.json
+              ${CMAKE_CURRENT_SOURCE_DIR}/docs/quality-0.8.0.json
         DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/images/model-config-0.8.0.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader/images)
 
 # --- CPack -------------------------------------------------------------------
 set(CPACK_PACKAGE_NAME "proofreader")

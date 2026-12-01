@@ -254,7 +254,7 @@ void MainWindow::buildUi() {
     actTermDict_ = bar->addAction(QString::fromUtf8("专名词典…"));
     actTermDict_->setToolTip(QString::fromUtf8("管理自定义机构名、简称/历史旧称映射及保护词"));
     actRuleSettings_ = bar->addAction(QString::fromUtf8("规则管理…"));
-    actRuleSettings_->setToolTip(QString::fromUtf8("查看 18 条内置规则、导入规则包、启停规则或调整严重度"));
+    actRuleSettings_->setToolTip(QString::fromUtf8("查看 19 条内置规则、导入规则包、启停规则或调整严重度"));
     actModelConfig_ = bar->addAction(QString::fromUtf8("模型配置…"));
     actModelConfig_->setToolTip(QString::fromUtf8("安装、校验离线中文纠错（CSC）模型包以启用深度模型校审"));
     actBatchReview_ = bar->addAction(QString::fromUtf8("批量校审…"));
@@ -678,12 +678,13 @@ void MainWindow::renderWelcomeGuide() {
         "<h3 style='color: #0F172A; margin-bottom: 6px;'>标准校审业务流程</h3>"
         "<ol style='margin-top: 4px; padding-left: 20px;'>"
         "<li><b>导入文稿</b>：点击<b>“打开文档…”</b>（<code>Ctrl+O</code>），或直接把 <code>.docx</code> / <code>.txt</code> 文件拖入窗口。</li>"
-        "<li><b>双轨审校与自动更正</b>：按 <code>F5</code> 启动校审。针对错别字、漏字、标点、空格、文号、单位等<b>自动更正项</b>，点击<b>“接受更正”</b>或<b>“一键全部更正”</b>即可在窗口内<b>直接替换为洁净定稿文字</b>；针对缺落款、缺附件、疑难日期等<b>人工核阅项</b>，仅作安全提示，绝不误改原文。</li>"
+        "<li><b>运行校审</b>：按 <code>F5</code> 执行快速规则校审，按 <code>Shift+F5</code> 使用模型联合校审。可逐条接受、修改或保留字词与表达建议，并在窗口中查看定稿预览；结构与文意问题会显示核对提示。</li>"
         "<li><b>导出定稿与审阅单</b>：点击<b>“导出更正后文档”</b>生成干净修正版 <code>_校订.docx</code> / <code>_校订.txt</code>（原件只读不动），或<b>“导出审阅报告”</b>留存 HTML/JSON 记录。</li>"
         "</ol>"
         "<h3 style='color: #0F172A; margin-bottom: 6px;'>内置 19 类精悍本地校审规则（无需大模型开箱即用）</h3>"
         "<ul style='margin-top: 4px; padding-left: 20px; color: #334155;'>"
         "<li><b>字词错漏与公文语病（R03/R13/R17）</b>：100+ 同音形近错别字与成语、核心专名/四字格漏字、双重否定失当、句式杂糅（如“超过…以上”“本着…为原则”）、法治/法制、报到/报道、考察/考查等。</li>"
+        "<li><b>用词与句式（R19＋上下文模型）</b>：动宾搭配、关联词关系、语义重复、主语结构及夹入字符；支持词语替换、长度变化与删除候选的语境比较，表达建议可直接接受或保留原文。</li>"
         "<li><b>公文文号、数值与单位规范（R04/R05/R14/R15/R18）</b>：发文字号自动换六角括号<code>〔〕</code>并去前导零与“第”字、百分数区间自动补齐<code>%</code>（<code>10~20%→10%～20%</code>）、概数去顿号、减少用倍语病提示、法定计量单位（<code>km/kg/kW/kWh</code>）与常见缩写（<code>GDP/CPI/IPv6/5G</code>）大小写归一、多余空格一键净除。</li>"
         "<li><b>标点、层级与全文一致性（R01/R02/R06–R12/R16）</b>：重复标点、错配/多余括号自动修复、残缺省略号/破折号归一、多级标题跳号修正、25+ 部委专名词典、英文拼写、公文五要素及附件/数值/简称全文一致性。</li>"
         "</ul>"

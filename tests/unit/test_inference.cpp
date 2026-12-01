@@ -1,7 +1,4 @@
-// 推理层纯函数单元测试（T9/P5）：句子分窗（自然句切分 + 带重叠长句窗口 + 码点映射回原文）
-// 与增量缓存键 (段落哈希, 模型, tokenizer, 词典, 配置)。
-// 这些是 P5.2 中不依赖 ONNX Runtime 的纯逻辑，可在当前构建（PROOF_WITH_ONNX=OFF）下真实测试。
-// 红线：推理本体（ORT 执行 / 线程调优 / FP32·INT8 指标 / ARM·x86 等价）仍为 BLOCKED，此处不伪造。
+// 推理策略、码点滑窗、分词解码与缓存测试。真实 ORT 模型和上下文评分见 test_model.cpp。
 #include <QtTest/QtTest>
 #include <string>
 #include <vector>

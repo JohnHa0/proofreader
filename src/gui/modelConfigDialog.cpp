@@ -485,7 +485,7 @@ void ModelConfigDialog::runValidation() {
     lines << QString("表达上下文  : %1").arg(contextPath.empty() ? "未配置（表达规则仍可使用）" : QString::fromStdString(contextPath));
     if (manifest.releaseStatus == "experimental")
         lines << QString::fromUtf8("发布状态    : 实验性增强；跨语料表现仍有差异，请结合上下文逐条确认建议");
-    lines << QString::fromUtf8("能力范围    : 字符替换；漏字、多字与数量核算需使用相应规则或其他模型能力");
+    lines << QString::fromUtf8("协同校审    : 主模型处理字词；配套模型复核表达；规则检查结构与数值一致性");
     lines << QString::fromUtf8("权重体积    : %1 MiB (%2)")
                  .arg(QString::number(sizeMb, 'f', 2), QString::fromStdString(manifest.modelFile));
     lines << QString::fromUtf8("Runtime/格式: %1 / %2 (opset %3)")
