@@ -1,5 +1,6 @@
 // 导出层公共实现（T6/P3）。完全离线，无网络访问。
 #include "export/exportCommon.h"
+#include "common/unicode.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -32,6 +33,11 @@ bool isPatchLocationSafe(const DocumentSnapshot& snap, const Issue& iss) {
     }
     if (!blk) return false;
     if (blk->readOnly || blk->unsupportedForPatch) return false;
+    if (snap.kind == "txt") {
+        const auto span = iss.anchor.span;
+        return span.endCp > span.startCp && span.endCp <= unicode::countCodePoints(blk->textUtf8) &&
+               unicode::sliceCp(blk->textUtf8, span.startCp, span.endCp) == iss.original;
+    }
     // 跨度必须落在单一 w:t 内且码点连续（V1 白名单）。
     const SourceMap* map = snap.mapFor(iss.anchor.blockId);
     if (!map || map->empty()) return false;

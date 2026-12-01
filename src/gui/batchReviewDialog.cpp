@@ -1,6 +1,7 @@
 #include "gui/batchReviewDialog.h"
 
 #include "common/config.h"
+#include "service/reviewService.h"
 #include "document/documentReader.h"
 #include "export/reportHtml.h"
 #include "rules/detectors.h"
@@ -36,6 +37,7 @@
 #include <QVBoxLayout>
 
 #include <sstream>
+#include <memory>
 
 namespace proofreader {
 
@@ -46,116 +48,43 @@ class BatchWorker : public QObject {
 public:
     BatchWorker(QStringList files, QString userDictPath, QString userTermDictPath,
                 QString userRulesOverridePath, QString docTypeOverride,
-                std::atomic<bool>* cancelFlag)
+                std::atomic<bool>* cancelFlag, QString userRulesPackPath)
         : files_(std::move(files)),
           userDictPath_(std::move(userDictPath)),
           userTermDictPath_(std::move(userTermDictPath)),
           userRulesOverridePath_(std::move(userRulesOverridePath)),
           docTypeOverride_(std::move(docTypeOverride)),
-          cancelFlag_(cancelFlag) {}
+          cancelFlag_(cancelFlag), userRulesPackPath_(std::move(userRulesPackPath)) {}
 
 public slots:
     void run() {
-        const AppConfig cfg = AppConfig::resolve();
-        std::vector<std::string> warns;
-        const std::string rulesJson = rules::resolveRulesJson("", warns);
-        auto pack = rules::loadRulePack(rulesJson);
-        if (!userRulesOverridePath_.isEmpty() && QFileInfo::exists(userRulesOverridePath_)) {
-            QFile rof(userRulesOverridePath_);
-            if (rof.open(QIODevice::ReadOnly)) {
-                const auto ovs = rules::loadRuleOverrides(rof.readAll().toStdString(), warns);
-                rules::applyRuleOverrides(pack, ovs);
-            }
-        }
-
-        auto termDict = rules::TermDictionary::load(rules::builtInTerminologyJson());
-        if (!userTermDictPath_.isEmpty() && QFileInfo::exists(userTermDictPath_)) {
-            QFile utf(userTermDictPath_);
-            if (utf.open(QIODevice::ReadOnly)) {
-                termDict.merge(rules::TermDictionary::load(utf.readAll().toStdString()));
-            }
-        }
-
-        std::vector<std::string> userWords;
-        if (!userDictPath_.isEmpty()) {
-            QFile uf(userDictPath_);
-            if (uf.open(QIODevice::ReadOnly)) {
-                std::istringstream iss(uf.readAll().toStdString());
-                std::string line;
-                while (std::getline(iss, line)) {
-                    if (!line.empty() && line.back() == '\r') line.pop_back();
-                    if (!line.empty() && line[0] != '#') userWords.push_back(line);
-                }
-            }
-        }
-
-        rules::HunspellEngine hunspell;
-        if (cfg.hunspellEnabled) {
-            QStringList dirs;
-            const QByteArray envDir = qgetenv("PROOF_HUNSPELL_DIR");
-            if (!envDir.isEmpty()) dirs << QString::fromUtf8(envDir);
-            const QString appDir = QCoreApplication::applicationDirPath();
-            dirs << QDir(appDir).filePath("../share/proofreader/dictionaries")
-                 << appDir + "/share/proofreader/dictionaries"
-                 << QStringLiteral("/usr/share/hunspell");
-            for (const QString& d : dirs) {
-                if (QFileInfo::exists(d + "/en_US.aff") && QFileInfo::exists(d + "/en_US.dic")) {
-                    hunspell.load((d + "/en_US.aff").toStdString(), (d + "/en_US.dic").toStdString());
-                    break;
-                }
-            }
-        }
-
-        rules::RuleEngine engine;
-        for (auto& det : rules::makeBuiltInDetectors()) engine.registerDetector(std::move(det));
-        engine.registerDetector(rules::makeTermDetector(termDict));
-        engine.registerDetector(rules::makeEnglishTypoDetector(hunspell, userWords));
-        engine.loadRules(pack);
-
         for (int i = 0; i < files_.size(); ++i) {
-            if (cancelFlag_ && cancelFlag_->load()) {
-                emit finished(true);
-                return;
-            }
+            if (cancelFlag_->load()) { emit finished(true); return; }
             emit itemStarted(i);
-
-            QElapsedTimer timer;
-            timer.start();
             BatchFileResult res;
             res.row = i;
             res.filePath = files_[i];
-
-            DocumentReader reader(cfg.securityLimits());
-            if (!reader.load(files_[i].toStdString())) {
-                res.ok = false;
-                res.error = reader.lastError();
-                res.elapsedMs = timer.elapsed();
-                emit itemFinished(res);
-                continue;
-            }
-            const DocumentSnapshot& snap = reader.snapshot();
-            res.kind = snap.kind;
-            std::string docType = snap.kind;
-            if (!docTypeOverride_.isEmpty() && docTypeOverride_ != QStringLiteral("all"))
-                docType = docTypeOverride_.toStdString();
-            else if (!cfg.docType.empty() && cfg.docType != "all")
-                docType = cfg.docType;
-
-            rules::CheckObserver obs;
-            obs.shouldCancel = [this]() { return cancelFlag_ && cancelFlag_->load(); };
-            const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
-            res.issues = engine.check(snap.blocks, docType, partHint, obs);
-
-            if (cancelFlag_ && cancelFlag_->load()) {
-                emit finished(true);
-                return;
-            }
-
-            res.ok = true;
+            QElapsedTimer timer;
+            timer.start();
+            // Run the same pipeline as single-document review on this worker thread.
+            ReviewWorker review(files_[i], false, userDictPath_, cancelFlag_, nullptr,
+                                userTermDictPath_, docTypeOverride_, userRulesOverridePath_,
+                                userRulesPackPath_);
+            connect(&review, &ReviewWorker::finished, &review, [&](ReviewResult result) {
+                res.ok = result.ok;
+                res.kind = result.kind;
+                res.issues = std::move(result.issues);
+                res.warnings = std::move(result.warnings);
+            });
+            connect(&review, &ReviewWorker::failed, &review, [&](const QString& error) {
+                res.error = error.toStdString();
+            });
+            review.run();
+            if (cancelFlag_->load()) { emit finished(true); return; }
             res.totalIssues = static_cast<int>(res.issues.size());
-            for (const auto& iss : res.issues) {
-                if (iss.severity == "error") ++res.errorCount;
-                else if (iss.severity == "warning") ++res.warningCount;
+            for (const auto& issue : res.issues) {
+                if (issue.severity == "error") ++res.errorCount;
+                else if (issue.severity == "warning") ++res.warningCount;
                 else ++res.suggestionCount;
             }
             res.elapsedMs = timer.elapsed();
@@ -176,6 +105,7 @@ private:
     QString userRulesOverridePath_;
     QString docTypeOverride_;
     std::atomic<bool>* cancelFlag_ = nullptr;
+    QString userRulesPackPath_;
 };
 
 }  // namespace
@@ -184,12 +114,12 @@ BatchReviewDialog::BatchReviewDialog(const QString& userDictPath,
                                      const QString& userTermDictPath,
                                      const QString& userRulesOverridePath,
                                      const QString& docTypeOverride,
-                                     QWidget* parent)
+                                     QWidget* parent, const QString& userRulesPackPath)
     : QDialog(parent),
       userDictPath_(userDictPath),
       userTermDictPath_(userTermDictPath),
       userRulesOverridePath_(userRulesOverridePath),
-      docTypeOverride_(docTypeOverride) {
+      docTypeOverride_(docTypeOverride), userRulesPackPath_(userRulesPackPath) {
     qRegisterMetaType<BatchFileResult>("proofreader::BatchFileResult");
     setWindowTitle(QString::fromUtf8("目录级批量校审队列"));
     resize(960, 580);
@@ -371,27 +301,30 @@ void BatchReviewDialog::startBatch() {
     progressBar_->setValue(0);
     for (int r = 0; r < table_->rowCount(); ++r) {
         table_->item(r, 1)->setText(QString::fromUtf8("排队中"));
+        table_->item(r, 1)->setToolTip({});
+        for (int col = 2; col < 7; ++col) table_->item(r, col)->setText("-");
     }
     setRunningState(true);
 
     thread_ = new QThread(this);
     auto* worker = new BatchWorker(filePaths_, userDictPath_, userTermDictPath_,
-                                   userRulesOverridePath_, docTypeOverride_, &cancelFlag_);
+                                   userRulesOverridePath_, docTypeOverride_, &cancelFlag_, userRulesPackPath_);
     worker->moveToThread(thread_);
     connect(thread_, &QThread::started, worker, &BatchWorker::run);
     connect(worker, &BatchWorker::itemStarted, this, &BatchReviewDialog::onItemStarted);
     connect(worker, &BatchWorker::itemFinished, this, &BatchReviewDialog::onItemFinished);
-    connect(worker, &BatchWorker::finished, worker, [this](bool cancelled) {
-        if (thread_) thread_->quit();
-        onBatchFinished(cancelled);
+    auto cancelled = std::make_shared<bool>(false);
+    auto* thread = thread_;
+    connect(worker, &BatchWorker::finished, worker, [thread, cancelled](bool value) {
+        *cancelled = value;
+        thread->quit();
     });
-    connect(thread_, &QThread::finished, worker, &QObject::deleteLater);
-    connect(thread_, &QThread::finished, this, [this]() {
-        if (thread_) {
-            thread_->wait();
-            thread_->deleteLater();
-            thread_ = nullptr;
-        }
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, this, [this, thread, cancelled]() {
+        thread->wait();
+        thread_ = nullptr;
+        thread->deleteLater();
+        onBatchFinished(*cancelled); // GUI state only changes on the GUI thread.
     });
     thread_->start();
 }
@@ -414,7 +347,10 @@ void BatchReviewDialog::onItemFinished(const BatchFileResult& res) {
     results_.push_back(res);
     if (res.row >= 0 && res.row < table_->rowCount()) {
         if (res.ok) {
-            table_->item(res.row, 1)->setText(QString::fromUtf8("完成"));
+            table_->item(res.row, 1)->setText(res.warnings.empty() ? "完成" : "完成（有提示）");
+            QStringList warnings;
+            for (const auto& warning : res.warnings) warnings << QString::fromStdString(warning);
+            table_->item(res.row, 1)->setToolTip(warnings.join("\n"));
             table_->item(res.row, 2)->setText(QString::number(res.totalIssues));
             table_->item(res.row, 3)->setText(QString::number(res.errorCount));
             table_->item(res.row, 4)->setText(QString::number(res.warningCount));
@@ -433,6 +369,9 @@ void BatchReviewDialog::onItemFinished(const BatchFileResult& res) {
 void BatchReviewDialog::onBatchFinished(bool cancelled) {
     setRunningState(false);
     if (cancelled) {
+        for (int row = 0; row < table_->rowCount(); ++row)
+            if (table_->item(row, 1)->text() == "排队中" || table_->item(row, 1)->text() == "校审中…")
+                table_->item(row, 1)->setText("已取消");
         summaryLabel_->setText(QString::fromUtf8("已取消批量校审（已完成 %1 / %2 个文档）")
             .arg(results_.size()).arg(filePaths_.size()));
     } else {
@@ -466,7 +405,7 @@ int BatchReviewDialog::completedCount() const {
 }
 
 void BatchReviewDialog::onRowDoubleClicked(int row, int) {
-    if (row >= 0 && row < filePaths_.size()) {
+    if (!running_ && row >= 0 && row < filePaths_.size()) {
         emit openFileRequested(filePaths_[row]);
     }
 }
@@ -475,6 +414,12 @@ bool BatchReviewDialog::exportSummaryReport(const QString& outPath, QString* err
     if (results_.empty()) {
         if (errorOut) *errorOut = QString::fromUtf8("暂无可导出的批量校审结果");
         return false;
+    }
+    for (const auto& source : filePaths_) {
+        if (QFileInfo(outPath).canonicalFilePath() == QFileInfo(source).canonicalFilePath()) {
+            if (errorOut) *errorOut = "报告不能覆盖队列中的源文档";
+            return false;
+        }
     }
     QByteArray payload;
     if (outPath.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
@@ -493,6 +438,9 @@ bool BatchReviewDialog::exportSummaryReport(const QString& outPath, QString* err
             o.insert(QStringLiteral("warnings"), r.warningCount);
             o.insert(QStringLiteral("suggestions"), r.suggestionCount);
             o.insert(QStringLiteral("elapsed_ms"), static_cast<qint64>(r.elapsedMs));
+            QJsonArray notices;
+            for (const auto& warning : r.warnings) notices.append(QString::fromStdString(warning));
+            o.insert("check_notices", notices);
             arr.append(o);
         }
         root.insert(QStringLiteral("files"), arr);

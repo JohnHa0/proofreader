@@ -67,6 +67,7 @@ bool WordPieceTokenizer::loadVocabText(const std::string& vocabContent, std::str
     std::string line;
     int64_t idx = 0;
     while (std::getline(iss, line)) {
+        if (idx == 0 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         idToToken_.push_back(line);
         if (!tokenToId_.count(line)) {
@@ -83,6 +84,13 @@ bool WordPieceTokenizer::loadVocabText(const std::string& vocabContent, std::str
         return false;
     }
 
+    for (const auto* token : {"[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"}) {
+        if (!tokenToId_.count(token)) {
+            if (errorOut) *errorOut = std::string("词表缺少必需特殊标记：") + token;
+            tokenToId_.clear(); idToToken_.clear(); singleHanMask_.clear();
+            return false;
+        }
+    }
     auto findSpecial = [&](const char* name, int64_t fallback) -> int64_t {
         auto it = tokenToId_.find(name);
         return (it != tokenToId_.end()) ? it->second : fallback;

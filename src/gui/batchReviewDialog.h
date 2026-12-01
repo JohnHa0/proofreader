@@ -32,6 +32,7 @@ struct BatchFileResult {
     int suggestionCount = 0;
     int64_t elapsedMs = 0;
     std::vector<Issue> issues;
+    std::vector<std::string> warnings;
 };
 
 class BatchReviewDialog : public QDialog {
@@ -41,7 +42,8 @@ public:
                                const QString& userTermDictPath,
                                const QString& userRulesOverridePath,
                                const QString& docTypeOverride = QString(),
-                               QWidget* parent = nullptr);
+                               QWidget* parent = nullptr,
+                               const QString& userRulesPackPath = QString());
     ~BatchReviewDialog() override;
 
     void addFiles(const QStringList& paths);
@@ -74,6 +76,7 @@ private:
     QString userTermDictPath_;
     QString userRulesOverridePath_;
     QString docTypeOverride_;
+    QString userRulesPackPath_;
 
     QPushButton* addFolderBtn_ = nullptr;
     QPushButton* addFilesBtn_ = nullptr;

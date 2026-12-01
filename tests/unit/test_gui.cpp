@@ -10,6 +10,10 @@
 #include <QLineEdit>
 #include <QTextEdit>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QTableWidget>
+#include <QTextCodec>
+#include <QThread>
 #include <QTest>
 #include <zip.h>
 #include "gui/mainWindow.h"
@@ -24,6 +28,127 @@ using namespace proofreader;
 class TestGui : public QObject {
     Q_OBJECT
 private slots:
+    void compactLayout() {
+        MainWindow window;
+        window.resize(1280, 800);
+        window.show();
+        QTest::qWait(50);
+        QVERIFY2(window.minimumSizeHint().width() <= 1280, qPrintable(QString::number(window.minimumSizeHint().width())));
+        const auto dir = qEnvironmentVariable("PROOF_SCREENSHOT_DIR");
+        if (!dir.isEmpty()) {
+            QDir().mkpath(dir); window.grab().save(dir + "/workbench.png");
+            QTemporaryDir tmp;
+            const auto source = tmp.path() + "/示例公文.docx";
+            QVERIFY(QFile::copy(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/copy_target.docx", source));
+            QVERIFY(window.openDocument(source));
+            QVERIFY(QMetaObject::invokeMethod(&window, "onQuickReview"));
+            auto* tree = window.findChild<QTreeWidget*>();
+            QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+            tree->setCurrentItem(tree->topLevelItem(0));
+            window.grab().save(dir + "/review.png");
+        }
+    }
+    void txtCopyPreservesSurroundingText_data() {
+        QTest::addColumn<QString>("encoding");
+        QTest::newRow("utf8") << "UTF-8";
+        QTest::newRow("utf16le") << "UTF-16LE";
+        QTest::newRow("utf16be") << "UTF-16BE";
+    }
+    void txtCopyPreservesSurroundingText() {
+        QFETCH(QString, encoding);
+        QTemporaryDir tmp;
+        const QString path = tmp.path() + "/draft.txt";
+        const QString source = "  研究，，决定。  \r\n\r\n\r\n  后文。\r\n";
+        auto* codec = QTextCodec::codecForName(encoding.toLatin1());
+        const auto raw = codec->fromUnicode(source);
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write(raw); file.close();
+        MainWindow window;
+        QVERIFY(window.openDocument(path));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onQuickReview"));
+        auto* tree = window.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+        QVERIFY(window.acceptAllSafe() > 0);
+        QString error;
+        QVERIFY(window.exportReport(tmp.path() + "/report.json", error));
+        QFile report(tmp.path() + "/report.json"); QVERIFY(report.open(QIODevice::ReadOnly));
+        bool supported = false;
+        for (const auto& issue : QJsonDocument::fromJson(report.readAll()).object()["issues"].toArray())
+            if (issue.toObject()["original"] == "，，") supported = issue.toObject()["apply_supported"].toBool();
+        QVERIFY(supported);
+        QVERIFY2(window.exportTxtCopy(tmp.path() + "/out.txt", nullptr, &error), qPrintable(error));
+        QFile out(tmp.path() + "/out.txt"); QVERIFY(out.open(QIODevice::ReadOnly));
+        QCOMPARE(out.readAll(), codec->fromUnicode(QString(source).replace("，，", "，")));
+        QVERIFY(!window.openDocument(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/broken_archive.docx"));
+        QVERIFY(window.exportReport(tmp.path() + "/still-valid.json", error));
+    }
+    void hiddenSelectionIsNotActionable() {
+        QTemporaryDir tmp;
+        const QString path = tmp.path() + "/draft.txt";
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("研究，，决定。"); file.close();
+        MainWindow window; QVERIFY(window.openDocument(path));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onQuickReview"));
+        auto* tree = window.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
+        tree->setCurrentItem(tree->topLevelItem(0));
+        window.findChild<QLineEdit*>("issueSearch")->setText("NO_MATCH_12345");
+        QVERIFY(tree->selectedItems().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(&window, "onAccept"));
+        QCOMPARE(window.decisionCount(), 0);
+    }
+    void overlappingAcceptanceDoesNotLieAboutAppliedEdits() {
+        QTemporaryDir tmp;
+        const auto path = tmp.path() + "/draft.txt";
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("研究决定。"); file.close();
+        MainWindow window; QVERIFY(window.openDocument(path));
+        DocumentReader reader; QVERIFY(reader.load(path.toStdString()));
+        ReviewResult result;
+        result.ok = true; result.kind = "txt"; result.file = path.toStdString();
+        result.snapshot = reader.snapshot(); result.blocks = result.snapshot.blocks;
+        result.sourceSha256 = exporter::fileSha256Hex(result.file);
+        Issue first;
+        first.id = "one"; first.original = "研究"; first.suggestion = "讨论";
+        first.anchor.blockId = result.blocks[0].id; first.anchor.span = {0, 2};
+        first.fixKind = FixKind::Replace; first.safeToOfferApply = true;
+        Issue second = first; second.id = "two"; second.suggestion = "核实";
+        result.issues = {first, second};
+        QVERIFY(QMetaObject::invokeMethod(&window, "onReviewFinished", Qt::DirectConnection, Q_ARG(ReviewResult, result)));
+        auto* tree = window.findChild<QTreeWidget*>();
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onAccept"));
+        QCOMPARE(window.decisionCount(), 1);
+        tree->setCurrentItem(tree->topLevelItem(1));
+        QVERIFY(QMetaObject::invokeMethod(&window, "onAccept"));
+        QCOMPARE(window.decisionCount(), 1);
+        QCOMPARE(window.liveAppliedCount(), 1);
+        QString error;
+        QVERIFY(window.exportTxtCopy(tmp.path() + "/out.txt", nullptr, &error));
+        QFile out(tmp.path() + "/out.txt"); QVERIFY(out.open(QIODevice::ReadOnly));
+        QCOMPARE(out.readAll(), QString("讨论决定。").toUtf8());
+    }
+    void batchRestartsAndUsesImportedPack() {
+        QTemporaryDir tmp;
+        const QString path = tmp.path() + "/draft.txt";
+        QFile file(path); QVERIFY(file.open(QIODevice::WriteOnly)); file.write("研究，，决定。"); file.close();
+        const QString pack = tmp.path() + "/pack.json";
+        QFile rules(pack); QVERIFY(rules.open(QIODevice::WriteOnly));
+        rules.write("{\"package\":\"empty\",\"package_version\":\"1\",\"rules\":[]}"); rules.close();
+        BatchReviewDialog dialog({}, {}, {}, {}, nullptr, pack);
+        dialog.addFiles({path});
+        bool updatedOnGuiThread = true;
+        auto* table = dialog.findChild<QTableWidget*>();
+        connect(table->model(), &QAbstractItemModel::dataChanged, &dialog, [&]() {
+            updatedOnGuiThread = updatedOnGuiThread && QThread::currentThread() == dialog.thread();
+        }, Qt::DirectConnection);
+        for (int i = 0; i < 2; ++i) {
+            dialog.startBatch();
+            QTRY_VERIFY_WITH_TIMEOUT(!dialog.isRunning(), 10000);
+            QCOMPARE(dialog.completedCount(), 1);
+            QCOMPARE(dialog.findChild<QTableWidget*>()->item(0, 2)->text(), QString("0"));
+        }
+        QVERIFY(updatedOnGuiThread);
+        QString error;
+        QVERIFY(!dialog.exportSummaryReport(path, &error));
+    }
     void reviewExportWorkflow() {
         QTemporaryDir tmp;
         const QString srcOrig = QString::fromUtf8(PROOF_TEST_FIXTURES) + "/copy_target.docx";

@@ -8,6 +8,10 @@
 
 #include "common/unicode.h"
 #include "inference/cacheKey.h"
+#include "inference/wordpieceTokenizer.h"
+#include "inference/cscDecoder.h"
+#include "inference/modelConfig.h"
+#include <QTemporaryDir>
 #include "inference/sentenceWindow.h"
 
 using namespace proofreader;
@@ -20,6 +24,46 @@ const std::string kLong = "一二三四五六七八九十一二三四五六七�
 class TestInference : public QObject {
     Q_OBJECT
 private slots:
+    void tokenizerAndDecoderContract() {
+        inference::WordPieceTokenizer tokenizer;
+        std::string error;
+        QVERIFY(tokenizer.loadVocabText("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n在\n再\n中\n国\nhello\n##s\n", &error));
+        const auto encoded = tokenizer.encode("在", 7);
+        QCOMPARE(encoded.tokens.size(), size_t(3));
+        QCOMPARE(encoded.tokens[1].startCp, uint32_t(7));
+        QCOMPARE(encoded.tokens[1].endCp, uint32_t(8));
+        const auto count = tokenizer.vocabSize();
+        std::vector<float> logits(encoded.tokens.size() * count, -12.0f);
+        logits[count + tokenizer.tokenToId("再")] = 12.0f;
+        inference::ConfusionSet confusion;
+        inference::CscDecodeConfig config;
+        const auto issues = inference::decodeCscWindowLogits(encoded, logits.data(), 3, count, tokenizer, confusion, config, "p1", "test", "1");
+        QCOMPARE(issues.size(), size_t(1));
+        QCOMPARE(issues[0].original, std::string("在"));
+        QCOMPARE(issues[0].suggestion, std::string("再"));
+        QCOMPARE(issues[0].anchor.span.startCp, uint32_t(7));
+        inference::WordPieceTokenizer invalid;
+        QVERIFY(!invalid.loadVocabText("a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n", &error));
+        QVERIFY(!error.empty());
+        logits[count + tokenizer.tokenToId("在")] = 15.0f;
+        QVERIFY(inference::decodeCscWindowLogits(encoded, logits.data(), 3, count, tokenizer, confusion, config, "p1", "test", "1").empty());
+    }
+    void modelConfigurationRoundTrip() {
+        QTemporaryDir temporary;
+        const auto path = (temporary.path() + "/model.json").toStdString();
+        auto config = ModelRuntimeConfig::defaults();
+        config.enabled = false;
+        config.modelPackDir = temporary.path().toStdString();
+        config.threads = 3;
+        config.minConfidence = 0.91;
+        config.inferenceStrategy = "direct_csc";
+        QVERIFY(config.saveToFile(path));
+        const auto saved = ModelRuntimeConfig::loadFromFile(path);
+        QCOMPARE(saved.threads, 3);
+        QCOMPARE(saved.minConfidence, 0.91);
+        QCOMPARE(saved.inferenceStrategy, std::string("direct_csc"));
+        QVERIFY(resolveActiveModelConfig(path).modelPackDir.empty());
+    }
     // ---- 自然句切分 ----
     void splitThreeSentences()
     {

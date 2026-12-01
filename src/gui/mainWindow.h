@@ -108,6 +108,7 @@ private:
     void advanceIfEnabled();
     void updateNoticeSummary();
     bool saveSession() const;
+    void persistSession();
     int loadSession();
     int currentIndex() const;
     bool isIssueLocationEditable(const Issue& iss) const;
@@ -148,6 +149,7 @@ private:
     QComboBox* stateFilter_ = nullptr;
     QLineEdit* searchEdit_ = nullptr;
     QLabel* noticeLabel_ = nullptr;
+    QLabel* resultCount_ = nullptr;
     QPushButton* acceptAllBtn_ = nullptr;
     QPushButton* acceptAllSafeBtn_ = nullptr;
     QPushButton* resetAllBtn_ = nullptr;

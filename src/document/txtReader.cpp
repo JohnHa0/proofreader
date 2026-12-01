@@ -44,11 +44,16 @@ bool TxtReader::read(const std::string& path, const SecurityLimits& lim,
     const int n = raw.size();
     if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
         if (!strictUtf8Ok(raw.mid(3))) { err = ReaderError::BadTextEncoding; return false; }
+        out.textHasBom = true;
         text = QString::fromUtf8(raw.constData() + 3, n - 3);
     } else if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
+        out.textEncoding = "UTF-16LE";
+        out.textHasBom = true;
         const ushort* u = reinterpret_cast<const ushort*>(raw.constData() + 2);
         text = QString::fromUtf16(u, (n - 2) / 2);
     } else if (n >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+        out.textEncoding = "UTF-16BE";
+        out.textHasBom = true;
         // 大端 UTF-16：逐字节交换
         QByteArray swapped = raw.mid(2);
         char* c = swapped.data();
@@ -68,17 +73,28 @@ bool TxtReader::read(const std::string& path, const SecurityLimits& lim,
     out.kind = "txt";
     out.sourcePath = path;
     // 按空行分段，与 DOCX 段落走同一逻辑校审路径（P1 门禁）
-    const QStringList paras = text.split(QRegularExpression("(\\R\\s*\\R)+"));
+    out.textUtf8 = text.toUtf8().toStdString();
     int idx = 0;
-    for (const QString& para : paras) {
-        const QString t = para.trimmed();
-        if (t.isEmpty()) continue;
-        TextBlock blk;
-        blk.id = QString("para-%1").arg(++idx).toStdString();
-        blk.role = "body";
-        blk.textUtf8 = t.toUtf8().toStdString();
-        out.blocks.push_back(std::move(blk));
+    auto addParagraph = [&](int start, int end) {
+        const QString para = text.mid(start, end - start);
+        const QString trimmed = para.trimmed();
+        if (trimmed.isEmpty()) return;
+        TextBlock block;
+        block.id = QString("para-%1").arg(++idx).toStdString();
+        block.role = "body";
+        block.textUtf8 = trimmed.toUtf8().toStdString();
+        out.textBlockStartsU16[block.id] = start + para.indexOf(trimmed);
+        out.blocks.push_back(std::move(block));
+    };
+    const QRegularExpression separator("(\\R\\s*\\R)+");
+    auto matches = separator.globalMatch(text);
+    int start = 0;
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        addParagraph(start, match.capturedStart());
+        start = match.capturedEnd();
     }
+    addParagraph(start, text.size());
     return true;
 }
 

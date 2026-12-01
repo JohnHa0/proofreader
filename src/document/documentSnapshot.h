@@ -22,6 +22,11 @@ struct DocumentSnapshot {
     std::string kind;        // "docx" | "txt"
     std::string sourcePath;
     std::vector<TextBlock> blocks;
+    // TXT keeps the decoded original and block offsets for lossless surrounding text.
+    std::string textUtf8;
+    std::string textEncoding = "UTF-8";
+    bool textHasBom = false;
+    std::map<std::string, int> textBlockStartsU16;
     std::map<std::string, SourceMap> maps;   // blockId -> 码点落点（DOCX）
     std::map<std::string, BlockStyle> styles; // blockId -> 轻量视觉样式
     std::vector<std::string> warnings;
