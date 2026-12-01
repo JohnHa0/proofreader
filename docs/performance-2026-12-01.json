@@ -1,0 +1,38 @@
+{
+  "platform": "x86_64",
+  "iterations": 3,
+  "single_paragraph": [
+    {
+      "chars": 3000,
+      "median_ms": 29.35,
+      "min_ms": 27.62,
+      "peak_rss_kb_last_run": 18648,
+      "issues": 0
+    },
+    {
+      "chars": 12000,
+      "median_ms": 31.38,
+      "min_ms": 29.25,
+      "peak_rss_kb_last_run": 19008,
+      "issues": 0
+    },
+    {
+      "chars": 50000,
+      "median_ms": 48.33,
+      "min_ms": 47.09,
+      "peak_rss_kb_last_run": 19408,
+      "issues": 0
+    }
+  ],
+  "many_paragraphs": {
+    "input_chars": 32000,
+    "issues_count": 0,
+    "iterations": 3,
+    "measurement": "parse + resource initialization + rules; excludes process startup and report rendering",
+    "min_ms": 406.072214,
+    "p50_ms": 407.403782,
+    "p95_ms": 409.376341,
+    "platform_arch": "x86_64",
+    "software_version": "0.6.1"
+  }
+}
