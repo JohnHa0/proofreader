@@ -30,18 +30,30 @@ std::string resolveContextModelPack(const ModelRuntimeConfig& config) {
 }
 
 std::string modelResourceFingerprint(const ModelRuntimeConfig& config) {
+    const std::string resolvedCtxDir = resolveContextModelPack(config);
     QJsonArray signature{config.enabled, static_cast<int>(config.activeBackend), config.threads, config.minConfidence,
         config.requireConfusionSet, config.suspectOnly, QString::fromStdString(config.inferenceStrategy),
         config.contextReviewEnabled, QString::fromStdString(config.contextPackDir),
+        QString::fromStdString(resolvedCtxDir),
         QString::fromStdString(config.ortLibraryPath), QString::fromStdString(config.modelPackDir)};
-    const QDir directory(QString::fromStdString(config.modelPackDir));
-    if (!config.modelPackDir.empty()) for (const auto& entry : directory.entryInfoList(QDir::Files, QDir::Name)) {
-        signature.append(entry.fileName());
-        signature.append(entry.size());
-        signature.append(entry.lastModified().toMSecsSinceEpoch());
-        // Hash small manifests, tokenizer and confusion dictionaries; weights are
-        // hash-validated when a changed resource causes a new backend to load.
-        if (entry.suffix() != "onnx") signature.append(QString::fromStdString(exporter::fileSha256Hex(entry.absoluteFilePath().toStdString())));
+    auto appendPackSignature = [&](const std::string& dirPath) {
+        if (dirPath.empty()) return;
+        const QDir directory(QString::fromStdString(dirPath));
+        for (const auto& entry : directory.entryInfoList(QDir::Files, QDir::Name)) {
+            signature.append(entry.fileName());
+            signature.append(entry.size());
+            signature.append(entry.lastModified().toMSecsSinceEpoch());
+            // Hash small manifests, tokenizer and confusion dictionaries; weights are
+            // hash-validated when a changed resource causes a new backend to load.
+            if (entry.suffix() != "onnx") {
+                signature.append(QString::fromStdString(
+                    exporter::fileSha256Hex(entry.absoluteFilePath().toStdString())));
+            }
+        }
+    };
+    appendPackSignature(config.modelPackDir);
+    if (!resolvedCtxDir.empty() && resolvedCtxDir != config.modelPackDir) {
+        appendPackSignature(resolvedCtxDir);
     }
     for (const auto& slot : config.extensionSlots) {
         signature.append(QString::fromStdString(slot.slotId)); signature.append(slot.enabled);
@@ -76,9 +88,9 @@ ModelRuntimeConfig ModelRuntimeConfig::defaults() {
     c.requireConfusionSet = true;
     c.inferenceStrategy = "auto";
     c.extensionSlots = {
-        {"onnx_electra", "ELECTRA 片段检测（未实现）", false, "", "suspect_threshold=0.75"},
-        {"kenlm_ngram", "KenLM 序列评分（未实现）", false, "", "ppl_margin=4.0"},
-        {"gguf_llm", "GGUF 局部语病建议（未实现）", false, "", "ctx=512,max_diff=4"},
+        {"onnx_electra", "扩展槽位 A：ELECTRA-Small 疑似错漏片段检测接口（预留）", false, "", "suspect_threshold=0.75"},
+        {"kenlm_ngram", "扩展槽位 B：KenLM 量化 N-gram 统计语言模型接口（预留）", false, "", "ppl_margin=4.0"},
+        {"gguf_llm", "扩展槽位 C：GGUF 微型指令局部语病复核接口（预留）", false, "", "ctx=512,max_diff=4"},
     };
     return c;
 }

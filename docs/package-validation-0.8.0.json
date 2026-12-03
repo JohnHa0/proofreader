@@ -1,0 +1,18 @@
+{
+  "version": "0.8.0",
+  "date": "2026-12-02",
+  "model_packs": 3,
+  "expression_issues": 6,
+  "all_model_hashes": "passed",
+  "gui_startup": "passed",
+  "doctor": "proofreader doctor\n  version      : 0.8.0\n  build_date   : 2026-12-02\n  copyright    : Copyright © 2026 Proofreader Project. All Rights Reserved.\n  arch         : x86_64\n  os           : Ubuntu 24.04.5 LTS\n  glibc        : 2.39\n  limits       : input=50MB, unzipped=200MB, members=5000, ratio=20.0\n  hunspell     : built-in (enabled)\n  onnx_runtime : built-in CPU (PROOF_WITH_ONNX=ON)\n  model_backend: onnx [albert-tiny-csc-int8 v0.8.0] (available, dir=/home/junyao/文档/Code/proofreader/build/package-smoke-0.8.0/share/proofreader/models/albert-tiny-csc-int8)\n  expression_context: /home/junyao/文档/Code/proofreader/build/package-smoke-0.8.0/share/proofreader/models/albert-tiny-context-int8 (available)\n",
+  "runtime_prefix": "/home/junyao/miniconda3/envs/proofreader",
+  "scope": "Local compatible-runtime verification; not a clean-system deb install",
+  "artifacts": {
+    "proofreader-model-albert-tiny-context-int8-0.8.0.tar.gz": "a9fbc02ec9a0305a1d6efbc94c29b08e999b10b1b9ba2c0bd788a289f47b81cd",
+    "proofreader-model-albert-tiny-csc-int8-0.8.0.tar.gz": "8ed38379ba12336d6eabf48bd4a34d9262136955366225626e4723fd76c258db",
+    "proofreader-model-rbt3-csc-int8-0.8.0.tar.gz": "33643b8c3feedf240c2d7583a695832c7b8cf90e4be20db68fb2cb981ba15a19",
+    "proofreader_0.8.0_amd64.deb": "7ac412dd8dd16c7790b84ed1bd83f7a2a4a79b6e85d1b1c239116af67be299d2",
+    "proofreader_0.8.0_x86_64_portable.tar.gz": "deb672ee5a04d511415333a480fcc0bb48503f88d93a6be3ec67541ee08ca5a8"
+  }
+}

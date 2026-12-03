@@ -20,6 +20,7 @@
 #include "document/documentReader.h"
 #include "inference/cscBackend.h"
 #include "inference/reviewPolicy.h"
+#include "service/reviewService.h"
 #include "export/docxCopyWriter.h"
 #include "export/exportCommon.h"
 #include "export/reportHtml.h"
@@ -98,6 +99,12 @@ static int cmdDoctor(const QString& modelConfig, const QString& modelPack) {
             auto context = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
             std::printf("  expression_context: %s (%s)\n", contextPath.c_str(),
                 context->available() ? "available" : context->unavailableReason().c_str());
+        }
+        for (const auto& slot : mcfg.extensionSlots) {
+            if (slot.enabled || !slot.packDir.empty()) {
+                const auto st = inspectExtensionSlotPack(slot.slotId, slot.packDir);
+                std::printf("  ext_slot[%s]: %s\n", slot.slotId.c_str(), st.summary.c_str());
+            }
         }
     }
     return 0;
@@ -367,13 +374,100 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
     return run;
 }
 
-// check：规则引擎校审（P2.6/T3）。完全离线，不联网、不修改原文。
-// usage: proofreader-cli check <file> [--mode rules] [--format json|html]
+struct CliModelOutcome {
+    bool modelUsed = false;
+    std::string modelPackVer;
+};
+
+static CliModelOutcome augmentRunWithModel(RulesRun& run,
+                                           const ModelRuntimeConfig& mcfg,
+                                           ModelSession* sharedSession = nullptr) {
+    CliModelOutcome out;
+    const DocumentSnapshot& snap = run.snap();
+    const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
+
+    ModelSession localSession;
+    ModelSession* session = sharedSession ? sharedSession : &localSession;
+    const auto modelKey = modelResourceFingerprint(mcfg);
+    if (!session->backend || session->fingerprint != modelKey || !session->backend->available()) {
+        session->backend = makeConfiguredModelBackend(mcfg);
+        session->fingerprint = modelKey;
+    }
+    auto* backend = session->backend.get();
+    if (!backend->available()) {
+        run.warnings.push_back("模型模式不可用（后端 " + backend->backendName() + "）：" +
+                               backend->unavailableReason() + "（已回退规则结果）");
+        return out;
+    }
+
+    out.modelPackVer = backend->modelId() + "-" + backend->modelVersion();
+    const auto contextPath = resolveContextModelPack(mcfg);
+    if (!contextPath.empty() && std::any_of(run.issues.begin(), run.issues.end(), [](const auto& issue) {
+        return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
+    })) {
+        auto contextCfg = mcfg;
+        contextCfg.modelPackDir = contextPath;
+        const auto contextKey = modelResourceFingerprint(contextCfg);
+        if (!session->contextBackend || session->contextFingerprint != contextKey || !session->contextBackend->available()) {
+            session->contextBackend = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
+            session->contextFingerprint = contextKey;
+        }
+        if (session->contextBackend->available()) {
+            inference::refineExpressionIssues(*session->contextBackend, snap.blocks, run.issues, nullptr, "");
+        } else {
+            run.warnings.push_back("上下文表达模型不可用，表达规则仍生效：" + session->contextBackend->unavailableReason());
+        }
+    }
+
+    std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
+    std::unordered_map<std::string, size_t> blockOrder;
+    for (size_t bi = 0; bi < snap.blocks.size(); ++bi) blockOrder[snap.blocks[bi].id] = bi;
+    for (const auto& rIss : run.issues) {
+        if (rIss.fixKind != FixKind::ReviewOnly && rIss.anchor.span.endCp > rIss.anchor.span.startCp)
+            occupiedByBlock[rIss.anchor.blockId].push_back(rIss.anchor.span);
+    }
+    const auto selected = inference::modelBlockSelection(snap.blocks, run.issues, mcfg.suspectOnly);
+    if (mcfg.suspectOnly) run.warnings.push_back("模型仅复核规则疑点及相邻段落，可能漏检其他段落。");
+    for (size_t bi = 0; bi < snap.blocks.size(); ++bi) {
+        if (!selected[bi]) continue;
+        out.modelUsed = true;
+        const auto& b = snap.blocks[bi];
+        const auto protectedTerms = run.modelProtection->match(b.textUtf8, false);
+        for (auto iss : backend->suggest(b)) {
+            if (inference::overlapsProtectedTerm(iss, protectedTerms)) continue;
+            bool ov = false;
+            for (const auto& ex : occupiedByBlock[iss.anchor.blockId]) {
+                if (iss.anchor.span.startCp < ex.endCp && ex.startCp < iss.anchor.span.endCp) {
+                    ov = true;
+                    break;
+                }
+            }
+            if (ov) continue;
+            if (iss.anchor.part.empty()) iss.anchor.part = partHint;
+            if (iss.sourceKind.empty()) iss.sourceKind = "model";
+            occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
+            run.issues.push_back(std::move(iss));
+        }
+        if (!backend->available()) {
+            run.warnings.push_back("模型推理中断，模型校审未完成：" + backend->unavailableReason());
+            break;
+        }
+    }
+    std::stable_sort(run.issues.begin(), run.issues.end(),
+                     [&](const Issue& a, const Issue& b) {
+        const size_t oa = blockOrder.count(a.anchor.blockId) ? blockOrder[a.anchor.blockId] : 0;
+        const size_t ob = blockOrder.count(b.anchor.blockId) ? blockOrder[b.anchor.blockId] : 0;
+        if (oa != ob) return oa < ob;
+        return a.anchor.span.startCp < b.anchor.span.startCp;
+    });
+    return out;
+}
+
+// check：规则与可选轻量模型校审。完全离线，不联网、不修改原文。
+// usage: proofreader-cli check <file> [--mode rules|full] [--format json|html]
 //                               [--output <path>] [--rules <path>]
 //                               [--terminology <path>] [--dict-dir <path>]
-//                               [--user-dict <path>]
-// 注意：顶层 QCommandLineParser 已消费子命令选项（Qt5 无 ignoreUnknownOptions），
-// 故由 main 通过 parser.value() 传入；rest 仅含位置参数。
+//                               [--user-dict <path>] [--model-config <path>] [--model-pack <dir>]
 static int cmdCheck(const QStringList& rest, const QString& mode,
                     const QString& format, const QString& output,
                     const QString& rulesPath, const QString& termsPath,
@@ -395,7 +489,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
                      "usage: proofreader-cli check <file> [--mode rules|full] "
                      "[--format json|html] [--output <path>] [--rules <path>] "
                      "[--terminology <path>] [--dict-dir <path>] [--user-dict <path>] "
-                     "[--config <path>]\n");
+                     "[--config <path>] [--model-config <path>] [--model-pack <dir>]\n");
         return 2;
     }
     if (mode != "rules" && mode != "full" && mode != "model") {
@@ -417,69 +511,10 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         return 1;
     }
     const DocumentSnapshot& snap = run.snap();
-    const std::string partHint = (snap.kind == "docx") ? "word/document.xml" : "document";
 
-    bool modelUsed = false;
-    std::string modelPackVer;
+    CliModelOutcome mOut;
     if (mode == "full" || mode == "model") {
-        const auto mcfg = cliModelConfig(modelConfig, modelPack);
-        auto backend = makeConfiguredModelBackend(mcfg);
-        if (!backend->available()) {
-            run.warnings.push_back("模型模式不可用（后端 " + backend->backendName() + "）：" +
-                                   backend->unavailableReason() + "（已回退规则结果）");
-        } else {
-            modelUsed = false;
-            modelPackVer = backend->modelId() + "-" + backend->modelVersion();
-            const auto contextPath = resolveContextModelPack(mcfg);
-            if (!contextPath.empty() && std::any_of(run.issues.begin(), run.issues.end(), [](const auto& issue) {
-                return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
-            })) {
-                auto context = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
-                if (context->available()) inference::refineExpressionIssues(*context, snap.blocks, run.issues, nullptr, "");
-                if (!context->available()) run.warnings.push_back("上下文表达模型不可用，表达规则仍生效：" + context->unavailableReason());
-            }
-            std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
-            std::unordered_map<std::string, size_t> blockOrder;
-            for (size_t bi = 0; bi < snap.blocks.size(); ++bi) blockOrder[snap.blocks[bi].id] = bi;
-            for (const auto& rIss : run.issues) {
-                if (rIss.fixKind != FixKind::ReviewOnly && rIss.anchor.span.endCp > rIss.anchor.span.startCp)
-                    occupiedByBlock[rIss.anchor.blockId].push_back(rIss.anchor.span);
-            }
-            const auto selected = inference::modelBlockSelection(snap.blocks, run.issues, mcfg.suspectOnly);
-            if (mcfg.suspectOnly) run.warnings.push_back("模型仅复核规则疑点及相邻段落，可能漏检其他段落。");
-            for (size_t bi = 0; bi < snap.blocks.size(); ++bi) {
-                if (!selected[bi]) continue;
-                modelUsed = true;
-                const auto& b = snap.blocks[bi];
-                const auto protectedTerms = run.modelProtection->match(b.textUtf8, false);
-                for (auto iss : backend->suggest(b)) {
-                    if (inference::overlapsProtectedTerm(iss, protectedTerms)) continue;
-                    bool ov = false;
-                    for (const auto& ex : occupiedByBlock[iss.anchor.blockId]) {
-                        if (iss.anchor.span.startCp < ex.endCp && ex.startCp < iss.anchor.span.endCp) {
-                            ov = true;
-                            break;
-                        }
-                    }
-                    if (ov) continue;
-                    if (iss.anchor.part.empty()) iss.anchor.part = partHint;
-                    if (iss.sourceKind.empty()) iss.sourceKind = "model";
-                    occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
-                    run.issues.push_back(std::move(iss));
-                }
-                if (!backend->available()) {
-                    run.warnings.push_back("模型推理中断，模型校审未完成：" + backend->unavailableReason());
-                    break;
-                }
-            }
-            std::stable_sort(run.issues.begin(), run.issues.end(),
-                             [&](const Issue& a, const Issue& b) {
-                const size_t oa = blockOrder.count(a.anchor.blockId) ? blockOrder[a.anchor.blockId] : 0;
-                const size_t ob = blockOrder.count(b.anchor.blockId) ? blockOrder[b.anchor.blockId] : 0;
-                if (oa != ob) return oa < ob;
-                return a.anchor.span.startCp < b.anchor.span.startCp;
-            });
-        }
+        mOut = augmentRunWithModel(run, cliModelConfig(modelConfig, modelPack));
     }
 
     // 报告头元数据（issue-schema-v1）。完全离线。
@@ -487,10 +522,10 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     meta.sourcePath = file.toStdString();
     meta.fileSha256 = exporter::fileSha256Hex(file.toStdString());
     meta.kind = snap.kind;
-    meta.runMode = modelUsed ? "rules+model" : "rules";
+    meta.runMode = mOut.modelUsed ? "rules+model" : "rules";
     meta.rulesPackVersion = run.rulesPackVersion;
-    meta.hasModel = modelUsed;
-    meta.modelPackVersion = modelPackVer;
+    meta.hasModel = mOut.modelUsed;
+    meta.modelPackVersion = mOut.modelPackVer;
     meta.softwareVersion = PROOFREADER_VERSION;
     meta.platformArch = QSysInfo::currentCpuArchitecture().toStdString();
     meta.generatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
@@ -530,10 +565,11 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
 // usage: proofreader-cli apply <file> --output <new.docx> [--id <issue_id>]...
 //        [--rules <path>] [--terminology <path>] [--dict-dir <path>] [--user-dict <path>]
 // 默认：未指定 --id 时接受全部 safeToOfferApply 的 issue；指定则仅接受匹配的。
-static int cmdApply(const QStringList& rest, const QString& output,
+static int cmdApply(const QStringList& rest, const QString& mode, const QString& output,
                     const QStringList& ids, const QString& rulesPath,
                     const QString& termsPath, const QString& dictDir,
-                    const QString& userDict, const QString& configPath) {
+                    const QString& userDict, const QString& configPath,
+                    const QString& modelConfig, const QString& modelPack) {
     QString file;
     for (const QString& a : rest) {
         if (a.startsWith("-")) {
@@ -548,7 +584,12 @@ static int cmdApply(const QStringList& rest, const QString& output,
     if (file.isEmpty() || output.isEmpty()) {
         std::fprintf(stderr,
                      "usage: proofreader-cli apply <file> --output <new.docx> "
-                     "[--id <issue_id>]... [--config <path>]\n");
+                     "[--mode rules|full] [--id <issue_id>]... [--config <path>] "
+                     "[--model-config <path>] [--model-pack <dir>]\n");
+        return 2;
+    }
+    if (mode != "rules" && mode != "full" && mode != "model") {
+        std::fprintf(stderr, "apply: --mode 仅支持 rules 或 full\n");
         return 2;
     }
     if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(file).canonicalFilePath()) {
@@ -560,9 +601,13 @@ static int cmdApply(const QStringList& rest, const QString& output,
         for (const auto& w : run.warnings) std::fprintf(stderr, "  %s\n", w.c_str());
         return 1;
     }
+    if (mode == "full" || mode == "model") {
+        augmentRunWithModel(run, cliModelConfig(modelConfig, modelPack));
+    }
     const DocumentSnapshot& snap = run.snap();
 
-    // 组装回写决定：默认接受全部 safeToOfferApply；指定 --id 时仅接受匹配项。
+    // 组装回写决定：默认接受全部 safeToOfferApply（模型建议默认 safeToOfferApply=false 不会误自动改写）；
+    // 显式通过 --id 指定的匹配项允许受控写回（仍须通过非 ReviewOnly 校验）。
     std::vector<exporter::ApplyDecision> decisions;
     for (const auto& iss : run.issues) {
         exporter::ApplyDecision d;
@@ -570,8 +615,13 @@ static int cmdApply(const QStringList& rest, const QString& output,
         if (ids.isEmpty()) {
             d.accepted = iss.safeToOfferApply;
         } else {
-            for (const QString& id : ids)
-                if (id == QString::fromStdString(iss.id)) { d.accepted = true; break; }
+            for (const QString& id : ids) {
+                if (id == QString::fromStdString(iss.id) && iss.fixKind != FixKind::ReviewOnly) {
+                    d.accepted = true;
+                    d.issue.safeToOfferApply = true;
+                    break;
+                }
+            }
         }
         decisions.push_back(std::move(d));
     }
@@ -595,20 +645,32 @@ static int cmdApply(const QStringList& rest, const QString& output,
     return srcUnchanged ? 0 : 1;
 }
 
-// Repeated end-to-end measurements, including parsing, dictionary setup and rules.
-static int cmdBench(const QStringList& rest, const QString& iterations,
+// Repeated end-to-end measurements, including parsing, dictionary setup, rules and optional retained-session model.
+static int cmdBench(const QStringList& rest, const QString& mode, const QString& iterations,
                     const QString& output, const QString& rulesPath,
                     const QString& termsPath, const QString& dictDir, const QString& userDict,
-                    const QString& configPath) {
+                    const QString& configPath, const QString& modelConfig, const QString& modelPack) {
     bool valid = false;
     const int count = iterations.toInt(&valid);
     if (rest.size() != 1 || !valid || count < 1 || count > 1000) {
-        std::fprintf(stderr, "usage: proofreader-cli bench <file> [--iterations 1..1000] [--output result.json]\n");
+        std::fprintf(stderr,
+                     "usage: proofreader-cli bench <file> [--mode rules|full] "
+                     "[--iterations 1..1000] [--output result.json] "
+                     "[--model-config <path>] [--model-pack <dir>]\n");
+        return 2;
+    }
+    if (mode != "rules" && mode != "full" && mode != "model") {
+        std::fprintf(stderr, "bench: --mode 仅支持 rules 或 full\n");
         return 2;
     }
     if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(rest[0]).canonicalFilePath()) {
         std::fprintf(stderr, "bench: 输出路径不能与源文档相同\n"); return 2;
     }
+    const bool wantModel = (mode == "full" || mode == "model");
+    const ModelRuntimeConfig mcfg = wantModel ? cliModelConfig(modelConfig, modelPack) : ModelRuntimeConfig{};
+    ModelSession sharedSession;
+    bool modelUsed = false;
+    std::string modelVer;
     std::vector<double> samples;
     size_t issueCount = 0;
     uint64_t chars = 0;
@@ -617,6 +679,11 @@ static int cmdBench(const QStringList& rest, const QString& iterations,
         timer.start();
         auto run = runRules(rest[0], rulesPath, termsPath, dictDir, userDict, configPath);
         if (!run.ok) { std::fprintf(stderr, "bench: %s\n", run.error.c_str()); return 1; }
+        if (wantModel) {
+            const auto mOut = augmentRunWithModel(run, mcfg, &sharedSession);
+            modelUsed = mOut.modelUsed;
+            modelVer = mOut.modelPackVer;
+        }
         samples.push_back(timer.nsecsElapsed() / 1000000.0);
         issueCount = run.issues.size();
         if (i == 0) for (const auto& b : run.snap().blocks) chars += unicode::countCodePoints(b.textUtf8);
@@ -627,13 +694,18 @@ static int cmdBench(const QStringList& rest, const QString& iterations,
     report["platform_arch"] = QSysInfo::currentCpuArchitecture();
     report["software_version"] = PROOFREADER_VERSION;
     report["document"] = rest[0];
+    report["run_mode"] = modelUsed ? "rules+model" : "rules";
+    report["model_used"] = modelUsed;
+    if (!modelVer.empty()) report["model_pack_version"] = QString::fromStdString(modelVer);
     report["iterations"] = count;
     report["input_chars"] = static_cast<qint64>(chars);
     report["issues_count"] = static_cast<qint64>(issueCount);
     report["min_ms"] = samples.front();
     report["p50_ms"] = percentile(50);
     report["p95_ms"] = percentile(95);
-    report["measurement"] = "parse + resource initialization + rules; excludes process startup and report rendering";
+    report["measurement"] = modelUsed
+        ? "parse + resource initialization + rules + retained-session ONNX model; excludes process startup and report rendering"
+        : "parse + resource initialization + rules; excludes process startup and report rendering";
     const QByteArray bytes = QJsonDocument(report).toJson();
     if (output.isEmpty()) std::fwrite(bytes.constData(), 1, bytes.size(), stdout);
     else {
@@ -650,7 +722,7 @@ int main(int argc, char** argv) {
     QCoreApplication::setApplicationName("proofreader");
     QCoreApplication::setApplicationVersion(PROOFREADER_VERSION);
     QCommandLineParser parser;
-    parser.setApplicationDescription("轻量级离线公文智能校审系统（规则版）");
+    parser.setApplicationDescription("轻量级离线公文智能校审系统（19 类规则 + ONNX INT8 轻量模型）");
     parser.addHelpOption();
     QCommandLineOption versionOpt({"V", "version"}, "打印版本");
     parser.addOption(versionOpt);
@@ -700,15 +772,17 @@ int main(int argc, char** argv) {
                         parser.value(userDictOpt), parser.value(configOpt),
                         parser.value(modelConfigOpt), parser.value(modelPackOpt));
     if (cmd == "apply")
-        return cmdApply(args.mid(1), parser.value(outputOpt), parser.values(idOpt),
-                        parser.value(rulesOpt), parser.value(termsOpt),
-                        parser.value(dictDirOpt), parser.value(userDictOpt),
-                        parser.value(configOpt));
+        return cmdApply(args.mid(1), parser.value(modeOpt), parser.value(outputOpt),
+                        parser.values(idOpt), parser.value(rulesOpt),
+                        parser.value(termsOpt), parser.value(dictDirOpt),
+                        parser.value(userDictOpt), parser.value(configOpt),
+                        parser.value(modelConfigOpt), parser.value(modelPackOpt));
     if (cmd == "bench")
-        return cmdBench(args.mid(1), parser.value(iterationsOpt), parser.value(outputOpt),
-                        parser.value(rulesOpt), parser.value(termsOpt),
-                        parser.value(dictDirOpt), parser.value(userDictOpt),
-                        parser.value(configOpt));
+        return cmdBench(args.mid(1), parser.value(modeOpt), parser.value(iterationsOpt),
+                        parser.value(outputOpt), parser.value(rulesOpt),
+                        parser.value(termsOpt), parser.value(dictDirOpt),
+                        parser.value(userDictOpt), parser.value(configOpt),
+                        parser.value(modelConfigOpt), parser.value(modelPackOpt));
     std::fprintf(stderr, "unknown command: %s\n", cmd.c_str());
     return 2;
 }

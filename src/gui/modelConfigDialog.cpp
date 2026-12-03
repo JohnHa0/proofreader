@@ -198,11 +198,11 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     extLay->setSpacing(10);
 
     auto* extIntro = new QLabel(QString::fromUtf8(
-        "以下为尚未实现的扩展接口，目前不能用于校审，暂不可启用：\n"
-        "• ELECTRA：可研究用于可疑片段检测，需要单独训练与接入；\n"
-        "• KenLM：可研究用于字符序列评分，需要专门语料与解码器；\n"
-        "• GGUF：可研究用于局部语病建议，需要对应运行时与效果评测。\n"
-        "当前可用模型后端为主纠错引擎页中的 ONNX 模型包。"));
+        "以下 3 类进阶模型扩展槽位已开放离线目录登记、运行参数管理与 manifest.json + SHA-256 完整性预校验（持久化至 proofreader-model-config-v2）：\n"
+        "• 槽位 A（onnx_electra）：ELECTRA-Small 疑似错漏片段检测器（预期格式 onnx）；\n"
+        "• 槽位 B（kenlm_ngram）：KenLM 量化字符级 N-gram 统计语言模型（预期格式 klm / bin）；\n"
+        "• 槽位 C（gguf_llm）：GGUF 微型指令局部语病复核模型（预期格式 gguf）。\n"
+        "说明：在对应原生推理运行时链接前，主引擎仍固定使用 Tab 1 的 ONNX 纠错与上下文模型，绝不伪造扩展推理结果。"));
     extIntro->setWordWrap(true);
     extIntro->setStyleSheet(QString::fromUtf8("color: #334155; font-size: 12px; background: #F8FAFC; "
                                               "border: 1px solid #E2E8F0; border-radius: 6px; padding: 8px;"));
@@ -217,29 +217,31 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
         ExtSlotWidgets sw;
         sw.slotId = slot.slotId;
         sw.displayName = slot.displayName;
-        sw.enabledChk = new QCheckBox(QString::fromUtf8("登记启用该扩展槽位（ID: %1）")
+        sw.enabledChk = new QCheckBox(QString::fromUtf8("预登记启用该扩展槽位（ID: %1，待运行时挂载后激活）")
                                           .arg(QString::fromStdString(slot.slotId)));
+        sw.enabledChk->setObjectName(QString::fromStdString("extEnable_" + slot.slotId));
         sw.enabledChk->setChecked(slot.enabled);
-        sw.enabledChk->setEnabled(false);
         sw.dirEdit = new QLineEdit;
-        sw.dirEdit->setPlaceholderText(QString::fromUtf8("选择本地扩展模型包目录…"));
+        sw.dirEdit->setObjectName(QString::fromStdString("extDir_" + slot.slotId));
+        sw.dirEdit->setPlaceholderText(QString::fromUtf8("可预先指定包含 manifest.json 的本地扩展模型包目录…"));
         auto* bBtn = new QPushButton(QString::fromUtf8("浏览…"));
+        auto* cBtn = new QPushButton(QString::fromUtf8("清空"));
         sw.paramEdit = new QLineEdit(QString::fromStdString(slot.extraParam));
-        sw.dirEdit->setEnabled(false);
-        sw.paramEdit->setEnabled(false);
-        bBtn->setEnabled(false);
+        sw.paramEdit->setObjectName(QString::fromStdString("extParam_" + slot.slotId));
         sw.statusLbl = new QLabel;
+        sw.statusLbl->setObjectName(QString::fromStdString("extStatus_" + slot.slotId));
         sw.statusLbl->setWordWrap(true);
         sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
 
-        g->addWidget(sw.enabledChk, 0, 0, 1, 3);
+        g->addWidget(sw.enabledChk, 0, 0, 1, 4);
         g->addWidget(new QLabel(QString::fromUtf8("模型路径:")), 1, 0);
         g->addWidget(sw.dirEdit, 1, 1);
         g->addWidget(bBtn, 1, 2);
+        g->addWidget(cBtn, 1, 3);
         g->addWidget(new QLabel(QString::fromUtf8("运行参数:")), 2, 0);
-        g->addWidget(sw.paramEdit, 2, 1, 1, 2);
-        g->addWidget(new QLabel(QString::fromUtf8("槽位状态:")), 3, 0);
-        g->addWidget(sw.statusLbl, 3, 1, 1, 2);
+        g->addWidget(sw.paramEdit, 2, 1, 1, 3);
+        g->addWidget(new QLabel(QString::fromUtf8("预检状态:")), 3, 0);
+        g->addWidget(sw.statusLbl, 3, 1, 1, 3);
 
         QLineEdit* targetEdit = sw.dirEdit;
         connect(bBtn, &QPushButton::clicked, this, [this, targetEdit]() {
@@ -249,6 +251,10 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
                 targetEdit->setText(d);
                 refreshExtensionStatuses();
             }
+        });
+        connect(cBtn, &QPushButton::clicked, this, [this, targetEdit]() {
+            targetEdit->clear();
+            refreshExtensionStatuses();
         });
         connect(sw.enabledChk, &QCheckBox::toggled, this, [this](bool) { refreshExtensionStatuses(); });
         connect(sw.dirEdit, &QLineEdit::textChanged, this, [this](const QString&) { refreshExtensionStatuses(); });
@@ -364,6 +370,20 @@ void ModelConfigDialog::setModelPackDir(const QString& dir, bool enabled) {
     runValidation();
 }
 
+void ModelConfigDialog::setExtensionSlotConfig(const QString& slotId, const QString& packDir,
+                                               const QString& extraParam, bool enabled) {
+    const std::string sid = slotId.toStdString();
+    for (auto& sw : extWidgets_) {
+        if (sw.slotId == sid) {
+            sw.dirEdit->setText(packDir);
+            if (!extraParam.isNull()) sw.paramEdit->setText(extraParam);
+            sw.enabledChk->setChecked(enabled);
+            break;
+        }
+    }
+    refreshExtensionStatuses();
+}
+
 QString ModelConfigDialog::modelPackDir() const {
     return dirEdit_->text().trimmed();
 }
@@ -401,18 +421,15 @@ void ModelConfigDialog::onVerifyClicked() {
 }
 
 void ModelConfigDialog::refreshExtensionStatuses() {
-    const auto cfg = runtimeConfig();
     for (auto& sw : extWidgets_) {
-        ModelRuntimeConfig probe = cfg;
-        probe.enabled = true;
-        probe.activeBackend = backendKindFromId(sw.slotId);
-        auto backend = makeConfiguredModelBackend(probe);
-        if (backend->available()) {
-            sw.statusLbl->setText(QString::fromUtf8("已就绪 (%1)").arg(QString::fromStdString(backend->backendName())));
-            sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #15803D; font-size: 12px; font-weight: 600;"));
-        } else {
-            sw.statusLbl->setText(QString::fromStdString(backend->unavailableReason()));
+        const auto st = inspectExtensionSlotPack(sw.slotId, sw.dirEdit->text().trimmed().toStdString());
+        sw.statusLbl->setText(QString::fromStdString(st.summary));
+        if (!st.configured) {
             sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
+        } else if (st.manifestValid) {
+            sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #0369A1; font-size: 12px; font-weight: 600;"));
+        } else {
+            sw.statusLbl->setStyleSheet(QString::fromUtf8("color: #B45309; font-size: 12px; font-weight: 600;"));
         }
     }
 }
@@ -506,30 +523,55 @@ void ModelConfigDialog::runValidation() {
     validationBadge_->setStyleSheet(QString::fromUtf8("color: #2563EB; font-weight: 600;"));
     manifestDetailEdit_->setPlainText(lines.join("\n"));
     verifyBtn_->setEnabled(false);
-    auto* watcher = new QFutureWatcher<std::pair<bool, std::string>>(this);
-    connect(watcher, &QFutureWatcher<std::pair<bool, std::string>>::finished, this,
+    struct ProbeOutcome {
+        bool cscOk = false;
+        std::string cscReason;
+        bool hasContext = false;
+        bool contextOk = false;
+        std::string contextDetail;
+    };
+    auto* watcher = new QFutureWatcher<ProbeOutcome>(this);
+    connect(watcher, &QFutureWatcher<ProbeOutcome>::finished, this,
             [this, watcher, generation, lines, manifest]() mutable {
         const auto result = watcher->result();
         watcher->deleteLater();
         if (generation != validationGeneration_) return;
         verifyBtn_->setEnabled(true);
-        if (result.first) {
-        validationBadge_->setText(
-            QString::fromUtf8("校验并加载成功：%1 已就绪，可使用“深度模型校审 (Shift+F5)”")
-                .arg(QString::fromStdString(manifest.id)));
-        validationBadge_->setStyleSheet(QString::fromUtf8("color: #15803D; font-weight: 600;"));
-    } else {
-        validationBadge_->setText(QString::fromUtf8("不可用（将安全回退规则模式）：%1")
-            .arg(QString::fromStdString(result.second)));
-        validationBadge_->setStyleSheet(QString::fromUtf8("color: #B45309; font-weight: 600;"));
-        lines << QString();
-        lines << QString::fromUtf8("不可用原因：%1").arg(QString::fromStdString(result.second));
-    }
-    manifestDetailEdit_->setPlainText(lines.join("\n"));
+        if (result.hasContext) {
+            lines << QString::fromUtf8("上下文校验  : %1")
+                         .arg(QString::fromStdString(result.contextDetail));
+        }
+        if (result.cscOk) {
+            validationBadge_->setText(
+                QString::fromUtf8("校验并加载成功：%1 已就绪%2，可使用“深度模型校审 (Shift+F5)”")
+                    .arg(QString::fromStdString(manifest.id),
+                         (result.hasContext && !result.contextOk)
+                             ? QString::fromUtf8("（注：配套上下文模型未就绪，表达规则仍可用）")
+                             : QString()));
+            validationBadge_->setStyleSheet(QString::fromUtf8("color: #15803D; font-weight: 600;"));
+        } else {
+            validationBadge_->setText(QString::fromUtf8("不可用（将安全回退规则模式）：%1")
+                .arg(QString::fromStdString(result.cscReason)));
+            validationBadge_->setStyleSheet(QString::fromUtf8("color: #B45309; font-weight: 600;"));
+            lines << QString();
+            lines << QString::fromUtf8("不可用原因：%1").arg(QString::fromStdString(result.cscReason));
+        }
+        manifestDetailEdit_->setPlainText(lines.join("\n"));
     });
-    watcher->setFuture(QtConcurrent::run([cfg]() {
+    watcher->setFuture(QtConcurrent::run([cfg, contextPath]() {
+        ProbeOutcome out;
         auto backend = makeConfiguredModelBackend(cfg);
-        return std::make_pair(backend->available(), backend->unavailableReason());
+        out.cscOk = backend->available();
+        out.cscReason = backend->unavailableReason();
+        if (!contextPath.empty()) {
+            out.hasContext = true;
+            auto ctxBackend = makeCscBackend(contextPath, OnnxRuntimeOptions{cfg.threads});
+            out.contextOk = ctxBackend->available();
+            out.contextDetail = out.contextOk
+                ? ("已就绪 (" + ctxBackend->modelId() + " v" + ctxBackend->modelVersion() + ")")
+                : ("不可用：" + ctxBackend->unavailableReason());
+        }
+        return out;
     }));
 }
 

@@ -312,6 +312,72 @@ private slots:
         QCOMPARE(b->backendName(), std::string("onnx"));
         QVERIFY(!b->available());  // 无 manifest → 回退
     }
+
+    void extensionSlotContractAndConfigRoundTrip() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+
+        // 1) 未配置时返回清晰提示且不可用
+        const auto emptySt = inspectExtensionSlotPack("onnx_electra", "");
+        QVERIFY(!emptySt.configured);
+        QVERIFY(!emptySt.manifestValid);
+        QVERIFY(!emptySt.runtimeLinked);
+
+        // 2) 构造合法 KenLM 扩展槽位包，验证 manifest + SHA-256 预检通过但诚实保持 available()==false
+        const QString klmDir = tmp.path() + "/kenlm-pack";
+        QVERIFY(QDir().mkpath(klmDir));
+        const std::string klmSha = writeModelFile(klmDir, "lm.klm", "fake-quantized-klm-bytes");
+        const QString klmManifest = QString::fromUtf8(
+            R"({"id":"official-char-4gram","version":"0.2.0","runtime":"kenlm","format":"klm","model_file":"lm.klm","sha256":"%1"})")
+            .arg(QString::fromStdString(klmSha));
+        writeModelFile(klmDir, "manifest.json", klmManifest.toStdString());
+
+        KenlmNgramBackend klmBackend(klmDir.toStdString(), "ppl_margin=3.5");
+        QVERIFY(klmBackend.slotStatus().configured);
+        QVERIFY2(klmBackend.slotStatus().manifestValid, klmBackend.unavailableReason().c_str());
+        QVERIFY(!klmBackend.available());
+        QCOMPARE(klmBackend.modelId(), std::string("official-char-4gram"));
+        QCOMPARE(klmBackend.modelVersion(), std::string("0.2.0"));
+        QVERIFY(klmBackend.suggest(TextBlock{"p1", "测试文本", "body"}).empty());
+
+        // 篡改哈希应被检出
+        writeModelFile(klmDir, "lm.klm", "tampered-bytes");
+        const auto badSt = inspectExtensionSlotPack("kenlm_ngram", klmDir.toStdString());
+        QVERIFY(!badSt.manifestValid);
+        QVERIFY(badSt.summary.find("SHA-256") != std::string::npos);
+
+        // 3) ModelRuntimeConfig v2 持久化与伴随上下文目录指纹联动
+        const QString ctxDir = tmp.path() + "/ctx-pack";
+        QVERIFY(QDir().mkpath(ctxDir));
+        writeModelFile(ctxDir, "vocab.txt", "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n在\n");
+
+        ModelRuntimeConfig cfg = ModelRuntimeConfig::defaults();
+        cfg.enabled = true;
+        cfg.threads = 4;
+        cfg.minConfidence = 0.88;
+        cfg.suspectOnly = true;
+        cfg.contextReviewEnabled = true;
+        cfg.contextPackDir = ctxDir.toStdString();
+        cfg.extensionSlots[1].enabled = true;
+        cfg.extensionSlots[1].packDir = klmDir.toStdString();
+        cfg.extensionSlots[1].extraParam = "ppl_margin=3.5";
+
+        const std::string fpBefore = modelResourceFingerprint(cfg);
+        writeModelFile(ctxDir, "vocab.txt", "[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n在\n再\n");
+        const std::string fpAfter = modelResourceFingerprint(cfg);
+        QVERIFY(fpBefore != fpAfter);
+
+        const QString cfgPath = tmp.path() + "/model-config-v2.json";
+        std::string saveErr;
+        QVERIFY2(cfg.saveToFile(cfgPath.toStdString(), &saveErr), saveErr.c_str());
+        const ModelRuntimeConfig loaded = ModelRuntimeConfig::loadFromFile(cfgPath.toStdString());
+        QCOMPARE(loaded.threads, 4);
+        QCOMPARE(loaded.suspectOnly, true);
+        QCOMPARE(loaded.contextPackDir, ctxDir.toStdString());
+        QCOMPARE(loaded.extensionSlots[1].enabled, true);
+        QCOMPARE(loaded.extensionSlots[1].packDir, klmDir.toStdString());
+        QCOMPARE(loaded.extensionSlots[1].extraParam, std::string("ppl_margin=3.5"));
+    }
 };
 
 QTEST_MAIN(TestModel)

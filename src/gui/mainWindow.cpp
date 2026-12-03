@@ -924,7 +924,14 @@ void MainWindow::updateModelStatus() {
     modelAvailable_ = false;
     statusModel_->setText("引擎：规则可用 · 正在检查模型");
     updateActions();
-    struct Status { bool available; std::string id; std::string reason; };
+    struct Status {
+        bool available = false;
+        std::string id;
+        std::string reason;
+        bool hasContext = false;
+        bool contextOk = false;
+        std::string contextId;
+    };
     auto* watcher = new QFutureWatcher<Status>(this);
     connect(watcher, &QFutureWatcher<Status>::finished, this, [this, watcher, generation]() {
         const auto status = watcher->result();
@@ -932,13 +939,34 @@ void MainWindow::updateModelStatus() {
         if (generation != modelProbeGeneration_) return;
         modelAvailable_ = status.available;
         statusModel_->setText(status.available ? ("引擎：规则 + " + QString::fromStdString(status.id)) : "引擎：19类本地增强规则");
-        actFull_->setToolTip(status.available ? ("执行规则与本地模型校审（Shift+F5） · " + QString::fromStdString(status.id)) :
-            ("模型未就绪：" + QString::fromStdString(status.reason) + "；可在设置与词典中配置"));
+        if (status.available) {
+            QString ctxTip;
+            if (status.hasContext) {
+                ctxTip = status.contextOk
+                    ? QString::fromUtf8(" + 上下文复核 (%1)").arg(QString::fromStdString(status.contextId))
+                    : QString::fromUtf8("（注：配套上下文模型未就绪，表达规则仍生效）");
+            }
+            actFull_->setToolTip(QString::fromUtf8("执行规则与本地模型校审（Shift+F5） · %1%2")
+                .arg(QString::fromStdString(status.id), ctxTip));
+        } else {
+            actFull_->setToolTip("模型未就绪：" + QString::fromStdString(status.reason) + "；可在设置与词典中配置");
+        }
         updateActions();
     });
     watcher->setFuture(QtConcurrent::run([config]() {
+        Status st;
         auto backend = makeConfiguredModelBackend(config);
-        return Status{backend->available(), backend->modelId(), backend->unavailableReason()};
+        st.available = backend->available();
+        st.id = backend->modelId();
+        st.reason = backend->unavailableReason();
+        const auto ctxPath = resolveContextModelPack(config);
+        if (st.available && !ctxPath.empty()) {
+            st.hasContext = true;
+            auto ctx = makeCscBackend(ctxPath, OnnxRuntimeOptions{config.threads});
+            st.contextOk = ctx->available();
+            st.contextId = ctx->modelId();
+        }
+        return st;
     }));
 }
 
@@ -1774,6 +1802,12 @@ bool MainWindow::saveSession() const {
     root.insert(QStringLiteral("source_file"), QFileInfo(filePath_).fileName());
     root.insert(QStringLiteral("source_sha256"), QString::fromStdString(result_->sourceSha256));
     root.insert("rules_pack_version", QString::fromStdString(result_->rulesPackVersion));
+    root.insert(QStringLiteral("run_mode"),
+                result_->modelUsed ? QStringLiteral("rules+model") : QStringLiteral("rules"));
+    if (!result_->modelId.empty()) {
+        root.insert(QStringLiteral("model_id"), QString::fromStdString(result_->modelId));
+        root.insert(QStringLiteral("model_version"), QString::fromStdString(result_->modelVersion));
+    }
     root.insert(QStringLiteral("updated_at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 
     QJsonArray arr;
@@ -1784,17 +1818,19 @@ bool MainWindow::saveSession() const {
                  d.action == ReviewDecision::Action::Accepted ? QStringLiteral("accepted") :
                  d.action == ReviewDecision::Action::Ignored ? QStringLiteral("ignored") :
                  QStringLiteral("added_to_dict"));
-        if (d.action == ReviewDecision::Action::Accepted) {
-            for (const auto& iss : issues_) {
-                if (iss.id == d.issueId) {
+        for (const auto& iss : issues_) {
+            if (iss.id == d.issueId) {
+                o.insert(QStringLiteral("original"), QString::fromStdString(iss.original));
+                o.insert(QStringLiteral("source_version"), QString::fromStdString(iss.sourceVersion));
+                if (d.action == ReviewDecision::Action::Accepted) {
                     const QString fk = (iss.fixKind == FixKind::Delete) ? QStringLiteral("delete")
                                      : (iss.fixKind == FixKind::ReviewOnly) ? QStringLiteral("review_only")
                                      : QStringLiteral("replace");
                     o.insert(QStringLiteral("fix_kind"), fk);
                     o.insert(QStringLiteral("suggestion"), QString::fromStdString(iss.suggestion));
                     o.insert(QStringLiteral("safe_to_apply"), iss.safeToOfferApply);
-                    break;
                 }
+                break;
             }
         }
         arr.append(o);
@@ -1835,6 +1871,8 @@ int MainWindow::loadSession() {
     }
     struct LoadedDecision {
         ReviewDecision::Action action;
+        bool hasOriginal = false;
+        std::string original;
         bool hasFixMeta = false;
         FixKind fixKind = FixKind::Replace;
         std::string suggestion;
@@ -1853,6 +1891,10 @@ int MainWindow::loadSession() {
         else if (act == QStringLiteral("added_to_dict")) ld.action = ReviewDecision::Action::AddedToDict;
         else if (act == QStringLiteral("ignored")) ld.action = ReviewDecision::Action::Ignored;
         else continue;
+        if (o.contains(QStringLiteral("original"))) {
+            ld.hasOriginal = true;
+            ld.original = o.value(QStringLiteral("original")).toString().toStdString();
+        }
         if (o.contains(QStringLiteral("fix_kind"))) {
             ld.hasFixMeta = true;
             const QString fk = o.value(QStringLiteral("fix_kind")).toString();
@@ -1866,12 +1908,17 @@ int MainWindow::loadSession() {
     }
 
     int restored = 0;
+    int skippedMismatch = 0;
     issueTree_->setUpdatesEnabled(false);
     for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
         auto* item = issueTree_->topLevelItem(i);
         const int idx = item->data(0, Qt::UserRole).toInt();
         const auto it = loaded.find(issues_[idx].id);
         if (it != loaded.end()) {
+            if (it->second.hasOriginal && it->second.original != issues_[idx].original) {
+                ++skippedMismatch;
+                continue;
+            }
             if (it->second.hasFixMeta) {
                 issues_[idx].fixKind = it->second.fixKind;
                 issues_[idx].suggestion = it->second.suggestion;
@@ -1891,8 +1938,18 @@ int MainWindow::loadSession() {
         }
     }
     issueTree_->setUpdatesEnabled(true);
+    const std::string savedModelId = root.value(QStringLiteral("model_id")).toString().toStdString();
+    const std::string savedModelVer = root.value(QStringLiteral("model_version")).toString().toStdString();
+    const bool modelChanged = !savedModelId.empty() &&
+        (savedModelId != result_->modelId || savedModelVer != result_->modelVersion);
     if (restored > 0) {
         sessionNotice_ = QString::fromUtf8("已从会话恢复 %1 条审阅记录。").arg(restored);
+        if (modelChanged || skippedMismatch > 0) {
+            sessionNotice_ += QString::fromUtf8("（模型或模式已切换，仅恢复匹配的审阅项）");
+        }
+    } else if (modelChanged && !loaded.empty()) {
+        sessionNotice_ = QString::fromUtf8("提示：当前模型/模式与上次会话（%1）不同，未匹配的模型记录未自动套用。")
+                             .arg(QString::fromStdString(savedModelId));
     }
     return restored;
 }
@@ -1929,7 +1986,8 @@ void MainWindow::onOpenModelConfig() {
 void MainWindow::onOpenBatchReview() {
     const QString docType = docTypeCombo_ ? docTypeCombo_->currentData().toString() : QStringLiteral("all");
     BatchReviewDialog dlg(service_.userDictPath(), service_.userTermDictPath(),
-                          service_.userRulesOverridePath(), docType, this, service_.userRulesPackPath());
+                          service_.userRulesOverridePath(), docType, this,
+                          service_.userRulesPackPath(), service_.userModelConfigPath());
     connect(&dlg, &BatchReviewDialog::openFileRequested, this, [this, &dlg](const QString& path) {
         dlg.accept();
         requestOpenDocument(path, true);

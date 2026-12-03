@@ -36,8 +36,8 @@ glibc     | 2.39    | LGPL-2.1 (with GCC exception)            | 系统 Ubuntu 2
 # ============================================================================
 
 # ---- 随包资源（应用自带，离线可复现）--------------------------------------
-builtin_rules.json | package_version 1.1.0 | 内部规则包（本仓库） | resources/rules/builtin_rules.json | ae3fe09dd94c52951687356fc6f2e53401bc2e741d8755643415d80b2c8fcd10
-terminology.json   | 专名词典（本仓库）         | resources/dictionaries/terminology.json | 7066885ed38ecd362e98f0392a9c17f512e26ef4d696b362cb63f8e3306c846d
+builtin_rules.json | package_version 1.5.0 | 内部规则包（本仓库） | resources/rules/builtin_rules.json | 9ecbef98f77408b27fe80d15e5a06a1d30f4856dece38ddd7d498e9217522a12
+terminology.json   | 专名词典（本仓库）         | resources/dictionaries/terminology.json | 3333d919db9d67fd819ede97352728ed941464fd4cb3dfe91b68577138958e1c
 
 # ============================================================================
 # BLOCKED（无 ARM64 真机，不交叉伪造）:
@@ -46,3 +46,5 @@ terminology.json   | 专名词典（本仓库）         | resources/dictionarie
 
 # ---- 0.8.0 x86_64 模型版实测，2026-12-01 ----
 onnxruntime | 1.32.0 CPU | MIT | conda-forge:onnxruntime-cpp 1.32.0 h49c692b_0_cpu | lib/libonnxruntime.so.1.32.0 | d96ea6868bff69dad9b2ff1b81d73c5e349e8bd55be65f3fa48a4924460db73f
+
+expression_patterns.json | 1.0.0 | 本仓库表达模板 | resources/dictionaries/expression_patterns.json | 05af1d6ff54855a536ca94ab551561038a39581130ad220880298232b3ffbb6f

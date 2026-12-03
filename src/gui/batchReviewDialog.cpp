@@ -46,19 +46,24 @@ namespace {
 class BatchWorker : public QObject {
     Q_OBJECT
 public:
-    BatchWorker(QStringList files, QString userDictPath, QString userTermDictPath,
+    BatchWorker(QStringList files, bool fullMode, QString userDictPath, QString userTermDictPath,
                 QString userRulesOverridePath, QString docTypeOverride,
-                std::atomic<bool>* cancelFlag, QString userRulesPackPath)
+                std::atomic<bool>* cancelFlag, QString userRulesPackPath,
+                QString userModelConfigPath)
         : files_(std::move(files)),
+          fullMode_(fullMode),
           userDictPath_(std::move(userDictPath)),
           userTermDictPath_(std::move(userTermDictPath)),
           userRulesOverridePath_(std::move(userRulesOverridePath)),
           docTypeOverride_(std::move(docTypeOverride)),
-          cancelFlag_(cancelFlag), userRulesPackPath_(std::move(userRulesPackPath)) {}
+          cancelFlag_(cancelFlag),
+          userRulesPackPath_(std::move(userRulesPackPath)),
+          userModelConfigPath_(std::move(userModelConfigPath)) {}
 
 public slots:
     void run() {
         auto cache = std::make_shared<rules::BlockCheckCache>();
+        auto modelSession = std::make_shared<ModelSession>();
         for (int i = 0; i < files_.size(); ++i) {
             if (cancelFlag_->load()) { emit finished(true); return; }
             emit itemStarted(i);
@@ -67,13 +72,16 @@ public slots:
             res.filePath = files_[i];
             QElapsedTimer timer;
             timer.start();
-            // Run the same pipeline as single-document review on this worker thread.
-            ReviewWorker review(files_[i], false, userDictPath_, cancelFlag_, nullptr,
+            // Run the same pipeline as single-document review on this worker thread,
+            // sharing BlockCheckCache and retained ModelSession across the entire batch.
+            ReviewWorker review(files_[i], fullMode_, userDictPath_, cancelFlag_, nullptr,
                                 userTermDictPath_, docTypeOverride_, userRulesOverridePath_,
-                                userRulesPackPath_, {}, {}, cache);
+                                userRulesPackPath_, {}, userModelConfigPath_, cache, modelSession);
             connect(&review, &ReviewWorker::finished, &review, [&](ReviewResult result) {
                 res.ok = result.ok;
                 res.kind = result.kind;
+                res.modelUsed = result.modelUsed;
+                res.modelId = result.modelId;
                 res.issues = std::move(result.issues);
                 res.warnings = std::move(result.warnings);
             });
@@ -101,12 +109,14 @@ signals:
 
 private:
     QStringList files_;
+    bool fullMode_ = false;
     QString userDictPath_;
     QString userTermDictPath_;
     QString userRulesOverridePath_;
     QString docTypeOverride_;
     std::atomic<bool>* cancelFlag_ = nullptr;
     QString userRulesPackPath_;
+    QString userModelConfigPath_;
 };
 
 }  // namespace
@@ -115,12 +125,16 @@ BatchReviewDialog::BatchReviewDialog(const QString& userDictPath,
                                      const QString& userTermDictPath,
                                      const QString& userRulesOverridePath,
                                      const QString& docTypeOverride,
-                                     QWidget* parent, const QString& userRulesPackPath)
+                                     QWidget* parent,
+                                     const QString& userRulesPackPath,
+                                     const QString& userModelConfigPath)
     : QDialog(parent),
       userDictPath_(userDictPath),
       userTermDictPath_(userTermDictPath),
       userRulesOverridePath_(userRulesOverridePath),
-      docTypeOverride_(docTypeOverride), userRulesPackPath_(userRulesPackPath) {
+      docTypeOverride_(docTypeOverride),
+      userRulesPackPath_(userRulesPackPath),
+      userModelConfigPath_(userModelConfigPath) {
     qRegisterMetaType<BatchFileResult>("proofreader::BatchFileResult");
     setWindowTitle(QString::fromUtf8("目录级批量校审队列"));
     resize(960, 580);
@@ -146,6 +160,11 @@ BatchReviewDialog::BatchReviewDialog(const QString& userDictPath,
     clearBtn_ = new QPushButton(QString::fromUtf8("清空列表"));
     recursiveChk_ = new QCheckBox(QString::fromUtf8("包含子目录"));
     recursiveChk_->setChecked(true);
+    useModelChk_ = new QCheckBox(QString::fromUtf8("启用轻量模型联合校审"));
+    useModelChk_->setObjectName(QStringLiteral("batchUseModelChk"));
+    useModelChk_->setChecked(false);
+    useModelChk_->setToolTip(QString::fromUtf8(
+        "勾选后对队列文档同步运行已配置的本地 ONNX 轻量纠错与上下文复核模型（全队列共享保留会话）"));
     startBtn_ = new QPushButton(QString::fromUtf8("开始批量校审"));
     startBtn_->setObjectName(QStringLiteral("primaryBtn"));
     cancelBtn_ = new QPushButton(QString::fromUtf8("取消"));
@@ -156,6 +175,7 @@ BatchReviewDialog::BatchReviewDialog(const QString& userDictPath,
     topBar->addWidget(addFolderBtn_);
     topBar->addWidget(addFilesBtn_);
     topBar->addWidget(recursiveChk_);
+    topBar->addWidget(useModelChk_);
     topBar->addWidget(clearBtn_);
     topBar->addStretch(1);
     topBar->addWidget(startBtn_);
@@ -283,12 +303,21 @@ void BatchReviewDialog::onClearList() {
     updateSummaryLabel();
 }
 
+void BatchReviewDialog::setFullModeEnabled(bool enabled) {
+    if (useModelChk_) useModelChk_->setChecked(enabled);
+}
+
+bool BatchReviewDialog::isFullModeEnabled() const {
+    return useModelChk_ && useModelChk_->isChecked();
+}
+
 void BatchReviewDialog::setRunningState(bool running) {
     running_ = running;
     addFolderBtn_->setEnabled(!running);
     addFilesBtn_->setEnabled(!running);
     clearBtn_->setEnabled(!running);
     recursiveChk_->setEnabled(!running);
+    if (useModelChk_) useModelChk_->setEnabled(!running);
     startBtn_->setEnabled(!running && !filePaths_.isEmpty());
     cancelBtn_->setEnabled(running);
     exportBtn_->setEnabled(!running && !results_.empty());
@@ -308,8 +337,9 @@ void BatchReviewDialog::startBatch() {
     setRunningState(true);
 
     thread_ = new QThread(this);
-    auto* worker = new BatchWorker(filePaths_, userDictPath_, userTermDictPath_,
-                                   userRulesOverridePath_, docTypeOverride_, &cancelFlag_, userRulesPackPath_);
+    auto* worker = new BatchWorker(filePaths_, isFullModeEnabled(), userDictPath_, userTermDictPath_,
+                                   userRulesOverridePath_, docTypeOverride_, &cancelFlag_,
+                                   userRulesPackPath_, userModelConfigPath_);
     worker->moveToThread(thread_);
     connect(thread_, &QThread::started, worker, &BatchWorker::run);
     connect(worker, &BatchWorker::itemStarted, this, &BatchReviewDialog::onItemStarted);
@@ -427,6 +457,8 @@ bool BatchReviewDialog::exportSummaryReport(const QString& outPath, QString* err
         QJsonObject root;
         root.insert(QStringLiteral("schema"), QStringLiteral("proofreader-batch-v1"));
         root.insert(QStringLiteral("software_version"), QStringLiteral(PROOFREADER_VERSION));
+        root.insert(QStringLiteral("requested_mode"),
+                    isFullModeEnabled() ? QStringLiteral("rules+model") : QStringLiteral("rules"));
         root.insert(QStringLiteral("generated_at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
         QJsonArray arr;
         for (const auto& r : results_) {
@@ -434,6 +466,8 @@ bool BatchReviewDialog::exportSummaryReport(const QString& outPath, QString* err
             o.insert(QStringLiteral("file"), r.filePath);
             o.insert(QStringLiteral("ok"), r.ok);
             if (!r.ok) o.insert(QStringLiteral("error"), QString::fromStdString(r.error));
+            o.insert(QStringLiteral("model_used"), r.modelUsed);
+            if (!r.modelId.empty()) o.insert(QStringLiteral("model_id"), QString::fromStdString(r.modelId));
             o.insert(QStringLiteral("total_issues"), r.totalIssues);
             o.insert(QStringLiteral("errors"), r.errorCount);
             o.insert(QStringLiteral("warnings"), r.warningCount);

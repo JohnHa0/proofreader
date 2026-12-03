@@ -168,6 +168,7 @@ if(PROOF_HAVE_ONNX)
   target_include_directories(proofreader-core PUBLIC ${ONNXRUNTIME_INCLUDE_DIR})
   target_link_libraries(proofreader-core PUBLIC ${ONNXRUNTIME_LIBRARY})
   get_filename_component(_ORT_LIBDIR "${ONNXRUNTIME_LIBRARY}" DIRECTORY)
+  list(APPEND CMAKE_BUILD_RPATH "${_ORT_LIBDIR}")
 endif()
 
 add_executable(proofreader-cli src/cli/main.cpp)

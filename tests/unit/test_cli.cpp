@@ -30,6 +30,27 @@ private slots:
         QFile saved(output);
         QVERIFY(saved.open(QIODevice::ReadOnly));
         QVERIFY(QJsonDocument::fromJson(saved.readAll()).isObject());
+
+        // 验证 doctor 扩展槽位预检输出与 bench --mode full 回退行为
+        const QString modelCfg = tmp.path() + "/model-cfg.json";
+        {
+            QFile cf(modelCfg);
+            QVERIFY(cf.open(QIODevice::WriteOnly));
+            cf.write(R"({
+                "schema": "proofreader-model-config-v2",
+                "enabled": false,
+                "extension_slots": [
+                    {"slot_id": "onnx_electra", "enabled": true, "pack_dir": "", "extra_param": "suspect_threshold=0.8"}
+                ]
+            })");
+        }
+        const QByteArray docOut = run({"doctor", "--model-config", modelCfg}, 0);
+        QVERIFY2(docOut.contains("ext_slot[onnx_electra]:"), docOut.constData());
+
+        const QByteArray fullBenchRaw = run({"bench", source, "--mode", "full", "--model-config", modelCfg, "--iterations", "2"}, 0);
+        const auto fullBench = QJsonDocument::fromJson(fullBenchRaw).object();
+        QCOMPARE(fullBench["iterations"].toInt(), 2);
+        QCOMPARE(fullBench["run_mode"].toString(), QStringLiteral("rules"));
     }
 };
 QTEST_GUILESS_MAIN(TestCli)

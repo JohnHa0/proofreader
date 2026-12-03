@@ -30,6 +30,8 @@ struct BatchFileResult {
     int errorCount = 0;
     int warningCount = 0;
     int suggestionCount = 0;
+    bool modelUsed = false;
+    std::string modelId;
     int64_t elapsedMs = 0;
     std::vector<Issue> issues;
     std::vector<std::string> warnings;
@@ -43,11 +45,14 @@ public:
                                const QString& userRulesOverridePath,
                                const QString& docTypeOverride = QString(),
                                QWidget* parent = nullptr,
-                               const QString& userRulesPackPath = QString());
+                               const QString& userRulesPackPath = QString(),
+                               const QString& userModelConfigPath = QString());
     ~BatchReviewDialog() override;
 
     void addFiles(const QStringList& paths);
     int addDirectory(const QString& dirPath, bool recursive = true);
+    void setFullModeEnabled(bool enabled);
+    bool isFullModeEnabled() const;
     void startBatch();
     bool exportSummaryReport(const QString& outPath, QString* errorOut = nullptr) const;
     int completedCount() const;
@@ -77,11 +82,13 @@ private:
     QString userRulesOverridePath_;
     QString docTypeOverride_;
     QString userRulesPackPath_;
+    QString userModelConfigPath_;
 
     QPushButton* addFolderBtn_ = nullptr;
     QPushButton* addFilesBtn_ = nullptr;
     QPushButton* clearBtn_ = nullptr;
     QCheckBox* recursiveChk_ = nullptr;
+    QCheckBox* useModelChk_ = nullptr;
     QPushButton* startBtn_ = nullptr;
     QPushButton* cancelBtn_ = nullptr;
     QPushButton* exportBtn_ = nullptr;

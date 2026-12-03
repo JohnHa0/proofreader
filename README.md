@@ -3,14 +3,22 @@
 轻量级、**离线** 的公文（DOCX/TXT）校对辅助系统。C++17 + Qt 5 Widgets，
 双架构目标：飞腾腾锐 D2000（aarch64，主）与 x86_64 Linux。
 
-当前版本 **0.8.0**。接入真实 ONNX CPU 轻量模型校审、RBT3 / ALBERT Tiny 训练导出与切换、专名保护、后台模型加载和真实 C++ 推理评测。客户端保持离线，训练工具与依赖不随客户端分发。详见 [模型接入与使用](docs/MODEL_INTEGRATION.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
+当前版本 **0.8.0**。接入真实 ONNX CPU 轻量模型校审、RBT3 / ALBERT Tiny 纠错与通用语言模型复核；新增用词搭配、关联词、句式与输入异常检查，共 19 类规则，支持模型切换、扩展槽位预配置管理、专名保护和后台加载。客户端保持 100% 离线，训练工具与依赖不随客户端分发。详见 **[项目全景总结](project_summary.md)**、[升级与实测](docs/UPGRADE_0.8.0.md)、[模型接入与使用](docs/MODEL_INTEGRATION.md)、[模型评估报告](docs/MODEL_EVALUATION.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
 
 完整需求与实施计划见 [`implement.md`](implement.md)（任务书 V2.0）与
 [`实施方案.md`](实施方案.md)（任务分解 T0–T11）。
 
 ## 历史升级记录
 
-最新升级详情见 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)，操作说明见 [使用手册](docs/USER_GUIDE.md)。
+最新升级详情见 [project_summary.md](project_summary.md) 与 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)，操作说明见 [使用手册](docs/USER_GUIDE.md)。
+
+### v0.8.0 轻量模型集成、表达复核与扩展架构升级亮点
+- **原生 ONNX INT8 轻量中文纠错双模型落地**：内置纯 C++ ONNX Runtime CPU 推理、WordPiece 分词与音形混淆集解码器，随模型版提供经过两阶段蒸馏与适配的 `albert-tiny-csc-int8`（11.17 MiB，默认高查准）与 `rbt3-csc-int8`（52.49 MiB，高召回备选），支持 GUI/CLI 一键切换与跨轮次会话缓存复用。
+- **R19 用词句式表达规则 + 配套通用语言模型复核**：新增 R19 `LANG.EXPRESSION`（29 组可扩展数据化模板，覆盖动宾搭配、关联词关系、句式杂糅、语义重复、主语残缺及夹入异常字符），配合 `albert-tiny-context-int8`（11.17 MiB）对等长替换、变长改写和删除候选提供上下文对数似然倾向说明；内置规则包升至 `v1.5.0`（共 19 类规则）。
+- **专名保护与多槽位扩展管理中心**：专名词典与用户白名单自动保护对应文本不被模型或表达模板误改；模型配置中心支持主引擎后台异步校验，并为 `onnx_electra`、`kenlm_ngram`、`gguf_llm` 三类进阶模型提供预留接口、清单 SHA-256 预检与配置持久化；批量校审队列与 CLI `check/bench/apply/doctor` 全链路打通可选模型模式。
+
+### v0.7.0 全流程性能与质量体系升级亮点
+- **精确区间质量评测与缓存加速**：建立 `evaluate_quality.py` 精确码点评测门禁，引入段落级 `BlockCheckCache` 局部规则缓存、异步文档加载与后台副本导出任务（`ReviewExportJob`），以及按规则类别分组审阅与一键整组处置。
 
 ### v0.5.0 商业化标定升级亮点
 - **商业级双轨校审逻辑（自动更正 vs 人工核阅严格隔离）**：重构底层 `FixKind`（`Replace` 字面替换 / `Delete` 字面删除 / `ReviewOnly` 人工核阅），彻底根除将提示语（如“建议统一为…”“删除多余空格”“请补充文号”）误写入正文或导出副本的问题。接受建议即在窗口内**直接替换为干净定稿正文**（可选开启绿底留痕或切回原稿对照），处理后自动跳至下一条待办，导出的 `_校订.docx` / `_校订.txt` 均为可直接流转的洁净修改稿。
@@ -40,10 +48,10 @@
 |---|---|
 | P0 | 环境探测、CMake 工程骨架、核心 API、`proofreader-cli doctor` |
 | P1 | DOCX/TXT 解析、码点偏移映射（codepoint SourceMap） |
-| P2 | 规则引擎 R01–R18（18 类精悍公文规则、错字漏字、文号与单位规范）、专名词典、Hunspell 英文拼写 |
-| P3 | Qt GUI 工作台、JSON/HTML 报告、**安全** DOCX 副本导出（不改动原文） |
-| P4/P5 | CSC 模型实验与 ONNX 后端（开发机；默认关闭） |
-| P6/P7 | 双架构打包、最终验收 |
+| P2 | 规则引擎 R01–R19（19 类精悍公文与表达规则、错字漏字、文号与单位规范）、专名词典、Hunspell 英文拼写 |
+| P3 | Qt GUI 五区商业化工作台、批量校审队列、JSON/HTML 报告、**安全** DOCX/TXT 副本导出（不改动原文） |
+| P4/P5 | ONNX Runtime CPU 轻量模型推理（`albert-tiny` / `rbt3` INT8 纠错 + 上下文复核）与 3 类扩展槽位预留 |
+| P6/P7 | 离线便携包与 DEB 打包、C++ 实模推理评测与质量回归门禁（飞腾 D2000 真机待验收） |
 
 ## 红线（摘要）
 
@@ -55,43 +63,42 @@
 ## 构建（开发机，conda-forge 环境，无需 root）
 
 ```bash
-conda create -n proofreader -y -c conda-forge cmake ninja qt=5.15 libzip hunspell
+conda create -n proofreader -y -c conda-forge cmake ninja qt=5.15 libzip hunspell "onnxruntime-cpp=*=*cpu*"
 conda activate proofreader
 export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig"
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release \
-      -DPROOF_WITH_ONNX=OFF -DPROOF_BUILD_TESTS=ON
-cmake --build build/release --parallel
-ctest --test-dir build/release --output-on-failure
+cmake -S . -B build/onnx -DCMAKE_BUILD_TYPE=Release \
+      -DPROOF_WITH_ONNX=ON -DPROOF_BUILD_TESTS=ON
+cmake --build build/onnx --parallel
+QT_QPA_PLATFORM=offscreen ctest --test-dir build/onnx --output-on-failure
+# 如需构建不含 ONNX 依赖的纯规则版，可传 -DPROOF_WITH_ONNX=OFF（或使用 --preset rules-release）
 ```
 
-## 使用（规则版，T0–T7 已交付）
+## 使用（规则 + 可选轻量模型双擎版）
 
 ```bash
-./build/release/proofreader-cli --version
-./build/release/proofreader-cli doctor                    # 环境自检
+./build/onnx/proofreader-cli --version
+./build/onnx/proofreader-cli doctor                                         # 环境、模型与扩展槽位自检
 # 查看文档结构/块（P1）
-./build/release/proofreader-cli inspect path.docx --json
-# 规则校审，输出 JSON / HTML 报告（report-schema-v1，含源 sha256/未检结构/apply_supported）
-./build/release/proofreader-cli check path.docx --mode rules --format json
-./build/release/proofreader-cli check path.docx --mode rules --format html --output report.html
-# 副本写回：仅接受指定 issue，只产新副本（绝不改动原文件；宏/签名/加密文档拒绝）
-# 不带 --id 时接受全部可回写 issue；--id 可多次指定（格式 <rule_id>#<block_id>#<start_cp>，如 PUNCT.DUPLICATE#p1#2）
-./build/release/proofreader-cli apply path.docx --output out.docx --id PUNCT.DUPLICATE#p1#2
-./build/release/proofreader-gui                   # Qt 工作台（T5 起提供完整 UI）
+./build/onnx/proofreader-cli inspect path.docx --json
+# 规则模式或规则+轻量模型联合校审（--mode rules|full），输出 JSON / HTML 报告
+./build/onnx/proofreader-cli check path.docx --mode rules --format json
+./build/onnx/proofreader-cli check path.docx --mode full --model-pack models/albert-tiny-csc-int8 --format html --output report.html
+# 副本写回：仅产新副本（绝不改动原文件；未带 --id 时仅自动应用高确定性规则，模型建议须通过 --id 显式指定）
+./build/onnx/proofreader-cli apply path.docx --output out.docx --id PUNCT.DUPLICATE#p1#2
+./build/onnx/proofreader-gui                                                # Qt 桌面审阅工作台（F5 规则 / Shift+F5 模型联合校审）
 ```
 
 ```bash
-# 内置基准：解析、资源初始化、规则总耗时（排除进程启动与报告渲染）
-./build/release/proofreader-cli bench path.docx --iterations 5 --output bench.json
+# 内置基准：支持纯规则或保留会话下的规则+模型端到端计时（输出 min/p50/p95）
+./build/onnx/proofreader-cli bench path.docx --mode full --model-pack models/albert-tiny-csc-int8 --iterations 5 --output bench.json
 ```
 
-GUI 支持 HTML/JSON 报告（含审阅状态）、已接受建议的 DOCX 副本导出、问题搜索与状态筛选。
-Ctrl+O 打开文档，F5 开始校审；TXT 支持报告导出，DOCX 支持符合单一普通文本节点条件的修订副本。
-规则覆盖正文/标题/表格文本；页眉、页脚、脚注可预览，内置规则暂不覆盖这些范围。
+GUI 支持 HTML/JSON 报告（含审阅状态）、已接受建议的 DOCX/TXT 干净副本导出、问题搜索与分组/状态筛选。
+`Ctrl+O` 打开文档，`F5` 规则校审，`Shift+F5` 规则+轻量模型深度校审；规则与模型覆盖正文/标题/表格文本，页眉、页脚、脚注可只读预览。
 
-性能对比与复现步骤见 [BENCHMARK.md](docs/BENCHMARK.md)。
+性能对比与模型评测复现见 [UPGRADE_0.8.0.md](docs/UPGRADE_0.8.0.md)、[MODEL_EVALUATION.md](docs/MODEL_EVALUATION.md) 与 [BENCHMARK.md](docs/BENCHMARK.md)。
 
-> 已实现可选 ONNX 后端、分词/解码、模型资源复用与疑点邻域选择；本机验收构建仍为 ONNX=OFF、无真实权重，回退 `NullCscBackend`，未给出模型精度结论。
+> 实验性轻量模型建议请结合语境逐条确认（默认不进入“仅更正高置信项”自动批改）；ARM64 飞腾 D2000 真机与真实公文金标语料精度仍待对应环境验收。
 > 详见 [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) 与 [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md)。
 
 ## 目录

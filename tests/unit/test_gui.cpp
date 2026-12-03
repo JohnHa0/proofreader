@@ -726,6 +726,71 @@ private slots:
         QCOMPARE(dlg2.modelPackDir(), fakeModelDir);
         QCOMPARE(dlg2.isModelEnabled(), true);
     }
+
+    void extensionSlotManagementAndBatchModelOption() {
+        QTemporaryDir tmp;
+        const QString cfgPath = tmp.path() + "/ext-model-config.json";
+        const QString ggufDir = tmp.path() + "/gguf-slot";
+        QVERIFY(QDir().mkpath(ggufDir));
+        {
+            QFile wf(ggufDir + "/model.gguf");
+            QVERIFY(wf.open(QIODevice::WriteOnly));
+            wf.write("dummy-gguf-payload");
+        }
+        const std::string sha = exporter::fileSha256Hex((ggufDir + "/model.gguf").toStdString());
+        {
+            QFile mf(ggufDir + "/manifest.json");
+            QVERIFY(mf.open(QIODevice::WriteOnly));
+            mf.write(QString::fromUtf8(
+                R"({"id":"qwen3-0.6b-diff","version":"0.1.0","runtime":"gguf","format":"gguf","model_file":"model.gguf","sha256":"%1"})")
+                .arg(QString::fromStdString(sha)).toUtf8());
+        }
+
+        ModelConfigDialog dlg(cfgPath);
+        dlg.setModelPackDir(QString(), false);
+        dlg.setExtensionSlotConfig("gguf_llm", ggufDir, "ctx=512,max_diff=3", true);
+        auto* statusLbl = dlg.findChild<QLabel*>("extStatus_gguf_llm");
+        QVERIFY(statusLbl);
+        QVERIFY2(statusLbl->text().contains(QString::fromUtf8("扩展包预校验通过")),
+                 qPrintable(statusLbl->text()));
+        QString err;
+        QVERIFY2(dlg.saveToFile(&err), qPrintable(err));
+
+        ModelConfigDialog reloaded(cfgPath);
+        const auto rcfg = reloaded.runtimeConfig();
+        bool matchedSlot = false;
+        for (const auto& s : rcfg.extensionSlots) {
+            if (s.slotId == "gguf_llm") {
+                QCOMPARE(s.enabled, true);
+                QCOMPARE(QString::fromStdString(s.packDir), ggufDir);
+                QCOMPARE(s.extraParam, std::string("ctx=512,max_diff=3"));
+                matchedSlot = true;
+            }
+        }
+        QVERIFY(matchedSlot);
+
+        // 验证批量校审队列支持勾选“启用轻量模型联合校审”并在无模型时安全回退产出报告
+        QVERIFY(QFile::copy(QString::fromUtf8(PROOF_TEST_FIXTURES) + "/copy_target.docx",
+                            tmp.path() + "/batch_m.docx"));
+        BatchReviewDialog batchDlg(tmp.path() + "/dict.txt",
+                                   tmp.path() + "/terms.json",
+                                   tmp.path() + "/ov.json",
+                                   QStringLiteral("all"),
+                                   nullptr,
+                                   QString(),
+                                   cfgPath);
+        batchDlg.addFiles({tmp.path() + "/batch_m.docx"});
+        batchDlg.setFullModeEnabled(true);
+        QVERIFY(batchDlg.isFullModeEnabled());
+        batchDlg.startBatch();
+        QTRY_VERIFY_WITH_TIMEOUT(!batchDlg.isRunning() && batchDlg.completedCount() == 1, 10000);
+        const QString jsonOut = tmp.path() + "/batch-model.json";
+        QVERIFY2(batchDlg.exportSummaryReport(jsonOut, &err), qPrintable(err));
+        QFile jf(jsonOut);
+        QVERIFY(jf.open(QIODevice::ReadOnly));
+        const auto bObj = QJsonDocument::fromJson(jf.readAll()).object();
+        QCOMPARE(bObj["requested_mode"].toString(), QStringLiteral("rules+model"));
+    }
 };
 QTEST_MAIN(TestGui)
 #include "test_gui.moc"

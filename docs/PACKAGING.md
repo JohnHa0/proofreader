@@ -1,3 +1,13 @@
+# 0.8.0 模型版发布
+
+当前模型版产物位于 `dist/release-0.8.0/`，包含两个实验性纠错模型及配套通用上下文模型、匹配的 ONNX Runtime CPU 动态库与许可。另提供独立模型包，SHA256SUMS 核对各产物。用户校审时无需 Python、CUDA 或联网。模型来源、质量与操作见 [MODEL_INTEGRATION.md](MODEL_INTEGRATION.md)、[UPGRADE_0.8.0.md](UPGRADE_0.8.0.md)。
+
+默认 release 构建启用 ONNX 探测；`rules-release` / `PROOF_WITH_ONNX=OFF` 保留纯规则版本。发布模型版时用 `PROOF_MODEL_PACK_DIR` 的分号列表指定随附目录；三个模型目录需同级，以便主模型找到配套上下文包。
+
+Qt、libzip、Hunspell 等继续复用兼容的运行库。可通过 `PROOF_RUNTIME_PREFIX` 指定已有环境；包内 ORT 由自身库路径加载，不需要系统预装 ORT。当前为本机验证，未完成干净系统 deb 安装或 ARM/麒麟真机验收。下方保留历史打包说明。
+
+---
+
 # 0.2.0 发布验证补充（2026-11-16）
 
 新版产物位于 `dist/release-0.2.0/`，附 SHA256SUMS、使用手册和已知限制。

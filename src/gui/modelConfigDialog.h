@@ -28,6 +28,8 @@ public:
     explicit ModelConfigDialog(const QString& configPath, QWidget* parent = nullptr);
 
     void setModelPackDir(const QString& dir, bool enabled = true);
+    void setExtensionSlotConfig(const QString& slotId, const QString& packDir,
+                                const QString& extraParam = QString(), bool enabled = false);
     QString modelPackDir() const;
     bool isModelEnabled() const;
     ModelRuntimeConfig runtimeConfig() const;

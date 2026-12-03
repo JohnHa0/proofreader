@@ -1,0 +1,60 @@
+{
+  "scope": "x86_64, 2 CPU threads, five 3000-codepoint synthetic paragraphs, one retained session; includes C++ windowing and decoding; excludes GUI and rule engine",
+  "models": {
+    "albert-tiny": {
+      "model_sha256": "7c05dad7201b60e975b3f428ade8c1c5285be8e95b3ede632b57b9135fec7dd3",
+      "threads": 2,
+      "examples": 5,
+      "sentence_p50_ms": 727.374457,
+      "sentence_p95_ms": 793.187885,
+      "session_load_ms": 138.539626,
+      "peak_rss_kib": 73028,
+      "dataset_sha256": "a058d45a57a172197c984ab37da6d0d9b06bac4618a8a8b2abea3956db9c08ec"
+    },
+    "rbt3": {
+      "model_sha256": "6815d9039bd90800ba3117b564ae2d41d47f662064a261050a48f56f960d6a44",
+      "threads": 2,
+      "examples": 5,
+      "sentence_p50_ms": 1345.374447,
+      "sentence_p95_ms": 1361.109311,
+      "session_load_ms": 486.264704,
+      "peak_rss_kib": 117340,
+      "dataset_sha256": "a058d45a57a172197c984ab37da6d0d9b06bac4618a8a8b2abea3956db9c08ec"
+    }
+  },
+  "hardware": "Intel Xeon w7-3465X, Ubuntu 24.04, x86_64, ORT CPU 1.32.0",
+  "full_cli_pipeline": {
+    "normal": {
+      "characters": 3000,
+      "cold_process_ms": [
+        930.1366310101002,
+        916.5519690141082,
+        920.7991230068728
+      ],
+      "p50_ms": 920.7991230068728,
+      "peak_rss_kib": [
+        78148,
+        78200,
+        78100
+      ],
+      "issue_count": 0,
+      "context_scored_issues": 0
+    },
+    "expressions": {
+      "characters": 3000,
+      "cold_process_ms": [
+        3221.9693590013776,
+        3239.823883981444,
+        3231.7980799998622
+      ],
+      "p50_ms": 3231.7980799998622,
+      "peak_rss_kib": [
+        116344,
+        116328,
+        115700
+      ],
+      "issue_count": 240,
+      "context_scored_issues": 180
+    }
+  }
+}

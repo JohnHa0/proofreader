@@ -20,7 +20,7 @@
 
 | 组件 | 版本 | 许可证 | 再分发要点 |
 |---|---|---|---|
-| Qt 5 (Core / Xml / Widgets) | 5.15.15 | **LGPL-3.0**（或 GPL-2.0+/3.0+ 若静态链接） | 动态链接 + 允许用户替换 Qt 库即满足 LGPL；随包提供指向 LGPL 的说明与库位置。不修改 Qt 源码。 |
+| Qt 5 (Core / Xml / Widgets / Concurrent) | 5.15.15 | **LGPL-3.0**（或 GPL-2.0+/3.0+ 若静态链接） | 动态链接 + 允许用户替换 Qt 库即满足 LGPL；随包提供指向 LGPL 的说明与库位置。不修改 Qt 源码。 |
 | libzip | 1.12.1 | **BSD-3-Clause**（含 zlib 例外） | 保留版权声明与许可证文本即可。 |
 | Hunspell | 1.7.6 | **MPL-2.0** | 文件级 copyleft：修改 hunspell 源文件须以 MPL-2.0 发布该文件；仅链接不受影响。本项目不修改其源码。 |
 | ICU (uc / i18n / data) | 78.3 | **ICU License**（unicode.org，BSD 风格） | 保留版权声明；可自由再分发。 |
