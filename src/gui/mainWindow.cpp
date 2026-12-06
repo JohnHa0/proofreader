@@ -5,10 +5,12 @@
 //   2. 接受建议后在窗口定稿视图中直接完成自动更正（干净正文呈现，可选开启修改留痕或对照原稿）；
 //   3. 支持处理后自动跳至下一条待办，DOCX 与 TXT 均可导出干净修订副本，原文件 100% 零改动。
 #include "gui/mainWindow.h"
+#include "gui/batchAcceptDialog.h"
 #include "gui/batchReviewDialog.h"
 #include "gui/modelConfigDialog.h"
 #include "gui/ruleSettingsDialog.h"
 #include "gui/termDictDialog.h"
+#include "gui/wordPreviewEdit.h"
 
 #include "common/config.h"
 #include "common/unicode.h"
@@ -32,6 +34,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFontInfo>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -68,6 +72,9 @@
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QTextCodec>
+#include <QTextTable>
+#include <QTextTableCell>
+#include <QTextTableFormat>
 #include <QToolBar>
 #include <QToolTip>
 #include <QTreeWidget>
@@ -76,6 +83,8 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
+#include <set>
 
 namespace proofreader {
 
@@ -98,6 +107,59 @@ QString appWindowTitle(const QString& docName = QString()) {
              QString::fromUtf8(PROOFREADER_VERSION));
     if (docName.isEmpty()) return base;
     return docName + QString::fromUtf8(" — ") + base;
+}
+
+QString resolvePreviewFontFamily(const std::string& requestedUtf8, bool preferSans = false) {
+    static bool initialized = false;
+    static QSet<QString> installedSet;
+    static QString cjkSerifFallback;
+    static QString cjkSansFallback;
+    if (!initialized) {
+        initialized = true;
+        QFontDatabase db;
+        const QStringList fams = db.families();
+        for (const QString& f : fams) installedSet.insert(f);
+        const QStringList serifCandidates = {
+            QString::fromUtf8("Noto Serif CJK SC"),
+            QString::fromUtf8("Source Han Serif SC"),
+            QString::fromUtf8("Source Han Serif CN"),
+            QString::fromUtf8("Songti SC"),
+            QString::fromUtf8("SimSun"),
+            QString::fromUtf8("AR PL UMing CN"),
+            QString::fromUtf8("AR PL UKai CN")
+        };
+        for (const QString& c : serifCandidates) {
+            if (installedSet.contains(c)) { cjkSerifFallback = c; break; }
+        }
+        const QStringList sansCandidates = {
+            QString::fromUtf8("Noto Sans CJK SC"),
+            QString::fromUtf8("Source Han Sans SC"),
+            QString::fromUtf8("WenQuanYi Micro Hei"),
+            QString::fromUtf8("Droid Sans Fallback")
+        };
+        for (const QString& c : sansCandidates) {
+            if (installedSet.contains(c)) { cjkSansFallback = c; break; }
+        }
+    }
+
+    if (!requestedUtf8.empty()) {
+        const QString req = QString::fromStdString(requestedUtf8).trimmed();
+        if (installedSet.contains(req)) return req;
+        if (req.contains(QString::fromUtf8("黑")) ||
+            req.contains(QString::fromUtf8("等线")) ||
+            req.contains(QStringLiteral("Sans"), Qt::CaseInsensitive)) {
+            if (!cjkSansFallback.isEmpty()) return cjkSansFallback;
+        }
+        if (req.contains(QString::fromUtf8("宋")) ||
+            req.contains(QString::fromUtf8("楷")) ||
+            req.contains(QStringLiteral("Serif"), Qt::CaseInsensitive)) {
+            if (!cjkSerifFallback.isEmpty()) return cjkSerifFallback;
+        }
+    }
+    if (preferSans && !cjkSansFallback.isEmpty()) return cjkSansFallback;
+    if (!cjkSerifFallback.isEmpty()) return cjkSerifFallback;
+    if (!cjkSansFallback.isEmpty()) return cjkSansFallback;
+    return QApplication::font().family();
 }
 }  // namespace
 
@@ -194,6 +256,8 @@ void MainWindow::buildUi() {
         "QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }"
         "QTextEdit { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 8px; "
         "  padding: 14px 18px; selection-background-color: #BFDBFE; color: #1E293B; }"
+        "QTextEdit#wordPreviewEdit { background: transparent; border: 1px solid #CBD5E1; "
+        "  border-radius: 8px; padding: 0px; selection-background-color: #BFDBFE; color: #1E293B; }"
         "QTreeWidget { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 8px; "
         "  alternate-background-color: #F8FAFC; }"
         "QTreeWidget::item { padding: 5px 3px; }"
@@ -286,57 +350,136 @@ void MainWindow::buildUi() {
     root->setContentsMargins(10, 8, 10, 8);
     root->setHandleWidth(8);
 
-    // (2) 定稿自动更正预览区
+    // (2) 类 Word 多页 A4 仿真预览区与三态工具栏
     QWidget* previewToolbar = new QWidget;
-    QGridLayout* ptLay = new QGridLayout(previewToolbar);
-    ptLay->setContentsMargins(2, 0, 2, 0);
-    ptLay->setSpacing(10);
+    QVBoxLayout* ptOuter = new QVBoxLayout(previewToolbar);
+    ptOuter->setContentsMargins(2, 0, 2, 0);
+    ptOuter->setSpacing(4);
+
+    QHBoxLayout* ptTop = new QHBoxLayout;
+    ptTop->setContentsMargins(0, 0, 0, 0);
+    ptTop->setSpacing(6);
+
+    ptTop->addWidget(new QLabel(QString::fromUtf8("视图：")));
+    viewModeCombo_ = new QComboBox;
+    viewModeCombo_->setObjectName(QStringLiteral("previewModeCombo"));
+    viewModeCombo_->addItem(QString::fromUtf8("审阅视图（显示留痕）"), static_cast<int>(PreviewMode::ReviewMarkup));
+    viewModeCombo_->addItem(QString::fromUtf8("定稿净览（无标记）"), static_cast<int>(PreviewMode::CleanFinal));
+    viewModeCombo_->addItem(QString::fromUtf8("原稿视图（未修改）"), static_cast<int>(PreviewMode::OriginalRaw));
+    viewModeCombo_->setToolTip(QString::fromUtf8(
+        "切换文档呈现模式：\n"
+        "• 审阅视图：显示待审问题波浪线与已采纳修改留痕（默认推荐）\n"
+        "• 定稿净览：隐藏所有标记，所见即导出的干净文档效果\n"
+        "• 原稿视图：100% 展示未应用任何修改的原始文稿"));
+    ptTop->addWidget(viewModeCombo_);
+
+    inlineDiffChk_ = new QCheckBox(QString::fromUtf8("原词→新词对照"));
+    inlineDiffChk_->setObjectName(QStringLiteral("inlineDiffChk"));
+    inlineDiffChk_->setChecked(false);
+    inlineDiffChk_->setToolTip(QString::fromUtf8(
+        "开启后，在审阅视图内以“删除线原词 → 绿底新词”并排对照展示已采纳修改；关闭则直接显示更正后文字配柔和绿底留痕"));
+    ptTop->addWidget(inlineDiffChk_);
+
+    showAppliedMarksChk_ = new QCheckBox(QString::fromUtf8("标记已更正位置"));
+    showAppliedMarksChk_->setChecked(true);
+    showAppliedMarksChk_->setToolTip(QString::fromUtf8(
+        "在审阅视图中以柔和浅绿底色与下划线标出已采纳更正之处，悬停可核对原词，点击可撤销"));
+    ptTop->addWidget(showAppliedMarksChk_);
+
+    ptTop->addStretch(1);
+
+    prevPageBtn_ = new QPushButton(QString::fromUtf8("‹"));
+    prevPageBtn_->setObjectName(QStringLiteral("prevPageBtn"));
+    prevPageBtn_->setFixedWidth(28);
+    prevPageBtn_->setToolTip(QString::fromUtf8("滚动至上一页"));
+    pageInfoLabel_ = new QLabel(QString::fromUtf8("第 1 / 1 页"));
+    pageInfoLabel_->setObjectName(QStringLiteral("pageInfoLabel"));
+    pageInfoLabel_->setStyleSheet(QStringLiteral("color: #334155; font-size: 12px; font-weight: 500; padding: 0 2px;"));
+    nextPageBtn_ = new QPushButton(QString::fromUtf8("›"));
+    nextPageBtn_->setObjectName(QStringLiteral("nextPageBtn"));
+    nextPageBtn_->setFixedWidth(28);
+    nextPageBtn_->setToolTip(QString::fromUtf8("滚动至下一页"));
+    ptTop->addWidget(prevPageBtn_);
+    ptTop->addWidget(pageInfoLabel_);
+    ptTop->addWidget(nextPageBtn_);
+
+    zoomCombo_ = new QComboBox;
+    zoomCombo_->setObjectName(QStringLiteral("zoomCombo"));
+    for (int pct : {85, 100, 115, 130, 150}) {
+        zoomCombo_->addItem(QStringLiteral("%1%").arg(pct), pct);
+    }
+    zoomCombo_->setCurrentIndex(1);  // 100%
+    zoomCombo_->setToolTip(QString::fromUtf8("调整 A4 纸张页面缩放比例（亦支持按住 Ctrl 滚动鼠标滚轮缩放）"));
+    ptTop->addWidget(zoomCombo_);
+    ptOuter->addLayout(ptTop);
+
+    QHBoxLayout* ptSub = new QHBoxLayout;
+    ptSub->setContentsMargins(0, 0, 0, 0);
+    ptSub->setSpacing(8);
 
     previewRevisedChk_ = new QCheckBox(QString::fromUtf8("实时显示修改后结果"));
     previewRevisedChk_->setChecked(true);
-    previewRevisedChk_->setStyleSheet(QString::fromUtf8("font-weight: 600; color: #0F766E;"));
+    previewRevisedChk_->setStyleSheet(QString::fromUtf8("color: #0F766E; font-size: 12px;"));
     previewRevisedChk_->setToolTip(QString::fromUtf8(
-        "开启后，接受更正的字词/标点将直接在正文中自动更正为洁净定稿；取消勾选可随时对照原始文稿"));
-
-    showAppliedMarksChk_ = new QCheckBox(QString::fromUtf8("标记已更正位置"));
-    showAppliedMarksChk_->setChecked(false);
-    showAppliedMarksChk_->setToolTip(QString::fromUtf8(
-        "默认关闭（已更正文字直接融入洁净正文，不留底色干扰）；勾选后以浅绿色标出已自动更正之处"));
+        "开启后实时呈现已采纳修改；取消勾选可一键对照未修改原稿"));
+    ptSub->addWidget(previewRevisedChk_);
 
     showBlockTagsChk_ = new QCheckBox(QString::fromUtf8("显示段落标记"));
     showBlockTagsChk_->setChecked(false);
+    showBlockTagsChk_->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
     showBlockTagsChk_->setToolTip(QString::fromUtf8("查看底层段落角色与 XML 块 ID"));
+    ptSub->addWidget(showBlockTagsChk_);
+
+    previewAppliedBadge_ = new QLabel;
+    previewAppliedBadge_->setVisible(false);
+    ptSub->addWidget(previewAppliedBadge_);
+    ptSub->addStretch(1);
 
     openExternalBtn_ = new QPushButton(QString::fromUtf8("用办公软件打开原件"));
     openExternalBtn_->setToolTip(QString::fromUtf8("调用系统默认 WPS / LibreOffice 打开原文档对照版式"));
     openExternalBtn_->setEnabled(false);
+    ptSub->addWidget(openExternalBtn_);
+    ptOuter->addLayout(ptSub);
 
-    previewAppliedBadge_ = new QLabel;
-    previewAppliedBadge_->setVisible(false);
-
-    auto* previewTip = new QLabel(QString::fromUtf8("点击高亮问题可定位右侧卡片"));
-    previewTip->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
-    ptLay->addWidget(previewRevisedChk_, 0, 0);
-    ptLay->addWidget(showAppliedMarksChk_, 0, 1);
-    ptLay->addWidget(showBlockTagsChk_, 1, 1);
-    ptLay->addWidget(openExternalBtn_, 1, 0);
-    ptLay->addWidget(previewAppliedBadge_, 2, 0);
-    previewTip->hide();
-    previewToolbar->setToolTip(previewTip->text());
+    previewToolbar->setToolTip(QString::fromUtf8("点击纸面高亮问题可反向定位右侧卡片；按住 Ctrl + 滚轮可缩放页面"));
+    connect(viewModeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onViewModeComboChanged);
     connect(previewRevisedChk_, &QCheckBox::toggled, this, &MainWindow::onTogglePreviewRevised);
     connect(showAppliedMarksChk_, &QCheckBox::toggled, this, &MainWindow::onToggleAppliedMarks);
+    connect(inlineDiffChk_, &QCheckBox::toggled, this, &MainWindow::onToggleInlineDiff);
     connect(showBlockTagsChk_, &QCheckBox::toggled, this, &MainWindow::onToggleBlockTags);
+    connect(zoomCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onZoomComboChanged);
+    connect(prevPageBtn_, &QPushButton::clicked, this, &MainWindow::onPrevPage);
+    connect(nextPageBtn_, &QPushButton::clicked, this, &MainWindow::onNextPage);
     connect(openExternalBtn_, &QPushButton::clicked, this, &MainWindow::onOpenExternal);
 
-    previewEdit_ = new QTextEdit;
-    previewEdit_->setReadOnly(true);
-    previewEdit_->setLineWrapMode(QTextEdit::WidgetWidth);
-    previewEdit_->document()->setDocumentMargin(32);
+    previewEdit_ = new WordPreviewEdit;
     QFont previewFont = previewEdit_->font();
+    previewFont.setFamily(resolvePreviewFontFamily(std::string(), false));
     previewFont.setPointSize(11);
     previewEdit_->setFont(previewFont);
     previewEdit_->viewport()->setMouseTracking(true);
     previewEdit_->viewport()->installEventFilter(this);
+    connect(previewEdit_, &WordPreviewEdit::pageStatsChanged,
+            this, &MainWindow::onPageStatsChanged);
+    connect(previewEdit_, &WordPreviewEdit::zoomPercentChanged, this, [this](int pct) {
+        if (zoomCombo_) {
+            QSignalBlocker b(zoomCombo_);
+            int bestIdx = -1;
+            for (int i = 0; i < zoomCombo_->count(); ++i) {
+                if (zoomCombo_->itemData(i).toInt() == pct) { bestIdx = i; break; }
+            }
+            if (bestIdx >= 0) zoomCombo_->setCurrentIndex(bestIdx);
+            else zoomCombo_->setEditText(QStringLiteral("%1%").arg(pct));
+        }
+        if (!blocks_.empty()) {
+            populatePreview(blocks_, true);
+            refreshPreviewHighlights(currentIndex_);
+        } else {
+            previewEdit_->rebuildPages();
+        }
+    });
 
     // (4) 问题详情与更正操作卡片
     QGroupBox* card = new QGroupBox(QString::fromUtf8("问题详情与更正操作"));
@@ -511,19 +654,19 @@ void MainWindow::buildUi() {
     QGridLayout* batchLay = new QGridLayout(batchRow);
     batchLay->setContentsMargins(0, 0, 0, 0);
     batchLay->setSpacing(6);
-    acceptAllBtn_ = new QPushButton(QString::fromUtf8("一键全部更正"));
+    acceptAllBtn_ = new QPushButton(QString::fromUtf8("批量采纳建议…"));
     acceptAllBtn_->setObjectName(QStringLiteral("successBtn"));
     acceptAllBtn_->setToolTip(QString::fromUtf8(
-        "自动更正当前筛选列表内全部可自动替换/删除的问题（人工核阅提示项保留待核，绝不把提示说明写入正文）"));
+        "打开人在环路分级预览清单（Ctrl+Shift+A）：默认仅勾选高确定性规则，模型与表达建议可逐项核对勾选后再应用"));
     acceptAllBtn_->setEnabled(false);
 
-    acceptAllSafeBtn_ = new QPushButton(QString::fromUtf8("仅更正高置信项"));
+    acceptAllSafeBtn_ = new QPushButton(QString::fromUtf8("采纳高置信项"));
     acceptAllSafeBtn_->setToolTip(QString::fromUtf8(
-        "仅批量更正高确定性规则（错别字漏字、重复标点字词、发文字号、多余空格、计量单位、专名映射等）"));
+        "仅批量采纳高确定性规则（重复标点字词、发文字号、多余空格、计量单位、专名映射与高频确定错字），不动模型猜测项"));
     acceptAllSafeBtn_->setEnabled(false);
 
     resetAllBtn_ = new QPushButton(QString::fromUtf8("全部撤销"));
-    resetAllBtn_->setToolTip(QString::fromUtf8("撤销当前文档全部更正与审阅状态，恢复原始文稿"));
+    resetAllBtn_->setToolTip(QString::fromUtf8("撤销当前文档全部更正与审阅状态，100% 恢复原始文稿"));
     resetAllBtn_->setEnabled(false);
 
     nextPendingBtn_ = new QPushButton(QString::fromUtf8("下一待办 (Alt+↓)"));
@@ -535,10 +678,35 @@ void MainWindow::buildUi() {
     batchLay->addWidget(resetAllBtn_, 1, 0);
     batchLay->addWidget(nextPendingBtn_, 1, 1);
     rv->addWidget(batchRow);
-    connect(acceptAllBtn_, &QPushButton::clicked, this, &MainWindow::onAcceptAll);
+    connect(acceptAllBtn_, &QPushButton::clicked, this, &MainWindow::onOpenBatchAcceptDialog);
     connect(acceptAllSafeBtn_, &QPushButton::clicked, this, &MainWindow::onAcceptAllSafe);
     connect(resetAllBtn_, &QPushButton::clicked, this, &MainWindow::onResetAllDecisions);
     connect(nextPendingBtn_, &QPushButton::clicked, this, &MainWindow::onNextPending);
+
+    // 历史会话显式询问恢复条（人在环路：绝不未经确认静默改写原稿）
+    sessionBanner_ = new QWidget;
+    sessionBanner_->setObjectName(QStringLiteral("sessionRestoreBanner"));
+    sessionBanner_->setStyleSheet(QStringLiteral(
+        "QWidget#sessionRestoreBanner { background: #FFFBEB; border: 1px solid #FCD34D; border-radius: 6px; }"));
+    QHBoxLayout* sbLay = new QHBoxLayout(sessionBanner_);
+    sbLay->setContentsMargins(8, 5, 8, 5);
+    sbLay->setSpacing(6);
+    sessionBannerLabel_ = new QLabel;
+    sessionBannerLabel_->setWordWrap(true);
+    sessionBannerLabel_->setStyleSheet(QStringLiteral("color: #92400E; font-size: 12px; background: transparent; border: none;"));
+    restoreSessionBtn_ = new QPushButton(QString::fromUtf8("恢复上次进度"));
+    restoreSessionBtn_->setObjectName(QStringLiteral("restoreSessionBtn"));
+    restoreSessionBtn_->setToolTip(QString::fromUtf8("恢复同一文档上次保存的已接受/已忽略审阅记录"));
+    dismissSessionBtn_ = new QPushButton(QString::fromUtf8("全新审阅"));
+    dismissSessionBtn_->setObjectName(QStringLiteral("dismissSessionBtn"));
+    dismissSessionBtn_->setToolTip(QString::fromUtf8("保持当前原稿不变，从头开始人工审阅"));
+    sbLay->addWidget(sessionBannerLabel_, 1);
+    sbLay->addWidget(restoreSessionBtn_);
+    sbLay->addWidget(dismissSessionBtn_);
+    sessionBanner_->setVisible(false);
+    rv->addWidget(sessionBanner_);
+    connect(restoreSessionBtn_, &QPushButton::clicked, this, &MainWindow::restoreSavedSession);
+    connect(dismissSessionBtn_, &QPushButton::clicked, this, &MainWindow::dismissSavedSession);
 
     noticeLabel_ = new QLabel(QString::fromUtf8("请打开或拖入公文开始智能校审。"));
     noticeLabel_->setWordWrap(true);
@@ -631,10 +799,13 @@ void MainWindow::buildMenus() {
     reviewMenu->addAction(actFull_);
     reviewMenu->addAction(actCancel_);
     reviewMenu->addSeparator();
-    actMenuAcceptAll_ = reviewMenu->addAction(QString::fromUtf8("一键全部自动更正(&A)"), this, &MainWindow::onAcceptAll);
+    actMenuAcceptAll_ = reviewMenu->addAction(QString::fromUtf8("批量采纳建议（分级预览）(&A)…"),
+                                              this, &MainWindow::onOpenBatchAcceptDialog);
     actMenuAcceptAll_->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_A));
-    actMenuAcceptSafe_ = reviewMenu->addAction(QString::fromUtf8("仅更正高置信建议(&S)"), this, &MainWindow::onAcceptAllSafe);
-    actMenuResetAll_ = reviewMenu->addAction(QString::fromUtf8("全部撤销更正(&R)"), this, &MainWindow::onResetAllDecisions);
+    actMenuAcceptSafe_ = reviewMenu->addAction(QString::fromUtf8("仅采纳高置信规则项(&S)"),
+                                               this, &MainWindow::onAcceptAllSafe);
+    actMenuResetAll_ = reviewMenu->addAction(QString::fromUtf8("全部撤销更正(&R)"),
+                                             this, &MainWindow::onResetAllDecisions);
 
     QMenu* cfgMenu = menuBar()->addMenu(QString::fromUtf8("词典与规则(&C)"));
     cfgMenu->addAction(actTermDict_);
@@ -648,11 +819,17 @@ void MainWindow::buildMenus() {
     connect(actViewRevised_, &QAction::toggled, previewRevisedChk_, &QCheckBox::setChecked);
     connect(previewRevisedChk_, &QCheckBox::toggled, actViewRevised_, &QAction::setChecked);
 
-    actViewMarks_ = viewMenu->addAction(QString::fromUtf8("标记已更正位置（绿底留痕）"));
+    actViewMarks_ = viewMenu->addAction(QString::fromUtf8("标记已更正位置（柔和绿底留痕）"));
     actViewMarks_->setCheckable(true);
-    actViewMarks_->setChecked(false);
+    actViewMarks_->setChecked(true);
     connect(actViewMarks_, &QAction::toggled, showAppliedMarksChk_, &QCheckBox::setChecked);
     connect(showAppliedMarksChk_, &QCheckBox::toggled, actViewMarks_, &QAction::setChecked);
+
+    actViewInlineDiff_ = viewMenu->addAction(QString::fromUtf8("行内显示“原词→新词”修订对照"));
+    actViewInlineDiff_->setCheckable(true);
+    actViewInlineDiff_->setChecked(false);
+    connect(actViewInlineDiff_, &QAction::toggled, inlineDiffChk_, &QCheckBox::setChecked);
+    connect(inlineDiffChk_, &QCheckBox::toggled, actViewInlineDiff_, &QAction::setChecked);
 
     actViewTags_ = viewMenu->addAction(QString::fromUtf8("显示段落/ID 结构标记"));
     actViewTags_->setCheckable(true);
@@ -669,30 +846,33 @@ void MainWindow::buildMenus() {
 
 void MainWindow::renderWelcomeGuide() {
     previewEdit_->clear();
+    previewEdit_->setPageChrome(QString(), QString(), true);
+    previewEdit_->setLayoutMarkers({}, {});
     previewAppliedBadge_->setVisible(false);
     previewEdit_->setHtml(QString::fromUtf8(
         "<div style='margin: 18px 12px; color: #1E293B; line-height: 1.75;'>"
         "<h2 style='color: #1E3A8A; margin-bottom: 4px;'>%1 <span style='font-size: 13px; color: #2563EB;'>v%2</span></h2>"
-        "<p style='color: #64748B; margin-top: 0;'>本地规则与模型辅助校审 · 自动更正定稿预览 · 100% 离线零外发 · 原件零改动</p>"
+        "<p style='color: #64748B; margin-top: 0;'>人在环路分级审阅 · 类 Word 多页 A4 纸张视图 · 100% 离线零外发 · 原件零改动</p>"
         "<hr style='border: none; border-top: 1px solid #E2E8F0; margin: 14px 0;'/>"
-        "<h3 style='color: #0F172A; margin-bottom: 6px;'>标准校审业务流程</h3>"
+        "<h3 style='color: #0F172A; margin-bottom: 6px;'>人在环路标准校审流程</h3>"
         "<ol style='margin-top: 4px; padding-left: 20px;'>"
-        "<li><b>导入文稿</b>：点击<b>“打开文档…”</b>（<code>Ctrl+O</code>），或直接把 <code>.docx</code> / <code>.txt</code> 文件拖入窗口。</li>"
-        "<li><b>运行校审</b>：按 <code>F5</code> 执行快速规则校审，按 <code>Shift+F5</code> 使用模型联合校审。可逐条接受、修改或保留字词与表达建议，并在窗口中查看定稿预览；结构与文意问题会显示核对提示。</li>"
-        "<li><b>导出定稿与审阅单</b>：点击<b>“导出更正后文档”</b>生成干净修正版 <code>_校订.docx</code> / <code>_校订.txt</code>（原件只读不动），或<b>“导出审阅报告”</b>留存 HTML/JSON 记录。</li>"
+        "<li><b>导入文稿</b>：点击<b>“打开文档…”</b>（<code>Ctrl+O</code>），或直接把 <code>.docx</code> / <code>.txt</code> 文件拖入窗口，即可以类 Word 多页 A4 纸张视图浏览版面。</li>"
+        "<li><b>运行校审（零自动改写）</b>：按 <code>F5</code> 执行快速规则校审，按 <code>Shift+F5</code> 执行规则 + 轻量模型联合校审。校审结束正文<b>100% 保持原稿</b>并标出问题下划线，您可逐条核对接受（<code>Alt+A</code>），或通过<b>“批量采纳建议…”</b>按置信度分级勾选确认。</li>"
+        "<li><b>灵活视图对照与导出定稿</b>：支持在<b>审阅留痕视图</b>（含柔和绿底与“原词→新词”行内对照两种样式）、<b>定稿净览</b>与<b>原稿视图</b>间自由切换，确认无误后点击<b>“导出更正后文档”</b>生成干净副本。</li>"
         "</ol>"
-        "<h3 style='color: #0F172A; margin-bottom: 6px;'>内置 19 类精悍本地校审规则（无需大模型开箱即用）</h3>"
+        "<h3 style='color: #0F172A; margin-bottom: 6px;'>内置 19 类精悍本地校审规则 + 轻量 INT8 模型协同</h3>"
         "<ul style='margin-top: 4px; padding-left: 20px; color: #334155;'>"
-        "<li><b>字词错漏与公文语病（R03/R13/R17）</b>：100+ 同音形近错别字与成语、核心专名/四字格漏字、双重否定失当、句式杂糅（如“超过…以上”“本着…为原则”）、法治/法制、报到/报道、考察/考查等。</li>"
-        "<li><b>用词与句式（R19＋上下文模型）</b>：动宾搭配、关联词关系、语义重复、主语结构及夹入字符；支持词语替换、长度变化与删除候选的语境比较，表达建议可直接接受或保留原文。</li>"
-        "<li><b>公文文号、数值与单位规范（R04/R05/R14/R15/R18）</b>：发文字号自动换六角括号<code>〔〕</code>并去前导零与“第”字、百分数区间自动补齐<code>%</code>（<code>10~20%→10%～20%</code>）、概数去顿号、减少用倍语病提示、法定计量单位（<code>km/kg/kW/kWh</code>）与常见缩写（<code>GDP/CPI/IPv6/5G</code>）大小写归一、多余空格一键净除。</li>"
-        "<li><b>标点、层级与全文一致性（R01/R02/R06–R12/R16）</b>：重复标点、错配/多余括号自动修复、残缺省略号/破折号归一、多级标题跳号修正、25+ 部委专名词典、英文拼写、公文五要素及附件/数值/简称全文一致性。</li>"
+        "<li><b>字词错漏与公文语病（R03/R13/R17 + ONNX INT8）</b>：同音形近错别字与成语、核心专名/四字格漏字、双重否定失当、句式杂糅，配合 5～36MB 离线模型与混淆集守卫。</li>"
+        "<li><b>用词与句式（R19＋上下文复核）</b>：动宾搭配、关联词关系、语义重复、主语结构及夹入字符核查。</li>"
+        "<li><b>公文文号、数值与单位规范（R04/R05/R14/R15/R18）</b>：发文字号六角括号<code>〔〕</code>归一、百分数区间补齐、法定计量单位与常见缩写大小写规范。</li>"
+        "<li><b>标点、层级与全文一致性（R01/R02/R06–R12/R16）</b>：重复标点、错配括号修复、多级标题跳号修正、专名词典及全文一致性核查。</li>"
         "</ul>"
         "<p style='margin-top: 18px; color: #94A3B8; font-size: 12px;'>%3</p>"
         "</div>")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION),
              QString::fromUtf8(PROOFREADER_COPYRIGHT)));
+    previewEdit_->rebuildPages();
 }
 
 void MainWindow::onOpen() {
@@ -758,6 +938,8 @@ void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap
     originalIssues_.clear();
     decisions_.clear();
     decisionMap_.clear();
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
     sessionNotice_.clear();
     blockTextStartU16_.clear();
     blockIndexById_.clear();
@@ -1052,13 +1234,15 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         return;
     }
 
+    const double zScale = previewEdit_ ? (previewEdit_->zoomPercent() / 100.0) : 1.0;
     const auto previousTexts = renderedTexts_;
     const bool showTags = showBlockTagsChk_ && showBlockTagsChk_->isChecked();
-    const bool showRevised = hasResult_ && (!previewRevisedChk_ || previewRevisedChk_->isChecked());
+    const bool showRevised = hasResult_ && (previewMode_ != PreviewMode::OriginalRaw) &&
+                             (!previewRevisedChk_ || previewRevisedChk_->isChecked());
+    const bool inlineDiff = showRevised &&
+                            (previewMode_ == PreviewMode::ReviewMarkup) &&
+                            inlineDiffChk_ && inlineDiffChk_->isChecked();
 
-    const bool incremental = preserveScroll && !showTags && !renderedTags_ && previousTexts.size() == blocks.size();
-    if (!incremental) previewEdit_->clear();
-    renderedTexts_.clear(); renderedTags_ = showTags;
     std::unordered_map<std::string, std::vector<int>> issuesByBlock;
     if (hasResult_) {
         issuesByBlock.reserve(blocks.size());
@@ -1067,30 +1251,49 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         }
     }
 
+    // 收集页眉/页脚文本，供每一页 A4 纸顶部/底部原生渲染；并判断是否包含表格/隐藏页眉页脚块
+    QStringList headerParts;
+    QStringList footerParts;
+    bool hasStructured = false;
+    for (const auto& b : blocks) {
+        if (b.role == "header") {
+            const QString t = QString::fromStdString(b.textUtf8).trimmed();
+            if (!t.isEmpty() && !headerParts.contains(t)) headerParts << t;
+            if (!showTags && issuesByBlock.find(b.id) == issuesByBlock.end()) hasStructured = true;
+        } else if (b.role == "footer") {
+            const QString t = QString::fromStdString(b.textUtf8).trimmed();
+            if (!t.isEmpty() && !footerParts.contains(t)) footerParts << t;
+            if (!showTags && issuesByBlock.find(b.id) == issuesByBlock.end()) hasStructured = true;
+        } else if (b.role == "table") {
+            const auto stIt = previewStyles_.find(b.id);
+            if (stIt != previewStyles_.end() && stIt->second.tableId > 0) hasStructured = true;
+        }
+    }
+    previewEdit_->setPageChrome(headerParts.join(QString::fromUtf8("  ")),
+                                footerParts.join(QString::fromUtf8("  ")),
+                                false);
+
+    const bool incremental = preserveScroll && !showTags && !renderedTags_ &&
+                             !inlineDiff && !hasStructured && !renderedStructured_ &&
+                             previousTexts.size() == blocks.size();
+    if (!incremental) previewEdit_->clear();
+    renderedTexts_.clear();
+    renderedTexts_.reserve(blocks.size());
+    blockTextStartU16_.reserve(blocks.size());
+    renderedTags_ = showTags;
+    renderedStructured_ = hasStructured || inlineDiff;
+
     previewEdit_->setUpdatesEnabled(false);
     QTextCursor cur(previewEdit_->document());
     cur.beginEditBlock();
 
+    const QString defaultSerif = resolvePreviewFontFamily(std::string(), false);
+    const QString defaultSans = resolvePreviewFontFamily(std::string(), true);
+
     QTextCharFormat tagFmt;
+    tagFmt.setFontFamily(defaultSans);
     tagFmt.setForeground(QBrush(QColor(100, 116, 139)));
-    tagFmt.setFontPointSize(9);
-
-    QTextCharFormat titleCharFmt;
-    titleCharFmt.setFontWeight(QFont::Bold);
-    titleCharFmt.setFontPointSize(14);
-    titleCharFmt.setForeground(QBrush(QColor(15, 23, 42)));
-
-    QTextCharFormat bodyCharFmt;
-    bodyCharFmt.setFontPointSize(11);
-    bodyCharFmt.setForeground(QBrush(QColor(30, 41, 59)));
-
-    QTextCharFormat tableCharFmt;
-    tableCharFmt.setFontPointSize(10.5);
-    tableCharFmt.setForeground(QBrush(QColor(51, 65, 85)));
-
-    QTextCharFormat auxCharFmt;
-    auxCharFmt.setFontPointSize(9.5);
-    auxCharFmt.setForeground(QBrush(QColor(100, 116, 139)));
+    tagFmt.setFontPointSize(std::max(8.5, 9.0 * zScale));
 
     struct AppliedEdit {
         int origStartU16 = 0;
@@ -1100,18 +1303,12 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
         int issueIdx = -1;
     };
 
-    int off = 0;
-    for (size_t i = 0; i < blocks.size(); ++i) {
-        const TextBlock& b = blocks[i];
-        blockIndexById_[b.id] = static_cast<int>(i);
-
+    auto makeBlockFormat = [&](const TextBlock& b, const BlockStyle* bs, bool inTableCell) {
         QTextBlockFormat bfmt;
-        bfmt.setTopMargin(4);
-        bfmt.setBottomMargin(6);
-        bfmt.setLineHeight(140, QTextBlockFormat::ProportionalHeight);
-
-        const auto stIt = previewStyles_.find(b.id);
-        const BlockStyle* bs = (stIt == previewStyles_.end()) ? nullptr : &stIt->second;
+        const double linePct = (bs && bs->lineSpacingMult > 0.0)
+                                   ? std::clamp(bs->lineSpacingMult * 100.0, 115.0, 220.0)
+                                   : (inTableCell ? 132.0 : 152.0);
+        bfmt.setLineHeight(linePct, QTextBlockFormat::ProportionalHeight);
 
         if (bs && bs->align == "center") {
             bfmt.setAlignment(Qt::AlignHCenter);
@@ -1123,55 +1320,84 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
             bfmt.setAlignment(Qt::AlignHCenter);
         }
 
-        if (b.role == "title") {
-            bfmt.setTopMargin(12);
-            bfmt.setBottomMargin(12);
-        } else if (b.role == "table") {
-            bfmt.setBackground(QBrush(QColor(248, 250, 252)));
-            bfmt.setLeftMargin(16);
-            bfmt.setRightMargin(16);
-            bfmt.setTopMargin(3);
-            bfmt.setBottomMargin(3);
+        if (inTableCell) {
+            bfmt.setTopMargin(std::round(2.0 * zScale));
+            bfmt.setBottomMargin(std::round(2.0 * zScale));
+        } else if (b.role == "title") {
+            const double topPt = (bs && bs->spaceBeforePt > 0.0) ? bs->spaceBeforePt : 10.0;
+            const double botPt = (bs && bs->spaceAfterPt > 0.0) ? bs->spaceAfterPt : 12.0;
+            bfmt.setTopMargin(std::round(topPt * zScale));
+            bfmt.setBottomMargin(std::round(botPt * zScale));
         } else if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
-            bfmt.setBackground(QBrush(QColor(241, 245, 249)));
-            bfmt.setLeftMargin(10);
-            bfmt.setTopMargin(2);
-            bfmt.setBottomMargin(2);
-        } else if (bs && bs->firstLineIndent && bfmt.alignment() != Qt::AlignHCenter &&
-                   bfmt.alignment() != Qt::AlignRight) {
-            bfmt.setTextIndent(24);
-        }
-
-        if (i > 0) {
-            if (!incremental) cur.insertBlock(bfmt);
-            ++off;
+            bfmt.setBackground(QBrush(QColor(248, 250, 252)));
+            bfmt.setLeftMargin(std::round(8.0 * zScale));
+            bfmt.setTopMargin(std::round(3.0 * zScale));
+            bfmt.setBottomMargin(std::round(3.0 * zScale));
         } else {
-            if (!incremental) cur.setBlockFormat(bfmt);
+            const double topPt = (bs && bs->spaceBeforePt > 0.0) ? bs->spaceBeforePt : 4.0;
+            const double botPt = (bs && bs->spaceAfterPt > 0.0) ? bs->spaceAfterPt : 6.0;
+            bfmt.setTopMargin(std::round(topPt * zScale));
+            bfmt.setBottomMargin(std::round(botPt * zScale));
+            if (bs && bs->firstLineIndent &&
+                bfmt.alignment() != Qt::AlignHCenter &&
+                bfmt.alignment() != Qt::AlignRight) {
+                const double basePt = (bs->fontSizePt > 0.0 ? std::clamp(bs->fontSizePt, 9.5, 22.0) : 12.0) * zScale;
+                const double chars = bs->firstLineChars > 0.0 ? bs->firstLineChars : 2.0;
+                bfmt.setTextIndent(std::round(chars * basePt * 1.32));
+            }
         }
+        return bfmt;
+    };
 
+    auto makeCharFormat = [&](const TextBlock& b, const BlockStyle* bs) {
+        QTextCharFormat cf;
+        cf.setFontFamily(resolvePreviewFontFamily(bs ? bs->fontFamily : std::string(), false));
+        double pt = 12.0;
+        if (b.role == "title") pt = 16.0;
+        else if (b.role == "table") pt = 10.5;
+        else if (b.role == "header" || b.role == "footer" || b.role == "footnote") pt = 9.5;
+        if (bs && bs->fontSizePt > 0.0) {
+            pt = std::clamp(bs->fontSizePt, 9.5, 22.0);
+        }
+        cf.setFontPointSize(pt * zScale);
+
+        if ((bs && bs->bold) || b.role == "title") cf.setFontWeight(QFont::Bold);
+        if (bs && bs->italic) cf.setFontItalic(true);
+
+        QColor fg = (b.role == "title") ? QColor(15, 23, 42)
+                  : (b.role == "header" || b.role == "footer" || b.role == "footnote") ? QColor(100, 116, 139)
+                  : QColor(30, 41, 59);
+        if (bs && !bs->colorHex.empty()) {
+            const QColor customColor(QString::fromStdString(bs->colorHex));
+            if (customColor.isValid()) fg = customColor;
+        }
+        cf.setForeground(QBrush(fg));
+        return cf;
+    };
+
+    auto writeBlockTextAndSpans = [&](QTextCursor& wcur, size_t blockIdx,
+                                      const TextBlock& b, const QTextCharFormat& cf) {
         if (showTags) {
             const QString header = QString("[%1] (id=%2)\n")
                 .arg(roleLabel(b.role))
                 .arg(QString::fromStdString(b.id));
-            cur.insertText(header, tagFmt);
-            off += header.size();
+            wcur.insertText(header, tagFmt);
         } else if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
             const QString prefix = QString("[%1] ").arg(roleLabel(b.role));
-            if (!incremental) cur.insertText(prefix, tagFmt);
-            off += prefix.size();
+            if (!incremental) wcur.insertText(prefix, tagFmt);
         }
 
-        const int base = off;
-        blockTextStartU16_.push_back(base);
+        const int base = incremental ? blockTextStartU16_[blockIdx] : wcur.position();
+        if (!incremental) blockTextStartU16_.push_back(base);
 
         const QString origQ = QString::fromStdString(b.textUtf8);
         QString displayTxt = origQ;
 
+        std::vector<AppliedEdit> appliedEdits;
+        std::unordered_map<int, size_t> appliedIdxMap;
         const auto bit = issuesByBlock.find(b.id);
         if (bit != issuesByBlock.end()) {
             const auto& blkIssues = bit->second;
-            std::vector<AppliedEdit> appliedEdits;
-
             if (showRevised) {
                 std::vector<AppliedEdit> cands;
                 for (int idx : blkIssues) {
@@ -1199,9 +1425,20 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
                     }
                 }
             }
+        }
 
-            if (appliedEdits.empty()) {
-                for (int idx : blkIssues) {
+        if (appliedEdits.empty()) {
+            if (incremental) {
+                if (previousTexts[blockIdx] != displayTxt) {
+                    wcur.setPosition(base);
+                    wcur.setPosition(base + previousTexts[blockIdx].size(), QTextCursor::KeepAnchor);
+                    wcur.insertText(displayTxt, cf);
+                }
+            } else {
+                wcur.insertText(displayTxt, cf);
+            }
+            if (bit != issuesByBlock.end()) {
+                for (int idx : bit->second) {
                     const Issue& iss = issues_[idx];
                     const int sU16 = cpToU16(b.textUtf8, iss.anchor.span.startCp);
                     const int eU16 = cpToU16(b.textUtf8, iss.anchor.span.endCp);
@@ -1209,94 +1446,285 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
                         issueU16Spans_.push_back(IssueU16Span{base + sU16, base + eU16, idx, false});
                     }
                 }
-            } else {
-                displayTxt.clear();
-                displayTxt.reserve(origQ.size() + 16);
-                int origCur = 0;
-                std::unordered_map<int, size_t> appliedIdxMap;
-                for (size_t k = 0; k < appliedEdits.size(); ++k) {
-                    auto& ed = appliedEdits[k];
-                    displayTxt.append(origQ.mid(origCur, ed.origStartU16 - origCur));
-                    ed.dispStartU16 = displayTxt.size();
-                    // Delete 时 suggestion 为空串，直接净除原错误片段；Replace 时写入纯更正词
-                    displayTxt.append(QString::fromStdString(issues_[ed.issueIdx].suggestion));
-                    ed.dispEndU16 = displayTxt.size();
-                    origCur = ed.origEndU16;
-                    appliedIdxMap[ed.issueIdx] = k;
-                    ++liveAppliedCount_;
+            }
+        } else if (!inlineDiff) {
+            // 模式 A（默认）：直接写入更正后洁净文字，由 refreshPreviewHighlights 按视图模式叠加柔和绿底留痕
+            displayTxt.clear();
+            displayTxt.reserve(origQ.size() + 16);
+            int origCur = 0;
+            for (size_t k = 0; k < appliedEdits.size(); ++k) {
+                auto& ed = appliedEdits[k];
+                displayTxt.append(origQ.mid(origCur, ed.origStartU16 - origCur));
+                ed.dispStartU16 = displayTxt.size();
+                displayTxt.append(QString::fromStdString(issues_[ed.issueIdx].suggestion));
+                ed.dispEndU16 = displayTxt.size();
+                origCur = ed.origEndU16;
+                appliedIdxMap[ed.issueIdx] = k;
+                ++liveAppliedCount_;
+            }
+            displayTxt.append(origQ.mid(origCur));
+
+            if (incremental) {
+                if (previousTexts[blockIdx] != displayTxt) {
+                    wcur.setPosition(base);
+                    wcur.setPosition(base + previousTexts[blockIdx].size(), QTextCursor::KeepAnchor);
+                    wcur.insertText(displayTxt, cf);
                 }
-                displayTxt.append(origQ.mid(origCur));
+            } else {
+                wcur.insertText(displayTxt, cf);
+            }
+        } else {
+            // 模式 B（原词→新词对照）：在行内同时绘制删除线原词与绿底新词
+            QTextCharFormat delFmt = cf;
+            delFmt.setFontStrikeOut(true);
+            delFmt.setForeground(QBrush(QColor(185, 28, 28)));
+            delFmt.setBackground(QBrush(QColor(254, 226, 226)));
 
-                auto mapOrigToDisp = [&](int u) -> int {
-                    int delta = 0;
-                    for (const auto& ed : appliedEdits) {
-                        if (u <= ed.origStartU16) return u + delta;
-                        if (u < ed.origEndU16) return ed.dispStartU16;
-                        delta += (ed.dispEndU16 - ed.dispStartU16) - (ed.origEndU16 - ed.origStartU16);
-                    }
-                    return u + delta;
-                };
+            QTextCharFormat arrowFmt = cf;
+            arrowFmt.setFontPointSize(std::max(8.5, cf.fontPointSize() * 0.85));
+            arrowFmt.setForeground(QBrush(QColor(100, 116, 139)));
 
-                for (int idx : blkIssues) {
-                    const auto ait = appliedIdxMap.find(idx);
-                    if (ait != appliedIdxMap.end()) {
-                        const auto& ed = appliedEdits[ait->second];
-                        // 即便 Delete 后长度为 0，也保留锚点以便列表点击跳转定位
+            QTextCharFormat insFmt = cf;
+            insFmt.setForeground(QBrush(QColor(22, 101, 52)));
+            insFmt.setBackground(QBrush(QColor(220, 252, 231)));
+            insFmt.setUnderlineStyle(QTextCharFormat::SingleUnderline);
+            insFmt.setUnderlineColor(QColor(22, 163, 74));
+
+            displayTxt.clear();
+            int origCur = 0;
+            for (size_t k = 0; k < appliedEdits.size(); ++k) {
+                auto& ed = appliedEdits[k];
+                const QString unchanged = origQ.mid(origCur, ed.origStartU16 - origCur);
+                if (!unchanged.isEmpty()) {
+                    wcur.insertText(unchanged, cf);
+                    displayTxt.append(unchanged);
+                }
+                ed.dispStartU16 = wcur.position() - base;
+                const QString oldWord = origQ.mid(ed.origStartU16, ed.origEndU16 - ed.origStartU16);
+                wcur.insertText(oldWord, delFmt);
+                displayTxt.append(oldWord);
+
+                const QString newWord = QString::fromStdString(issues_[ed.issueIdx].suggestion);
+                if (!newWord.isEmpty()) {
+                    const QString arr = QString::fromUtf8("→");
+                    wcur.insertText(arr, arrowFmt);
+                    wcur.insertText(newWord, insFmt);
+                    displayTxt.append(arr + newWord);
+                }
+                ed.dispEndU16 = wcur.position() - base;
+                origCur = ed.origEndU16;
+                appliedIdxMap[ed.issueIdx] = k;
+                ++liveAppliedCount_;
+            }
+            const QString tail = origQ.mid(origCur);
+            if (!tail.isEmpty()) {
+                wcur.insertText(tail, cf);
+                displayTxt.append(tail);
+            }
+        }
+
+        if (!appliedEdits.empty() && bit != issuesByBlock.end()) {
+            auto mapOrigToDisp = [&](int u) -> int {
+                int delta = 0;
+                for (const auto& ed : appliedEdits) {
+                    if (u <= ed.origStartU16) return u + delta;
+                    if (u < ed.origEndU16) return ed.dispStartU16;
+                    delta += (ed.dispEndU16 - ed.dispStartU16) - (ed.origEndU16 - ed.origStartU16);
+                }
+                return u + delta;
+            };
+            for (int idx : bit->second) {
+                const auto ait = appliedIdxMap.find(idx);
+                if (ait != appliedIdxMap.end()) {
+                    const auto& ed = appliedEdits[ait->second];
+                    issueU16Spans_.push_back(
+                        IssueU16Span{base + ed.dispStartU16, base + ed.dispEndU16, idx, true});
+                } else {
+                    const Issue& iss = issues_[idx];
+                    const int sU16 = mapOrigToDisp(cpToU16(b.textUtf8, iss.anchor.span.startCp));
+                    const int eU16 = mapOrigToDisp(cpToU16(b.textUtf8, iss.anchor.span.endCp));
+                    if (eU16 > sU16) {
                         issueU16Spans_.push_back(
-                            IssueU16Span{base + ed.dispStartU16, base + ed.dispEndU16, idx, true});
-                    } else {
-                        const Issue& iss = issues_[idx];
-                        const int sU16 = mapOrigToDisp(cpToU16(b.textUtf8, iss.anchor.span.startCp));
-                        const int eU16 = mapOrigToDisp(cpToU16(b.textUtf8, iss.anchor.span.endCp));
-                        if (eU16 > sU16) {
-                            issueU16Spans_.push_back(
-                                IssueU16Span{base + sU16, base + eU16, idx, false});
+                            IssueU16Span{base + sU16, base + eU16, idx, false});
+                    }
+                }
+            }
+        }
+        renderedTexts_.push_back(displayTxt);
+    };
+
+    if (incremental) {
+        // 快速增量路径：先按原有段落长度还原每个块的起始偏移
+        int running = 0;
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            if (i > 0) ++running;
+            const TextBlock& b = blocks[i];
+            if (b.role == "header" || b.role == "footer" || b.role == "footnote") {
+                running += QString("[%1] ").arg(roleLabel(b.role)).size();
+            }
+            blockTextStartU16_.push_back(running);
+            running += previousTexts[i].size();
+        }
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            const TextBlock& b = blocks[i];
+            blockIndexById_[b.id] = static_cast<int>(i);
+            const auto stIt = previewStyles_.find(b.id);
+            const BlockStyle* bs = (stIt == previewStyles_.end()) ? nullptr : &stIt->second;
+            writeBlockTextAndSpans(cur, i, b, makeCharFormat(b, bs));
+            // 若当前块文本长度发生变化，修正后续块的基准偏移
+            const int delta = renderedTexts_[i].size() - previousTexts[i].size();
+            if (delta != 0) {
+                for (size_t k = i + 1; k < blockTextStartU16_.size(); ++k) {
+                    blockTextStartU16_[k] += delta;
+                }
+            }
+        }
+        cur.endEditBlock();
+    } else {
+        std::vector<int> explicitBreaks;
+        std::vector<int> redRules;
+        bool hasFreshBlock = true;  // QTextDocument 初始自带第 0 个空块；insertTable 后亦自带尾随空块
+
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            const TextBlock& b = blocks[i];
+            blockIndexById_[b.id] = static_cast<int>(i);
+            const auto stIt = previewStyles_.find(b.id);
+            const BlockStyle* bs = (stIt == previewStyles_.end()) ? nullptr : &stIt->second;
+
+            // 无校审问题且未开启块标记的页眉/页脚，已由每页纸张页眉页脚区域原生绘制，正文末尾不再重复堆放
+            if ((b.role == "header" || b.role == "footer") && !showTags &&
+                issuesByBlock.find(b.id) == issuesByBlock.end()) {
+                blockTextStartU16_.push_back(-1);
+                renderedTexts_.push_back(QString());
+                continue;
+            }
+
+            // 原生 QTextTable 表格渲染（还原边框网格、横向合并单元格与单元格内段落）
+            if (b.role == "table" && bs && bs->tableId > 0) {
+                const int tblId = bs->tableId;
+                size_t endTbl = i + 1;
+                int maxRow = bs->tableRow + 1;
+                int maxCol = bs->tableCol + std::max(1, bs->gridSpan);
+                while (endTbl < blocks.size()) {
+                    const auto nextSt = previewStyles_.find(blocks[endTbl].id);
+                    if (blocks[endTbl].role != "table" || nextSt == previewStyles_.end() ||
+                        nextSt->second.tableId != tblId) {
+                        break;
+                    }
+                    maxRow = std::max(maxRow, nextSt->second.tableRow + 1);
+                    maxCol = std::max(maxCol, nextSt->second.tableCol + std::max(1, nextSt->second.gridSpan));
+                    ++endTbl;
+                }
+
+                QTextTableFormat tblFmt;
+                tblFmt.setBorder(1.0);
+                tblFmt.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+                tblFmt.setBorderBrush(QBrush(QColor(148, 163, 184)));
+                tblFmt.setCellPadding(std::round(6.0 * zScale));
+                tblFmt.setCellSpacing(0.0);
+                tblFmt.setTopMargin(std::round(8.0 * zScale));
+                tblFmt.setBottomMargin(std::round(10.0 * zScale));
+                QVector<QTextLength> colWidths;
+                colWidths.reserve(maxCol);
+                for (int c = 0; c < maxCol; ++c) {
+                    colWidths.push_back(QTextLength(QTextLength::PercentageLength, 100.0 / maxCol));
+                }
+                tblFmt.setColumnWidthConstraints(colWidths);
+
+                QTextTable* tbl = cur.insertTable(std::max(1, maxRow), std::max(1, maxCol), tblFmt);
+                std::set<std::pair<int, int>> mergedAnchors;
+                for (size_t k = i; k < endTbl; ++k) {
+                    const auto kSt = previewStyles_.find(blocks[k].id);
+                    if (kSt != previewStyles_.end() && kSt->second.gridSpan > 1) {
+                        const int r = kSt->second.tableRow;
+                        const int c = kSt->second.tableCol;
+                        const int span = std::min(kSt->second.gridSpan, maxCol - c);
+                        if (span > 1 && mergedAnchors.insert({r, c}).second) {
+                            tbl->mergeCells(r, c, 1, span);
                         }
                     }
                 }
-            }
-        }
 
-        QTextCharFormat cf =
-            (b.role == "title") ? titleCharFmt :
-            (b.role == "table") ? tableCharFmt :
-            (b.role == "header" || b.role == "footer" || b.role == "footnote") ? auxCharFmt :
-            bodyCharFmt;
-        if (bs) {
-            if (bs->bold) cf.setFontWeight(QFont::Bold);
-            if (bs->fontSizePt > 0.0) {
-                double pt = bs->fontSizePt;
-                if (pt < 9.5) pt = 9.5;
-                if (pt > 20.0) pt = 20.0;
-                cf.setFontPointSize(pt);
+                std::set<std::pair<int, int>> initializedCells;
+                for (size_t k = i; k < endTbl; ++k) {
+                    const TextBlock& tb = blocks[k];
+                    blockIndexById_[tb.id] = static_cast<int>(k);
+                    const auto kSt = previewStyles_.find(tb.id);
+                    const BlockStyle* tbs = (kSt == previewStyles_.end()) ? nullptr : &kSt->second;
+                    const int r = tbs ? std::clamp(tbs->tableRow, 0, maxRow - 1) : 0;
+                    const int c = tbs ? std::clamp(tbs->tableCol, 0, maxCol - 1) : 0;
+                    QTextTableCell cell = tbl->cellAt(r, c);
+                    if (r == 0 && maxRow > 1) {
+                        QTextCharFormat cellFmt = cell.format();
+                        cellFmt.setBackground(QBrush(QColor(248, 250, 252)));
+                        cell.setFormat(cellFmt);
+                    }
+                    const QTextBlockFormat cellBfmt = makeBlockFormat(tb, tbs, true);
+                    QTextCursor cellCur;
+                    if (initializedCells.insert({r, c}).second) {
+                        cellCur = cell.firstCursorPosition();
+                        cellCur.setBlockFormat(cellBfmt);
+                    } else {
+                        cellCur = cell.lastCursorPosition();
+                        cellCur.insertBlock(cellBfmt);
+                    }
+                    writeBlockTextAndSpans(cellCur, k, tb, makeCharFormat(tb, tbs));
+                }
+
+                cur = tbl->lastCursorPosition();
+                cur.movePosition(QTextCursor::NextCharacter);
+                hasFreshBlock = true;
+                i = endTbl - 1;
+                continue;
             }
+
+            const QTextBlockFormat bfmt = makeBlockFormat(b, bs, false);
+            if (hasFreshBlock) {
+                cur.setBlockFormat(bfmt);
+                hasFreshBlock = false;
+            } else {
+                cur.insertBlock(bfmt);
+            }
+
+            const int blockDocPos = cur.block().position();
+            if (bs && bs->pageBreakBefore && blockDocPos > 0) {
+                explicitBreaks.push_back(blockDocPos);
+            }
+            if (bs && bs->bottomRuleRed) {
+                redRules.push_back(blockDocPos);
+            }
+
+            writeBlockTextAndSpans(cur, i, b, makeCharFormat(b, bs));
         }
-        if (incremental) {
-            if (previousTexts[i] != displayTxt) {
-                cur.setPosition(base);
-                cur.setPosition(base + previousTexts[i].size(), QTextCursor::KeepAnchor);
-                cur.insertText(displayTxt, cf);
-            }
-        } else cur.insertText(displayTxt, cf);
-        renderedTexts_.push_back(displayTxt);
-        off += displayTxt.size();
+        cur.endEditBlock();
+        previewEdit_->setLayoutMarkers(std::move(explicitBreaks), std::move(redRules));
     }
-    cur.endEditBlock();
+
+    previewEdit_->rebuildPages();
     previewEdit_->setUpdatesEnabled(true);
 
     if (previewAppliedBadge_) {
-        if (hasResult_ && showRevised && liveAppliedCount_ > 0) {
+        if (hasResult_ && previewMode_ == PreviewMode::ReviewMarkup && liveAppliedCount_ > 0) {
             previewAppliedBadge_->setText(
-                QString::fromUtf8("定稿视图：已自动更正 %1 处").arg(liveAppliedCount_));
+                inlineDiff
+                    ? QString::fromUtf8("审阅对照：已采纳 %1 处").arg(liveAppliedCount_)
+                    : QString::fromUtf8("审阅留痕：已采纳 %1 处").arg(liveAppliedCount_));
             previewAppliedBadge_->setStyleSheet(QString::fromUtf8(
                 "background: #DCFCE7; color: #166534; border: 1px solid #86EFAC; "
-                "border-radius: 10px; padding: 2px 10px; font-size: 12px; font-weight: 600;"));
+                "border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600;"));
+            previewAppliedBadge_->setVisible(true);
+        } else if (hasResult_ && previewMode_ == PreviewMode::CleanFinal && liveAppliedCount_ > 0) {
+            previewAppliedBadge_->setText(
+                QString::fromUtf8("定稿净览：已更正 %1 处").arg(liveAppliedCount_));
+            previewAppliedBadge_->setStyleSheet(QString::fromUtf8(
+                "background: #DBEAFE; color: #1E40AF; border: 1px solid #93C5FD; "
+                "border-radius: 10px; padding: 1px 10px; font-size: 12px; font-weight: 600;"));
             previewAppliedBadge_->setVisible(true);
         } else if (hasResult_ && !showRevised && !decisions_.empty()) {
-            previewAppliedBadge_->setText(QString::fromUtf8("原稿对照视图"));
+            previewAppliedBadge_->setText(QString::fromUtf8("原稿视图（未套用修改）"));
             previewAppliedBadge_->setStyleSheet(QString::fromUtf8(
                 "background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; "
-                "border-radius: 10px; padding: 2px 10px; font-size: 12px;"));
+                "border-radius: 10px; padding: 1px 10px; font-size: 12px;"));
             previewAppliedBadge_->setVisible(true);
         } else {
             previewAppliedBadge_->setVisible(false);
@@ -1312,10 +1740,40 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
     }
 }
 
+void MainWindow::setPreviewMode(PreviewMode mode) {
+    if (syncingViewControls_) return;
+    syncingViewControls_ = true;
+    previewMode_ = mode;
+    if (viewModeCombo_) viewModeCombo_->setCurrentIndex(static_cast<int>(mode));
+    if (previewRevisedChk_) previewRevisedChk_->setChecked(mode != PreviewMode::OriginalRaw);
+    if (inlineDiffChk_) inlineDiffChk_->setEnabled(mode == PreviewMode::ReviewMarkup);
+    if (showAppliedMarksChk_) showAppliedMarksChk_->setEnabled(mode == PreviewMode::ReviewMarkup);
+    syncingViewControls_ = false;
+
+    if (!blocks_.empty()) {
+        populatePreview(blocks_, true);
+        refreshPreviewHighlights(currentIndex_);
+    }
+}
+
+void MainWindow::setInlineDiffEnabled(bool enabled) {
+    if (inlineDiffChk_) inlineDiffChk_->setChecked(enabled);
+}
+
+bool MainWindow::isInlineDiffEnabled() const {
+    return inlineDiffChk_ && inlineDiffChk_->isChecked();
+}
+
+void MainWindow::onViewModeComboChanged(int index) {
+    if (syncingViewControls_ || !viewModeCombo_) return;
+    const int val = viewModeCombo_->itemData(index).toInt();
+    setPreviewMode(static_cast<PreviewMode>(val));
+}
+
 void MainWindow::onTogglePreviewRevised() {
-    if (blocks_.empty()) return;
-    populatePreview(blocks_, true);
-    refreshPreviewHighlights(currentIndex_);
+    if (syncingViewControls_) return;
+    const bool checked = !previewRevisedChk_ || previewRevisedChk_->isChecked();
+    setPreviewMode(checked ? PreviewMode::ReviewMarkup : PreviewMode::OriginalRaw);
 }
 
 void MainWindow::onToggleAppliedMarks() {
@@ -1323,10 +1781,38 @@ void MainWindow::onToggleAppliedMarks() {
     refreshPreviewHighlights(currentIndex_);
 }
 
+void MainWindow::onToggleInlineDiff() {
+    if (blocks_.empty()) return;
+    populatePreview(blocks_, true);
+    refreshPreviewHighlights(currentIndex_);
+}
+
 void MainWindow::onToggleBlockTags() {
     if (blocks_.empty()) return;
     populatePreview(blocks_, true);
     refreshPreviewHighlights(currentIndex_);
+}
+
+void MainWindow::onZoomComboChanged(int index) {
+    if (!zoomCombo_ || !previewEdit_ || index < 0) return;
+    const int pct = zoomCombo_->itemData(index).toInt();
+    if (pct > 0) previewEdit_->setZoomPercent(pct);
+}
+
+void MainWindow::onPrevPage() {
+    if (previewEdit_) previewEdit_->scrollToPage(previewEdit_->currentPage() - 1);
+}
+
+void MainWindow::onNextPage() {
+    if (previewEdit_) previewEdit_->scrollToPage(previewEdit_->currentPage() + 1);
+}
+
+void MainWindow::onPageStatsChanged(int currentPage, int totalPages) {
+    if (pageInfoLabel_) {
+        pageInfoLabel_->setText(QString::fromUtf8("第 %1 / %2 页").arg(currentPage).arg(totalPages));
+    }
+    if (prevPageBtn_) prevPageBtn_->setEnabled(currentPage > 1);
+    if (nextPageBtn_) nextPageBtn_->setEnabled(currentPage < totalPages);
 }
 
 void MainWindow::onOpenExternal() {
@@ -1577,10 +2063,19 @@ void MainWindow::clearCard() {
 }
 
 void MainWindow::refreshPreviewHighlights(int focusedIssueIndex) {
+    // 定稿净览模式下隐藏所有背景色与波浪线标记，100% 还原最终导出成稿视觉
+    if (previewMode_ == PreviewMode::CleanFinal) {
+        previewEdit_->setExtraSelections({});
+        return;
+    }
+
     QList<QTextEdit::ExtraSelection> extra;
     constexpr int kMaxBackgroundHighlights = 1500;
     int bgCount = 0;
-    const bool showMarks = showAppliedMarksChk_ && showAppliedMarksChk_->isChecked();
+    const bool showMarks = (previewMode_ == PreviewMode::ReviewMarkup) &&
+                           showAppliedMarksChk_ && showAppliedMarksChk_->isChecked();
+    const bool inlineDiff = (previewMode_ == PreviewMode::ReviewMarkup) &&
+                            inlineDiffChk_ && inlineDiffChk_->isChecked();
 
     for (const auto& sp : issueU16Spans_) {
         if (sp.issueIndex == focusedIssueIndex) continue;
@@ -1589,10 +2084,9 @@ void MainWindow::refreshPreviewHighlights(int focusedIssueIndex) {
         const Issue& iss = issues_[sp.issueIndex];
         const auto dit = decisionMap_.find(iss.id);
 
-        // 已处理项：默认定稿洁净模式下完全消除高亮底色，让更正后文字自然融入正文；
-        // 仅在用户显式勾选“标记已更正位置”时展示柔和浅绿留痕。
         if (dit != decisionMap_.end()) {
-            if (showMarks && dit->second == ReviewDecision::Action::Accepted && sp.isAppliedEdit) {
+            // 模式 B（inlineDiff）已在字符格式层绘制删除线原词+绿底新词；模式 A 在此叠加柔和浅绿留痕
+            if (showMarks && !inlineDiff && dit->second == ReviewDecision::Action::Accepted && sp.isAppliedEdit) {
                 QTextEdit::ExtraSelection sel;
                 sel.cursor = QTextCursor(previewEdit_->document());
                 sel.cursor.setPosition(sp.startU16);
@@ -1686,16 +2180,21 @@ void MainWindow::selectIssueByIndex(int issueIndex) {
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (previewEdit_ && watched == previewEdit_->viewport()) {
-        const bool showMarks = showAppliedMarksChk_ && showAppliedMarksChk_->isChecked();
+        if (previewMode_ == PreviewMode::CleanFinal) {
+            return QMainWindow::eventFilter(watched, event);
+        }
+        const bool allowResolvedInteract =
+            (previewMode_ == PreviewMode::ReviewMarkup) &&
+            ((showAppliedMarksChk_ && showAppliedMarksChk_->isChecked()) ||
+             (inlineDiffChk_ && inlineDiffChk_->isChecked()));
         if (event->type() == QEvent::MouseButtonRelease) {
             auto* me = static_cast<QMouseEvent*>(event);
             if (me->button() == Qt::LeftButton && !previewEdit_->textCursor().hasSelection()) {
                 const int pos = previewEdit_->cursorForPosition(me->pos()).position();
                 for (const auto& sp : issueU16Spans_) {
                     if (sp.endU16 <= sp.startU16) continue;
-                    // 定稿洁净模式下仅对尚未处理的问题响应原文点击（留痕开启时已更正项亦可点击回溯）
                     const auto dit = decisionMap_.find(issues_[sp.issueIndex].id);
-                    if (dit != decisionMap_.end() && !showMarks) continue;
+                    if (dit != decisionMap_.end() && !allowResolvedInteract) continue;
                     if (pos >= sp.startU16 && pos < sp.endU16) {
                         selectIssueByIndex(sp.issueIndex);
                         break;
@@ -1709,13 +2208,15 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                 if (sp.endU16 <= sp.startU16) continue;
                 const Issue& iss = issues_[sp.issueIndex];
                 const auto dit = decisionMap_.find(iss.id);
-                if (dit != decisionMap_.end() && !showMarks) continue;
+                if (dit != decisionMap_.end() && !allowResolvedInteract) continue;
                 if (pos >= sp.startU16 && pos < sp.endU16) {
                     QString tip;
                     if (sp.isAppliedEdit) {
-                        tip = QString::fromUtf8("【已自动更正】原“%1” → 现“%2”")
+                        tip = QString::fromUtf8("【已采纳更正】原“%1” → 现“%2”\n（点击定位卡片，按 Alt+Z 可随时撤销恢复原词）")
                             .arg(QString::fromStdString(iss.original),
-                                 QString::fromStdString(iss.suggestion));
+                                 iss.suggestion.empty()
+                                     ? QString::fromUtf8("已删除")
+                                     : QString::fromStdString(iss.suggestion));
                     } else {
                         tip = QString::fromUtf8("【%1 · %2】%3 → %4")
                             .arg(severityLabel(iss.severity),
@@ -1724,7 +2225,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                                  formatSuggestionColumn(iss));
                         if (!iss.explanation.empty())
                             tip += QString::fromUtf8("\n%1").arg(QString::fromStdString(iss.explanation));
-                        tip += QString::fromUtf8("\n（点击定位卡片并一键更正）");
+                        tip += QString::fromUtf8("\n（点击定位右侧卡片人工核对）");
                     }
                     QToolTip::showText(he->globalPos(), tip, previewEdit_->viewport());
                     return true;
@@ -1737,6 +2238,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MainWindow::recordDecision(const Issue& iss, ReviewDecision::Action action, bool save) {
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
     decisionMap_[iss.id] = action;
     bool found = false;
     for (auto& d : decisions_) if (d.issueId == iss.id) { d.action = action; found = true; break; }
@@ -1842,7 +2345,48 @@ bool MainWindow::saveSession() const {
     return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit();
 }
 
-int MainWindow::loadSession() {
+void MainWindow::updateSessionBanner() {
+    if (!sessionBanner_ || !sessionBannerLabel_) return;
+    if (pendingSessionCount_ > 0 && hasResult_) {
+        sessionBannerLabel_->setText(
+            QString::fromUtf8("发现上次保存的 %1 条审阅进度（正文保持原稿未自动改写）")
+                .arg(pendingSessionCount_));
+        if (restoreSessionBtn_) {
+            restoreSessionBtn_->setText(
+                QString::fromUtf8("恢复进度 (%1)").arg(pendingSessionCount_));
+        }
+        sessionBanner_->setVisible(true);
+    } else {
+        sessionBanner_->setVisible(false);
+    }
+}
+
+int MainWindow::restoreSavedSession() {
+    if (!hasResult_ || busy_) return 0;
+    const int restored = loadSession();
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
+    if (restored > 0) {
+        populatePreview(blocks_, true);
+        applyFilters();
+        if (currentIndex_ >= 0 && currentIndex_ < static_cast<int>(issues_.size()))
+            showIssueCard(issues_[currentIndex_]);
+        refreshPreviewHighlights(currentIndex_);
+        updateNoticeSummary();
+        updateActions();
+        statusBar()->showMessage(
+            QString::fromUtf8("已按您确认恢复 %1 条上次审阅记录").arg(restored), 4000);
+    }
+    return restored;
+}
+
+void MainWindow::dismissSavedSession() {
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
+    statusBar()->showMessage(QString::fromUtf8("已保持原稿开启全新审阅"), 2500);
+}
+
+int MainWindow::inspectOrApplySession(bool applyChanges) {
     QString path = sessionFilePath();
     if (!QFileInfo::exists(path)) {
         const QFileInfo source(filePath_);
@@ -1865,7 +2409,8 @@ int MainWindow::loadSession() {
         return 0;
     }
 
-    if (root.contains("rules_pack_version") && root.value("rules_pack_version").toString().toStdString() != result_->rulesPackVersion) {
+    if (root.contains("rules_pack_version") &&
+        root.value("rules_pack_version").toString().toStdString() != result_->rulesPackVersion) {
         sessionNotice_ = "规则包版本已变化，请重新审阅本次建议；历史会话文件保留。";
         return 0;
     }
@@ -1907,9 +2452,9 @@ int MainWindow::loadSession() {
         loaded[id] = std::move(ld);
     }
 
-    int restored = 0;
+    int matched = 0;
     int skippedMismatch = 0;
-    issueTree_->setUpdatesEnabled(false);
+    if (applyChanges) issueTree_->setUpdatesEnabled(false);
     for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
         auto* item = issueTree_->topLevelItem(i);
         const int idx = item->data(0, Qt::UserRole).toInt();
@@ -1919,39 +2464,46 @@ int MainWindow::loadSession() {
                 ++skippedMismatch;
                 continue;
             }
-            if (it->second.hasFixMeta) {
-                issues_[idx].fixKind = it->second.fixKind;
-                issues_[idx].suggestion = it->second.suggestion;
-                if (it->second.safeToApply && it->second.fixKind != FixKind::ReviewOnly &&
-                    isIssueLocationEditable(issues_[idx])) {
-                    issues_[idx].safeToOfferApply = true;
+            if (applyChanges) {
+                if (it->second.hasFixMeta) {
+                    issues_[idx].fixKind = it->second.fixKind;
+                    issues_[idx].suggestion = it->second.suggestion;
+                    if (it->second.safeToApply && it->second.fixKind != FixKind::ReviewOnly &&
+                        isIssueLocationEditable(issues_[idx])) {
+                        issues_[idx].safeToOfferApply = true;
+                    }
+                    item->setText(3, formatSuggestionColumn(issues_[idx]));
                 }
-                item->setText(3, formatSuggestionColumn(issues_[idx]));
+                decisionMap_[issues_[idx].id] = it->second.action;
+                decisions_.push_back({issues_[idx].id, it->second.action});
+                const QString label = it->second.action == ReviewDecision::Action::Accepted ? QString::fromUtf8("已接受") :
+                    it->second.action == ReviewDecision::Action::Ignored ? QString::fromUtf8("已忽略") :
+                    QString::fromUtf8("已加入词典");
+                item->setText(4, label);
             }
-            decisionMap_[issues_[idx].id] = it->second.action;
-            decisions_.push_back({issues_[idx].id, it->second.action});
-            const QString label = it->second.action == ReviewDecision::Action::Accepted ? QString::fromUtf8("已接受") :
-                it->second.action == ReviewDecision::Action::Ignored ? QString::fromUtf8("已忽略") :
-                QString::fromUtf8("已加入词典");
-            item->setText(4, label);
-            ++restored;
+            ++matched;
         }
     }
-    issueTree_->setUpdatesEnabled(true);
+    if (applyChanges) issueTree_->setUpdatesEnabled(true);
+
     const std::string savedModelId = root.value(QStringLiteral("model_id")).toString().toStdString();
     const std::string savedModelVer = root.value(QStringLiteral("model_version")).toString().toStdString();
     const bool modelChanged = !savedModelId.empty() &&
         (savedModelId != result_->modelId || savedModelVer != result_->modelVersion);
-    if (restored > 0) {
-        sessionNotice_ = QString::fromUtf8("已从会话恢复 %1 条审阅记录。").arg(restored);
+    if (applyChanges && matched > 0) {
+        sessionNotice_ = QString::fromUtf8("已从会话恢复 %1 条审阅记录。").arg(matched);
         if (modelChanged || skippedMismatch > 0) {
             sessionNotice_ += QString::fromUtf8("（模型或模式已切换，仅恢复匹配的审阅项）");
         }
-    } else if (modelChanged && !loaded.empty()) {
-        sessionNotice_ = QString::fromUtf8("提示：当前模型/模式与上次会话（%1）不同，未匹配的模型记录未自动套用。")
+    } else if (matched == 0 && modelChanged && !loaded.empty()) {
+        sessionNotice_ = QString::fromUtf8("提示：当前模型/模式与上次会话（%1）不同，未匹配的模型记录未套用。")
                              .arg(QString::fromStdString(savedModelId));
     }
-    return restored;
+    return matched;
+}
+
+int MainWindow::loadSession() {
+    return inspectOrApplySession(true);
 }
 
 void MainWindow::onOpenTermDict() {
@@ -1995,8 +2547,125 @@ void MainWindow::onOpenBatchReview() {
     dlg.exec();
 }
 
+std::vector<int> MainWindow::collectVisibleCorrectableCandidates(int* reviewOnlyCountOut) const {
+    std::vector<int> cands;
+    int revOnly = 0;
+    if (!hasResult_ || !issueTree_) {
+        if (reviewOnlyCountOut) *reviewOnlyCountOut = 0;
+        return cands;
+    }
+    for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
+        const auto* item = issueTree_->topLevelItem(i);
+        if (item->isHidden()) continue;
+        const int idx = item->data(0, Qt::UserRole).toInt();
+        const Issue& iss = issues_[idx];
+        if (decisionMap_.find(iss.id) != decisionMap_.end()) continue;
+        if (iss.fixKind == FixKind::ReviewOnly ||
+            (iss.fixKind == FixKind::Replace && iss.suggestion.empty()) ||
+            !isIssueLocationEditable(iss)) {
+            ++revOnly;
+            continue;
+        }
+        cands.push_back(idx);
+    }
+    if (reviewOnlyCountOut) *reviewOnlyCountOut = revOnly;
+    return cands;
+}
+
+int MainWindow::applyBatchAcceptedIds(const std::vector<std::string>& issueIds) {
+    if (!hasResult_ || busy_ || issueIds.empty()) return 0;
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
+
+    std::set<std::string> wanted(issueIds.begin(), issueIds.end());
+    std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
+    for (const auto& iss : issues_) {
+        const auto dit = decisionMap_.find(iss.id);
+        if (dit != decisionMap_.end() && dit->second == ReviewDecision::Action::Accepted &&
+            isIssueAutoApplicable(iss)) {
+            occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
+        }
+    }
+    auto overlaps = [&](const std::string& bid, const Span& sp) -> bool {
+        const auto it = occupiedByBlock.find(bid);
+        if (it == occupiedByBlock.end()) return false;
+        for (const auto& ex : it->second) {
+            if (sp.startCp < ex.endCp && ex.startCp < sp.endCp) return true;
+        }
+        return false;
+    };
+
+    int count = 0;
+    issueTree_->setUpdatesEnabled(false);
+    for (int i = 0; i < issueTree_->topLevelItemCount(); ++i) {
+        auto* item = issueTree_->topLevelItem(i);
+        const int idx = item->data(0, Qt::UserRole).toInt();
+        Issue& iss = issues_[idx];
+        if (!wanted.count(iss.id)) continue;
+        if (decisionMap_.find(iss.id) != decisionMap_.end()) continue;
+        if (iss.fixKind == FixKind::ReviewOnly) continue;
+        if (iss.fixKind == FixKind::Replace && iss.suggestion.empty()) continue;
+        if (!isIssueLocationEditable(iss)) continue;
+        if (overlaps(iss.anchor.blockId, iss.anchor.span)) continue;
+
+        iss.safeToOfferApply = true;
+        occupiedByBlock[iss.anchor.blockId].push_back(iss.anchor.span);
+        decisionMap_[iss.id] = ReviewDecision::Action::Accepted;
+        decisions_.push_back({iss.id, ReviewDecision::Action::Accepted});
+        item->setText(4, QString::fromUtf8("已接受"));
+        ++count;
+    }
+    issueTree_->setUpdatesEnabled(true);
+    if (count > 0) {
+        populatePreview(blocks_, true);
+        updateNoticeSummary();
+        applyFilters();
+        if (currentIndex_ >= 0 && currentIndex_ < static_cast<int>(issues_.size()))
+            showIssueCard(issues_[currentIndex_]);
+        refreshPreviewHighlights(currentIndex_);
+        updateActions();
+        persistSession();
+    }
+    return count;
+}
+
+void MainWindow::onOpenBatchAcceptDialog() {
+    if (!hasResult_ || busy_) return;
+    int revOnly = 0;
+    const auto cands = collectVisibleCorrectableCandidates(&revOnly);
+    if (cands.empty()) {
+        statusBar()->showMessage(
+            revOnly > 0
+                ? QString::fromUtf8("当前列表剩余 %1 项均为人工核阅提示，请逐条核对").arg(revOnly)
+                : QString::fromUtf8("当前筛选范围内没有待采纳的可更正建议"),
+            3000);
+        return;
+    }
+
+    std::vector<Span> occSpans;
+    std::vector<std::string> occBlocks;
+    for (const auto& iss : issues_) {
+        const auto dit = decisionMap_.find(iss.id);
+        if (dit != decisionMap_.end() && dit->second == ReviewDecision::Action::Accepted &&
+            isIssueAutoApplicable(iss)) {
+            occSpans.push_back(iss.anchor.span);
+            occBlocks.push_back(iss.anchor.blockId);
+        }
+    }
+
+    BatchAcceptDialog dlg(issues_, blocks_, cands, occSpans, occBlocks, revOnly, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        const int n = applyBatchAcceptedIds(dlg.selectedIssueIds());
+        statusBar()->showMessage(
+            QString::fromUtf8("已按勾选确认采纳 %1 处修改建议（支持随时单条或全部撤销）").arg(n),
+            4500);
+    }
+}
+
 int MainWindow::acceptAll(bool visibleOnly) {
     if (!hasResult_ || busy_) return 0;
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
     int count = 0;
 
     // 记录每个段落已占用的区间，防止不同规则同位置重叠修改
@@ -2078,6 +2747,8 @@ void MainWindow::onAcceptAll() {
 
 int MainWindow::acceptAllSafe() {
     if (!hasResult_ || busy_) return 0;
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
     int count = 0;
     std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
     for (const auto& iss : issues_) {
@@ -2140,6 +2811,8 @@ int MainWindow::resetAllDecisions() {
     const int count = static_cast<int>(decisions_.size());
     decisions_.clear();
     decisionMap_.clear();
+    pendingSessionCount_ = 0;
+    updateSessionBanner();
     sessionNotice_.clear();
     if (originalIssues_.size() == issues_.size()) {
         issues_ = originalIssues_;
@@ -2389,10 +3062,12 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     sessionNotice_.clear();
     populateGroups();
     populateIssues(issues_);
-    const int restored = loadSession();
-    if (restored > 0) {
-        applyFilters();
-    }
+
+    // 人在环路核心原则：校审完成 100% 保持原稿不静默改写；
+    // 若检测到同文档历史会话记录，仅统计匹配数并在顶部显示显式恢复提示条供用户自主决定。
+    pendingSessionCount_ = inspectOrApplySession(false);
+    updateSessionBanner();
+
     populatePreview(blocks_, false);
     refreshPreviewHighlights(-1);
     updateNoticeSummary();
@@ -2406,10 +3081,13 @@ void MainWindow::onReviewFinished(const ReviewResult& result) {
     statusElapsed_->setToolTip(QString("增量复用 %1 项，重新计算 %2 项；全文规则每次重新核对").arg(result.cacheHits).arg(result.cacheMisses));
     progressBar_->setValue(100);
     statusBar()->showMessage(
-        restored > 0
-            ? QString::fromUtf8("校审完成，已恢复 %1 条历史记录并更新定稿预览").arg(restored)
-            : QString::fromUtf8("校审完成，共检出 %1 项待审内容").arg(issues_.size()),
-        3500);
+        pendingSessionCount_ > 0
+            ? QString::fromUtf8("校审完成（检出 %1 项，正文保持原稿；发现 %2 条上次进度可点击恢复）")
+                  .arg(issues_.size())
+                  .arg(pendingSessionCount_)
+            : QString::fromUtf8("校审完成，共检出 %1 项待审建议（正文保持原稿，请逐条核对或批量采纳）")
+                  .arg(issues_.size()),
+        4500);
     updateActions();
 }
 

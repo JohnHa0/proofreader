@@ -9,12 +9,25 @@
 
 namespace proofreader {
 
-// 轻量级段落视觉样式（仅用于 GUI 原生风格预览，不参与回写逻辑）
+// 轻量级段落视觉样式（仅用于 GUI 原生风格多页预览，不参与回写逻辑）
 struct BlockStyle {
-    std::string align;          // left / center / right / both
+    std::string align;              // left / center / right / both
     bool bold = false;
-    double fontSizePt = 0.0;    // 0 = 默认
+    bool italic = false;
+    double fontSizePt = 0.0;        // 0 = 按角色默认
+    std::string fontFamily;         // 优先东亚字体（如 方正小标宋简体 / 仿宋 / 黑体 / 楷体）
+    std::string colorHex;           // 如 "#FF0000" 红头标题色（空表示默认深色）
+    bool bottomRuleRed = false;     // 公文版头红色分隔横线（w:pBdr/w:bottom）
     bool firstLineIndent = false;
+    double firstLineChars = 0.0;    // 首行缩进字符数（如 2.0 对应 2em）
+    double spaceBeforePt = 0.0;     // 段前磅值
+    double spaceAfterPt = 0.0;      // 段后磅值
+    double lineSpacingMult = 0.0;   // 多倍行距（如 1.5）
+    bool pageBreakBefore = false;   // 段落前换页（显式分页符 / 分节符 / Word 渲染分页点）
+    int tableId = 0;                // >0 表示所属顶层表格序号（1..N）
+    int tableRow = 0;               // 0-based 行号
+    int tableCol = 0;               // 0-based 起始列号
+    int gridSpan = 1;               // 横向跨列数
 };
 
 // 解析产物：只读快照。inspect 不得产生任何修改后的 DOCX。

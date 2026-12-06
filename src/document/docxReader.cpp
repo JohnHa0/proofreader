@@ -141,41 +141,273 @@ bool readAllMembers(const std::string& path, const SecurityLimits& lim,
     return true;
 }
 
-// ---------- 样式（标题识别）----------
+// ---------- 样式（标题识别 + styles.xml 继承解析）----------
+
+bool parseHexColor6(const QString& raw, std::string& hexOut, bool* isReddish = nullptr) {
+    QString s = raw.trimmed();
+    if (s.startsWith('#')) s.remove(0, 1);
+    if (s.size() != 6) return false;
+    bool okR = false, okG = false, okB = false;
+    const int r = s.mid(0, 2).toInt(&okR, 16);
+    const int g = s.mid(2, 2).toInt(&okG, 16);
+    const int b = s.mid(4, 2).toInt(&okB, 16);
+    if (!okR || !okG || !okB) return false;
+    if (isReddish) *isReddish = (r >= 0xB0 && g <= 0x48 && b <= 0x48);
+    // 默认纯黑正文色不特化存储，交由视图默认深色渲染
+    if (r == 0 && g == 0 && b == 0) {
+        hexOut.clear();
+        return true;
+    }
+    hexOut = "#" + s.toUpper().toStdString();
+    return true;
+}
+
+bool parseXmlOnOff(const QXmlStreamAttributes& a, bool defaultIfBare = true) {
+    if (!a.hasAttribute("w:val")) return defaultIfBare;
+    const QString v = a.value("w:val").toString().trimmed().toLower();
+    if (v.isEmpty()) return defaultIfBare;
+    return !(v == QStringLiteral("0") || v == QStringLiteral("false") ||
+             v == QStringLiteral("off") || v == QStringLiteral("none"));
+}
+
+struct StyleProps {
+    bool hasAlign = false;
+    std::string align;
+    bool hasBold = false;
+    bool bold = false;
+    bool hasItalic = false;
+    bool italic = false;
+    int szHalfPt = 0;
+    std::string fontFamily;
+    std::string colorHex;
+    bool hasBottomRuleRed = false;
+    bool bottomRuleRed = false;
+    bool hasFirstIndent = false;
+    bool firstLineIndent = false;
+    double firstLineChars = 0.0;
+    int firstLineTwips = 0;
+    bool hasSpaceBefore = false;
+    double spaceBeforePt = 0.0;
+    bool hasSpaceAfter = false;
+    double spaceAfterPt = 0.0;
+    double lineSpacingMult = 0.0;
+    bool hasPageBreakBefore = false;
+    bool pageBreakBefore = false;
+};
+
+void mergeStyleProps(StyleProps& dst, const StyleProps& over) {
+    if (over.hasAlign) { dst.hasAlign = true; dst.align = over.align; }
+    if (over.hasBold) { dst.hasBold = true; dst.bold = over.bold; }
+    if (over.hasItalic) { dst.hasItalic = true; dst.italic = over.italic; }
+    if (over.szHalfPt > 0) dst.szHalfPt = over.szHalfPt;
+    if (!over.fontFamily.empty()) dst.fontFamily = over.fontFamily;
+    if (!over.colorHex.empty()) dst.colorHex = over.colorHex;
+    if (over.hasBottomRuleRed) { dst.hasBottomRuleRed = true; dst.bottomRuleRed = over.bottomRuleRed; }
+    if (over.hasFirstIndent) {
+        dst.hasFirstIndent = true;
+        dst.firstLineIndent = over.firstLineIndent;
+        dst.firstLineChars = over.firstLineChars;
+        dst.firstLineTwips = over.firstLineTwips;
+    }
+    if (over.hasSpaceBefore) { dst.hasSpaceBefore = true; dst.spaceBeforePt = over.spaceBeforePt; }
+    if (over.hasSpaceAfter) { dst.hasSpaceAfter = true; dst.spaceAfterPt = over.spaceAfterPt; }
+    if (over.lineSpacingMult > 0.0) dst.lineSpacingMult = over.lineSpacingMult;
+    if (over.hasPageBreakBefore) { dst.hasPageBreakBefore = true; dst.pageBreakBefore = over.pageBreakBefore; }
+}
 
 struct StyleInfo {
     std::string name;
+    std::string type;
+    std::string basedOn;
+    bool isDefault = false;
     int outlineLvl = -1;
+    StyleProps raw;
+    StyleProps resolved;
 };
 
-std::map<std::string, StyleInfo> parseStyles(const QByteArray& xml) {
-    std::map<std::string, StyleInfo> out;
+struct StyleCatalog {
+    StyleProps docDefaults;
+    std::string defaultParaStyleId;
+    std::map<std::string, StyleInfo> styles;
+
+    StyleProps baseForParagraph(const std::string& styleId) const {
+        if (!styleId.empty()) {
+            const auto it = styles.find(styleId);
+            if (it != styles.end()) return it->second.resolved;
+        }
+        if (!defaultParaStyleId.empty()) {
+            const auto it = styles.find(defaultParaStyleId);
+            if (it != styles.end()) return it->second.resolved;
+        }
+        return docDefaults;
+    }
+};
+
+void readStyleElementInto(const QString& ln, const QXmlStreamAttributes& a,
+                          bool inPBdr, StyleProps& target) {
+    if (ln == QStringLiteral("jc")) {
+        const QString v = a.value("w:val").toString();
+        if (!v.isEmpty()) {
+            target.hasAlign = true;
+            target.align = v.toStdString();
+        }
+    } else if (ln == QStringLiteral("b")) {
+        target.hasBold = true;
+        target.bold = parseXmlOnOff(a, true);
+    } else if (ln == QStringLiteral("i")) {
+        target.hasItalic = true;
+        target.italic = parseXmlOnOff(a, true);
+    } else if (ln == QStringLiteral("sz") || ln == QStringLiteral("szCs")) {
+        bool ok = false;
+        const int sz = a.value("w:val").toInt(&ok);
+        if (ok && sz > target.szHalfPt) target.szHalfPt = sz;
+    } else if (ln == QStringLiteral("rFonts")) {
+        QString fam = a.value("w:eastAsia").toString().trimmed();
+        if (fam.isEmpty()) fam = a.value("w:ascii").toString().trimmed();
+        if (fam.isEmpty()) fam = a.value("w:hAnsi").toString().trimmed();
+        if (!fam.isEmpty()) target.fontFamily = fam.toStdString();
+    } else if (ln == QStringLiteral("color")) {
+        std::string hex;
+        if (parseHexColor6(a.value("w:val").toString(), hex, nullptr) && !hex.empty()) {
+            target.colorHex = hex;
+        }
+    } else if (inPBdr && ln == QStringLiteral("bottom")) {
+        const QString val = a.value("w:val").toString().trimmed().toLower();
+        if (!val.isEmpty() && val != QStringLiteral("none") && val != QStringLiteral("nil")) {
+            std::string hex;
+            bool reddish = false;
+            parseHexColor6(a.value("w:color").toString(), hex, &reddish);
+            if (reddish) {
+                target.hasBottomRuleRed = true;
+                target.bottomRuleRed = true;
+            }
+        }
+    } else if (ln == QStringLiteral("ind")) {
+        const int flc = a.value("w:firstLineChars").toInt();
+        const int fl = a.value("w:firstLine").toInt();
+        const int hang = a.value("w:hanging").toInt();
+        if (flc > 0 || fl > 0) {
+            target.hasFirstIndent = true;
+            target.firstLineIndent = true;
+            if (flc > 0) target.firstLineChars = flc / 100.0;
+            if (fl > 0) target.firstLineTwips = fl;
+        } else if (hang > 0 || a.hasAttribute("w:firstLine") || a.hasAttribute("w:firstLineChars")) {
+            target.hasFirstIndent = true;
+            target.firstLineIndent = false;
+            target.firstLineChars = 0.0;
+            target.firstLineTwips = 0;
+        }
+    } else if (ln == QStringLiteral("spacing")) {
+        bool okB = false, okA = false, okL = false;
+        const int before = a.value("w:before").toInt(&okB);
+        const int after = a.value("w:after").toInt(&okA);
+        const int line = a.value("w:line").toInt(&okL);
+        const QString rule = a.value("w:lineRule").toString().trimmed().toLower();
+        if (okB && before >= 0) {
+            target.hasSpaceBefore = true;
+            target.spaceBeforePt = std::min(36.0, before / 20.0);
+        }
+        if (okA && after >= 0) {
+            target.hasSpaceAfter = true;
+            target.spaceAfterPt = std::min(36.0, after / 20.0);
+        }
+        if (okL && line > 0) {
+            if (rule.isEmpty() || rule == QStringLiteral("auto")) {
+                const double mult = line / 240.0;
+                if (mult >= 1.0 && mult <= 3.0) target.lineSpacingMult = mult;
+            }
+        }
+    } else if (ln == QStringLiteral("pageBreakBefore")) {
+        target.hasPageBreakBefore = true;
+        target.pageBreakBefore = parseXmlOnOff(a, true);
+    }
+}
+
+StyleCatalog parseStyles(const QByteArray& xml) {
+    StyleCatalog cat;
     QXmlStreamReader x(xml);
     std::string curId;
     StyleInfo cur;
+    bool inDocDefaults = false;
     bool inStyle = false;
+    int tblPrDepth = 0;
+    int pBdrDepth = 0;
     while (!x.atEnd()) {
         x.readNext();
         if (x.isStartElement()) {
             const QString ln = x.name().toString();
             const QXmlStreamAttributes a = x.attributes();
-            if (ln == "style") {
+            if (ln == QStringLiteral("docDefaults")) {
+                inDocDefaults = true;
+            } else if (ln == QStringLiteral("style")) {
                 inStyle = true;
                 curId = a.value("w:styleId").toString().toStdString();
                 cur = StyleInfo{};
-            } else if (inStyle && ln == "name") {
-                cur.name = a.value("w:val").toString().toStdString();
-            } else if (inStyle && ln == "outlineLvl") {
-                cur.outlineLvl = a.value("w:val").toString().toInt();
+                cur.type = a.value("w:type").toString().toStdString();
+                cur.isDefault = parseXmlOnOff(QXmlStreamAttributes(), false);
+                if (a.hasAttribute("w:default")) {
+                    const QString dv = a.value("w:default").toString().trimmed().toLower();
+                    cur.isDefault = (dv == QStringLiteral("1") || dv == QStringLiteral("true"));
+                }
+            } else if (ln == QStringLiteral("tblPr") || ln == QStringLiteral("tcPr") || ln == QStringLiteral("trPr")) {
+                ++tblPrDepth;
+            } else if (ln == QStringLiteral("pBdr")) {
+                ++pBdrDepth;
+            } else if (inStyle && tblPrDepth == 0) {
+                if (ln == QStringLiteral("name")) {
+                    cur.name = a.value("w:val").toString().toStdString();
+                } else if (ln == QStringLiteral("basedOn")) {
+                    cur.basedOn = a.value("w:val").toString().toStdString();
+                } else if (ln == QStringLiteral("outlineLvl")) {
+                    cur.outlineLvl = a.value("w:val").toString().toInt();
+                } else {
+                    readStyleElementInto(ln, a, pBdrDepth > 0, cur.raw);
+                }
+            } else if (inDocDefaults && tblPrDepth == 0) {
+                readStyleElementInto(ln, a, pBdrDepth > 0, cat.docDefaults);
             }
         } else if (x.isEndElement()) {
-            if (x.name().toString() == "style" && inStyle) {
+            const QString ln = x.name().toString();
+            if (ln == QStringLiteral("docDefaults")) {
+                inDocDefaults = false;
+            } else if (ln == QStringLiteral("tblPr") || ln == QStringLiteral("tcPr") || ln == QStringLiteral("trPr")) {
+                if (tblPrDepth > 0) --tblPrDepth;
+            } else if (ln == QStringLiteral("pBdr")) {
+                if (pBdrDepth > 0) --pBdrDepth;
+            } else if (ln == QStringLiteral("style") && inStyle) {
                 inStyle = false;
-                if (!curId.empty()) out[curId] = cur;
+                if (!curId.empty()) {
+                    if (cur.isDefault && (cur.type.empty() || cur.type == "paragraph") &&
+                        cat.defaultParaStyleId.empty()) {
+                        cat.defaultParaStyleId = curId;
+                    }
+                    cat.styles[curId] = std::move(cur);
+                }
             }
         }
     }
-    return out;
+
+    // 解析 basedOn 父样式继承链（带环路保护，最大深度 16）
+    for (auto& kv : cat.styles) {
+        std::vector<const StyleProps*> chain;
+        std::set<std::string> visited;
+        std::string curKey = kv.first;
+        for (int depth = 0; depth < 16 && !curKey.empty(); ++depth) {
+            if (!visited.insert(curKey).second) break;
+            const auto it = cat.styles.find(curKey);
+            if (it == cat.styles.end()) break;
+            chain.push_back(&it->second.raw);
+            curKey = it->second.basedOn;
+        }
+        StyleProps merged = (kv.second.type.empty() || kv.second.type == "paragraph")
+                                ? cat.docDefaults
+                                : StyleProps{};
+        for (auto rit = chain.rbegin(); rit != chain.rend(); ++rit) {
+            mergeStyleProps(merged, **rit);
+        }
+        kv.second.resolved = std::move(merged);
+    }
+    return cat;
 }
 
 bool looksLikeTitle(const StyleInfo& s) {
@@ -222,8 +454,9 @@ struct PartResult {
 // idPrefix：块 id 前缀（document.xml 为空 → 用 paraId 或 p-N）。
 PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                     const std::string& idPrefix,
-                    const std::map<std::string, StyleInfo>& styles) {
+                    const StyleCatalog& catalog) {
     PartResult res;
+    const bool isMainDoc = (partPath == "word/document.xml");
 
     QXmlStreamReader x(xml);
     uint32_t pCounter = 0;   // 本部件段落计数
@@ -239,17 +472,26 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
     bool curProtected = false;
     bool curInTable = false;
     bool curCentered = false;
-    std::string curAlign;
-    bool curBold = false;
-    bool curFirstIndent = false;
     int curMaxSz = 0;
+    StyleProps curInlineProps;
+    bool curMidParaPageBreak = false;
+    bool pendingPageBreakNext = false;
     bool curHadIns = false, curHadDel = false, curHadLink = false;
     std::vector<std::string> curNotes;
     std::vector<std::string> tcNotes;  // 单元格级备注（tcPr 先于 w:p 出现）
 
+    // 顶层表格网格跟踪（tableDepth == 1）
+    int topTableSeq = 0;
+    int curTopTableId = 0;
+    int curTopRow = -1;
+    int curTopCol = 0;
+    int curCellCol = 0;
+    int curCellGridSpan = 1;
+
     // 上下文深度
     int insDepth = 0, delDepth = 0, hyperlinkDepth = 0, tableDepth = 0,
-        fieldDepth = 0;
+        fieldDepth = 0, pPrDepth = 0, pBdrDepth = 0, pSectPrDepth = 0;
+    bool pSectContinuous = false;
     bool inFldSimple = false;
 
     const auto note = [&](const std::string& s) {
@@ -263,6 +505,12 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
     const auto finalizeBlock = [&]() {
         if (!haveCur) return;
         const bool emptyText = curText.trimmed().isEmpty();
+        StyleProps eff = catalog.baseForParagraph(curStyle);
+        mergeStyleProps(eff, curInlineProps);
+        const bool wantBreakBefore =
+            isMainDoc && !curInTable &&
+            (pendingPageBreakNext || (eff.hasPageBreakBefore && eff.pageBreakBefore));
+
         if (!emptyText || !curNotes.empty()) {
             TextBlock blk;
             blk.id = curId.empty()
@@ -271,8 +519,8 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                 : curId;
             blk.textUtf8 = curText.toUtf8().toStdString();
             blk.role = curInTable ? "table" : "body";
-            auto it = styles.find(curStyle);
-            if (it != styles.end() && looksLikeTitle(it->second) && !curInTable) {
+            auto it = catalog.styles.find(curStyle);
+            if (it != catalog.styles.end() && looksLikeTitle(it->second) && !curInTable) {
                 blk.role = "title";
             } else if (!curInTable && (curCentered || curMaxSz >= 32)) {
                 // 常见公文主标题常直接用正文样式+居中/大字号（≥16pt，即 w:sz>=32），
@@ -288,14 +536,45 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             blk.notes = curNotes;
 
             BlockStyle bs;
-            bs.align = curAlign;
-            bs.bold = curBold || (blk.role == "title");
-            bs.fontSizePt = curMaxSz > 0 ? (curMaxSz / 2.0) : 0.0;
-            bs.firstLineIndent = curFirstIndent;
+            bs.align = eff.hasAlign ? eff.align : std::string();
+            bs.bold = (eff.hasBold && eff.bold) || (blk.role == "title");
+            bs.italic = eff.hasItalic && eff.italic;
+            bs.fontSizePt = eff.szHalfPt > 0 ? (eff.szHalfPt / 2.0) : 0.0;
+            bs.fontFamily = eff.fontFamily;
+            bs.colorHex = eff.colorHex;
+            bs.bottomRuleRed = eff.hasBottomRuleRed && eff.bottomRuleRed;
+            bs.firstLineIndent = eff.hasFirstIndent && eff.firstLineIndent;
+            if (bs.firstLineIndent) {
+                if (eff.firstLineChars > 0.0) {
+                    bs.firstLineChars = eff.firstLineChars;
+                } else if (eff.firstLineTwips > 0) {
+                    const double basePt = bs.fontSizePt > 0.0 ? bs.fontSizePt : 12.0;
+                    bs.firstLineChars = std::clamp((eff.firstLineTwips / 20.0) / basePt, 0.5, 6.0);
+                } else {
+                    bs.firstLineChars = 2.0;
+                }
+            }
+            bs.spaceBeforePt = eff.hasSpaceBefore ? eff.spaceBeforePt : 0.0;
+            bs.spaceAfterPt = eff.hasSpaceAfter ? eff.spaceAfterPt : 0.0;
+            bs.lineSpacingMult = eff.lineSpacingMult;
+            // 首个正文块即第 1 页起点，无需前置换页；后续块尊重显式/渲染分页点
+            bs.pageBreakBefore = (!res.blocks.empty() && wantBreakBefore);
+            if (curInTable && curTopTableId > 0) {
+                bs.tableId = curTopTableId;
+                bs.tableRow = std::max(0, curTopRow);
+                bs.tableCol = std::max(0, curCellCol);
+                bs.gridSpan = std::max(1, curCellGridSpan);
+            }
             res.styles[blk.id] = std::move(bs);
 
             res.maps[blk.id] = curMap;
             res.blocks.push_back(std::move(blk));
+            pendingPageBreakNext = curMidParaPageBreak;
+        } else {
+            // 空段落若承载了分页符（如 Word 中单独成段的 Ctrl+Enter 分页），顺延至下一非空段
+            if (wantBreakBefore || curMidParaPageBreak) {
+                pendingPageBreakNext = true;
+            }
         }
         haveCur = false;
         curText.clear();
@@ -306,10 +585,9 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
         curProtected = false;
         curInTable = false;
         curCentered = false;
-        curAlign.clear();
-        curBold = false;
-        curFirstIndent = false;
         curMaxSz = 0;
+        curInlineProps = StyleProps{};
+        curMidParaPageBreak = false;
         curHadIns = false;
         curHadDel = false;
         curHadLink = false;
@@ -338,40 +616,52 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                 curId = pid.isNull() ? std::string() : pid.toString().toStdString();
                 continue;
             }
+            if (ln == "pPr") {
+                ++pPrDepth;
+                continue;
+            }
+            if (ln == "pBdr") {
+                ++pBdrDepth;
+                continue;
+            }
+            if (ln == "sectPr" && pPrDepth > 0) {
+                ++pSectPrDepth;
+                pSectContinuous = false;
+                continue;
+            }
+            if (ln == "type" && pSectPrDepth > 0) {
+                const QString tv = a.value("w:val").toString().trimmed().toLower();
+                if (tv == QStringLiteral("continuous")) pSectContinuous = true;
+                continue;
+            }
             if (ln == "pStyle") {
                 curStyle = a.value("w:val").toString().toStdString();
                 continue;
             }
-            if (ln == "jc") {
-                if (haveCur) {
-                    const QString v = a.value("w:val").toString();
-                    curAlign = v.toStdString();
-                    if (v == QStringLiteral("center"))
-                        curCentered = true;
-                }
-                continue;
-            }
-            if (ln == "b") {
-                if (haveCur) {
-                    const QString v = a.value("w:val").toString();
-                    if (v.isEmpty() || v == QStringLiteral("1") || v == QStringLiteral("true"))
-                        curBold = true;
-                }
-                continue;
-            }
-            if (ln == "ind") {
-                if (haveCur) {
-                    const int fl = a.value("w:firstLine").toInt();
-                    const int flc = a.value("w:firstLineChars").toInt();
-                    if (fl > 0 || flc > 0) curFirstIndent = true;
-                }
-                continue;
-            }
-            if (ln == "sz" || ln == "szCs") {
-                if (haveCur) {
+            if (haveCur && (ln == "jc" || ln == "b" || ln == "i" || ln == "ind" ||
+                            ln == "sz" || ln == "szCs" || ln == "rFonts" ||
+                            ln == "color" || ln == "spacing" || ln == "pageBreakBefore" ||
+                            (pBdrDepth > 0 && ln == "bottom"))) {
+                readStyleElementInto(ln, a, pBdrDepth > 0, curInlineProps);
+                if (ln == "jc" && a.value("w:val") == QStringLiteral("center")) {
+                    curCentered = true;
+                } else if (ln == "sz" || ln == "szCs") {
                     bool ok = false;
                     const int sz = a.value("w:val").toInt(&ok);
                     if (ok && sz > curMaxSz) curMaxSz = sz;
+                }
+                continue;
+            }
+            if (ln == "lastRenderedPageBreak") {
+                if (isMainDoc && tableDepth == 0) {
+                    if (haveCur && curText.trimmed().isEmpty()) {
+                        curInlineProps.hasPageBreakBefore = true;
+                        curInlineProps.pageBreakBefore = true;
+                    } else if (haveCur) {
+                        curMidParaPageBreak = true;
+                    } else {
+                        pendingPageBreakNext = true;
+                    }
                 }
                 continue;
             }
@@ -392,16 +682,37 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             }
             if (ln == "tbl") {
                 ++tableDepth;
-                if (tableDepth > 1)
+                if (tableDepth == 1) {
+                    curTopTableId = ++topTableSeq;
+                    curTopRow = -1;
+                    curTopCol = 0;
+                    curCellCol = 0;
+                    curCellGridSpan = 1;
+                } else {
                     tcNote("嵌套表格（只读）");
+                }
+                continue;
+            }
+            if (ln == "tr") {
+                if (tableDepth == 1) {
+                    ++curTopRow;
+                    curTopCol = 0;
+                }
                 continue;
             }
             if (ln == "tc") {
                 tcNotes.clear();
+                if (tableDepth == 1) {
+                    curCellCol = curTopCol;
+                    curCellGridSpan = 1;
+                }
                 continue;
             }
             if (ln == "gridSpan") {
                 tcNote("表格合并单元格 gridSpan（只读）");
+                if (tableDepth == 1) {
+                    curCellGridSpan = std::max(1, a.value("w:val").toInt());
+                }
                 continue;
             }
             if (ln == "vMerge") {
@@ -431,6 +742,16 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             if (ln == "t" || ln == "delText") {
                 if (haveCur) {
                     const QString txt = x.readElementText();
+                    if (!txt.isEmpty() && curMidParaPageBreak && !curText.isEmpty()) {
+                        // 同一 <w:p> 内分页符后仍有文本：保留段内换行避免前后词粘连
+                        curText.append(QChar('\n'));
+                        WtPosition p;
+                        p.part = partPath;
+                        p.wtIndex = wtCounter > 0 ? wtCounter - 1 : 0;
+                        p.cpOffset = 0;
+                        curMap.positions.push_back(p);
+                        curMidParaPageBreak = false;
+                    }
                     appendCodePoints(curText, curMap, partPath, wtCounter++, txt);
                 } else {
                     x.readElementText();
@@ -438,6 +759,21 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                 continue;
             }
             if (ln == "tab" || ln == "br") {
+                const QString brType = (ln == "br") ? a.value("w:type").toString().trimmed().toLower()
+                                                    : QString();
+                if (ln == "br" && brType == QStringLiteral("page")) {
+                    if (isMainDoc && tableDepth == 0) {
+                        if (haveCur && curText.trimmed().isEmpty()) {
+                            curInlineProps.hasPageBreakBefore = true;
+                            curInlineProps.pageBreakBefore = true;
+                        } else if (haveCur) {
+                            curMidParaPageBreak = true;
+                        } else {
+                            pendingPageBreakNext = true;
+                        }
+                    }
+                    continue;
+                }
                 if (haveCur) {
                     curText.append(ln == "tab" ? QChar('\t') : QChar('\n'));
                     WtPosition p;
@@ -467,6 +803,21 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
             }
         } else if (x.isEndElement()) {
             const QString ln = x.name().toString();
+            if (ln == "pPr") {
+                if (pPrDepth > 0) --pPrDepth;
+                continue;
+            }
+            if (ln == "pBdr") {
+                if (pBdrDepth > 0) --pBdrDepth;
+                continue;
+            }
+            if (ln == "sectPr" && pSectPrDepth > 0) {
+                --pSectPrDepth;
+                if (isMainDoc && tableDepth == 0 && !pSectContinuous) {
+                    curMidParaPageBreak = true;
+                }
+                continue;
+            }
             if (ln == "p") {
                 const bool inIns = insDepth > 0 || curHadIns;
                 const bool inDel = delDepth > 0 || curHadDel;
@@ -502,7 +853,18 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                 if (hyperlinkDepth > 0) --hyperlinkDepth;
                 continue;
             }
+            if (ln == "tc") {
+                if (tableDepth == 1) {
+                    curTopCol += std::max(1, curCellGridSpan);
+                }
+                continue;
+            }
             if (ln == "tbl") {
+                if (tableDepth == 1) {
+                    curTopTableId = 0;
+                    curTopRow = -1;
+                    curTopCol = 0;
+                }
                 if (tableDepth > 0) --tableDepth;
                 continue;
             }
@@ -545,9 +907,9 @@ bool DocxReader::read(const std::string& path, const SecurityLimits& lim,
         return false;
     }
 
-    std::map<std::string, StyleInfo> styles;
+    StyleCatalog catalog;
     if (const ZipMember* sm = findMember("word/styles.xml"))
-        styles = parseStyles(sm->data);
+        catalog = parseStyles(sm->data);
 
     const auto adopt = [&](PartResult& pr, const std::string& forceRole,
                            bool forceReadOnly) {
@@ -560,7 +922,7 @@ bool DocxReader::read(const std::string& path, const SecurityLimits& lim,
         for (auto& kv : pr.styles) out.styles[kv.first] = std::move(kv.second);
     };
 
-    PartResult main = walkPart(docM->data, "word/document.xml", "", styles);
+    PartResult main = walkPart(docM->data, "word/document.xml", "", catalog);
     for (auto& w : main.warnings) out.warnings.push_back(w);
     adopt(main, "", false);
 
@@ -586,7 +948,7 @@ bool DocxReader::read(const std::string& path, const SecurityLimits& lim,
         if (!m) continue;
         std::string base = part.substr(part.find_last_of('/') + 1);
         base = base.substr(0, base.find_last_of('.'));
-        PartResult pr = walkPart(m->data, part, base, styles);
+        PartResult pr = walkPart(m->data, part, base, catalog);
         for (auto& w : pr.warnings) out.warnings.push_back(w);
         const std::string role =
             (part.find("header") != std::string::npos) ? "header" : "footer";
@@ -598,7 +960,7 @@ bool DocxReader::read(const std::string& path, const SecurityLimits& lim,
 
     // 脚注
     if (const ZipMember* fm = findMember("word/footnotes.xml")) {
-        PartResult pr = walkPart(fm->data, "word/footnotes.xml", "fn", styles);
+        PartResult pr = walkPart(fm->data, "word/footnotes.xml", "fn", catalog);
         for (auto& w : pr.warnings) out.warnings.push_back(w);
         adopt(pr, "footnote", true);
     }

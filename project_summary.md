@@ -76,7 +76,7 @@ flowchart TB
 - 19 类规则与词典引擎：[ruleEngine.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/ruleEngine.cpp)、[r13ChineseTypo.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/r13ChineseTypo.cpp)、[r14OfficialCompactRules.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/r14OfficialCompactRules.cpp)、[r19Expression.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/r19Expression.cpp)、[termDictionary.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/termDictionary.cpp)
 - ONNX 推理、分词解码与扩展配置：[onnxBackend.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/onnxBackend.cpp)、[wordpieceTokenizer.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/wordpieceTokenizer.cpp)、[cscDecoder.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/cscDecoder.cpp)、[reviewPolicy.h](file:///home/junyao/文档/Code/proofreader/src/inference/reviewPolicy.h)、[modelConfig.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/modelConfig.cpp)、[extensionBackends.h](file:///home/junyao/文档/Code/proofreader/src/inference/extensionBackends.h)
 - 异步服务与安全导出：[reviewService.cpp](file:///home/junyao/文档/Code/proofreader/src/service/reviewService.cpp)、[reviewExportJob.cpp](file:///home/junyao/文档/Code/proofreader/src/service/reviewExportJob.cpp)、[docxCopyWriter.cpp](file:///home/junyao/文档/Code/proofreader/src/export/docxCopyWriter.cpp)、[reportHtml.cpp](file:///home/junyao/文档/Code/proofreader/src/export/reportHtml.cpp)、[reportJson.cpp](file:///home/junyao/文档/Code/proofreader/src/export/reportJson.cpp)
-- 桌面工作台与命令行：[mainWindow.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/mainWindow.cpp)、[modelConfigDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/modelConfigDialog.cpp)、[ruleSettingsDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/ruleSettingsDialog.cpp)、[termDictDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/termDictDialog.cpp)、[batchReviewDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchReviewDialog.cpp)、[main.cpp](file:///home/junyao/文档/Code/proofreader/src/cli/main.cpp)
+- 桌面工作台与命令行：[mainWindow.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/mainWindow.cpp)、[wordPreviewEdit.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/wordPreviewEdit.cpp)、[batchAcceptDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchAcceptDialog.cpp)、[modelConfigDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/modelConfigDialog.cpp)、[ruleSettingsDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/ruleSettingsDialog.cpp)、[termDictDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/termDictDialog.cpp)、[batchReviewDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchReviewDialog.cpp)、[main.cpp](file:///home/junyao/文档/Code/proofreader/src/cli/main.cpp)
 - 离线训练、蒸馏导出与 C++ 评测工具：[prepare_public_csc.py](file:///home/junyao/文档/Code/proofreader/tools/model_export/prepare_public_csc.py)、[build_lightweight_csc_pack.py](file:///home/junyao/文档/Code/proofreader/tools/model_export/build_lightweight_csc_pack.py)、[evaluate_model.cpp](file:///home/junyao/文档/Code/proofreader/tools/model_export/evaluate_model.cpp)
 
 ---
@@ -133,10 +133,11 @@ flowchart TB
 ## 6. 商业化交互工作流与 CLI 工具链
 
 ### 6.1 Qt 桌面五区审阅工作台（`proofreader-gui`）
-- **类 Word 实时定稿预览**：解析还原 DOCX 段落对齐、字号、加粗与首行缩进；开启“实时显示修改后结果”后，已接受更正直接融入洁净定稿正文（可选开启绿底留痕或一键切换原稿对照），支持点击正文高亮反向定位右侧问题卡片。
-- **高效处置闭环**：支持单条接受/自定义微调更正词、忽略、单条/全局撤销、按规则分组整组接受/忽略、一键全部自动更正（自动跳过 `ReviewOnly` 人工核阅项）及处理后自动跳至下一待办。
+- **轻量级类 Word 多页 A4 纸张视图（`WordPreviewEdit`）**：纯 Qt5 实现（零外部重型渲染组件），完整解析还原 `word/styles.xml` 样式继承、中文字体、红头标题色与版头红线、首行缩进、段距行距、`QTextTable` 原生表格网格（含 `gridSpan` 横向合并单元格）以及四类 DOCX 原生分页信号（`w:br type="page"` / `w:pageBreakBefore` / `w:lastRenderedPageBreak` / 非连续 `w:sectPr`）与 A4 版高自适应分页；独立绘制浅灰办公桌面、多张白纸卡片、页间灰缝阴影、每页页眉页脚与 GB/T 9704 公文页码（`— 1 —`），支持 `85%～150%` 缩放（含 `Ctrl+滚轮`）与实时 `第 X / N 页` 滚动定位。
+- **双模式修订留痕与三态视图自由切换**：同时支持**审阅视图（模式 A 柔和绿底留痕 + 模式 B 行内 `原词̶ → 新词` 对照一键切换）**、**定稿净览（无标记所见即导出效果）**与**原稿视图（100% 未修改原文）**，且多页与表格单元格内所有高亮均支持鼠标点击精确反向定位右侧卡片。
+- **人在环路（Human-in-the-Loop）分级审阅闭环**：校审结束正文 **100% 保持原稿零静默自动改写**；若检测到历史审阅会话，以顶部提示条显式询问 `[恢复进度]` 或 `[全新审阅]`；提供“批量采纳建议…”分级确认弹窗（`BatchAcceptDialog`），默认仅勾选高确定性规则项，将实验性轻量模型候选与语境表达建议留给审稿人结合上下文勾选确认，并支持单条/分组/全局随时撤销。
 - **会话安全持久化**：按文档保存 `proofreader-session-v2`，同时校验源文件 SHA-256、规则包版本、模型 ID/版本与单条问题原文一致性。
-- **四大配套管理对话框**：专名词典可视化管理、规则启停/严重度调整与规则包导入、模型与扩展引擎异步校验配置中心、支持可选轻量模型会话复用的目录级批量校审队列。
+- **配套管理中心**：专名词典可视化管理、规则启停/严重度调整与规则包导入、模型与扩展引擎异步校验配置中心、支持可选轻量模型会话复用的目录级批量校审队列。
 
 ### 6.2 全功能无头命令行（`proofreader-cli`）
 - `doctor [--model-config <path>] [--model-pack <dir>]`：输出版本、架构、glibc、安全限额、Hunspell/ORT 状态、主模型/上下文模型及预登记扩展槽位校验结果；

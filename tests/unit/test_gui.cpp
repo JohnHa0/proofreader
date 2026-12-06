@@ -10,6 +10,9 @@
 #include <QLineEdit>
 #include <QLabel>
 #include <QTextEdit>
+#include <QTextFrame>
+#include <QAbstractTextDocumentLayout>
+#include <QScrollBar>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QTableWidget>
@@ -18,6 +21,8 @@
 #include <QTest>
 #include <zip.h>
 #include "gui/mainWindow.h"
+#include "gui/wordPreviewEdit.h"
+#include "gui/batchAcceptDialog.h"
 #include "gui/termDictDialog.h"
 #include "gui/ruleSettingsDialog.h"
 #include "gui/batchReviewDialog.h"
@@ -314,7 +319,7 @@ private slots:
             QCOMPARE(acceptedCount, 1);
             QVERIFY(QFile::exists(w1.sessionFilePath()));
         }
-        // 新窗口重新打开同一文档并校审，应自动恢复决策
+        // 新窗口重新打开同一文档并校审：人在环路默认保持原稿零自动修改，顶部提示可显式恢复
         {
             MainWindow w2;
             w2.service().setUserDictPath(tmp.path() + "/user-dict.txt");
@@ -323,7 +328,16 @@ private slots:
             QVERIFY(QMetaObject::invokeMethod(&w2, "onQuickReview", Qt::DirectConnection));
             auto* tree = w2.findChild<QTreeWidget*>();
             QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() > 0, 10000);
-            QTRY_COMPARE_WITH_TIMEOUT(w2.decisionCount(), 1, 5000);
+            QCOMPARE(w2.decisionCount(), 0);
+            QCOMPARE(w2.liveAppliedCount(), 0);
+            QCOMPARE(w2.pendingSavedSessionCount(), 1);
+            auto* banner = w2.findChild<QWidget*>("sessionRestoreBanner");
+            QVERIFY(banner && !banner->isHidden());
+
+            QCOMPARE(w2.restoreSavedSession(), 1);
+            QCOMPARE(w2.decisionCount(), 1);
+            QCOMPARE(w2.pendingSavedSessionCount(), 0);
+            QVERIFY(banner->isHidden());
             bool restoredAccepted = false;
             for (int i = 0; i < tree->topLevelItemCount(); ++i) {
                 if (tree->topLevelItem(i)->text(2) == "，，" &&
@@ -790,6 +804,247 @@ private slots:
         QVERIFY(jf.open(QIODevice::ReadOnly));
         const auto bObj = QJsonDocument::fromJson(jf.readAll()).object();
         QCOMPARE(bObj["requested_mode"].toString(), QStringLiteral("rules+model"));
+    }
+
+    void humanInTheLoopBatchAcceptAndDualDiffModes() {
+        QTemporaryDir tmp;
+        const QString path = tmp.path() + "/hitl.txt";
+        {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("研究，，决定增强效率并做好布署。\n");
+        }
+        MainWindow w;
+        QVERIFY(w.openDocument(path));
+        DocumentReader reader;
+        QVERIFY(reader.load(path.toStdString()));
+
+        ReviewResult res;
+        res.ok = true;
+        res.kind = "txt";
+        res.file = path.toStdString();
+        res.snapshot = reader.snapshot();
+        res.blocks = res.snapshot.blocks;
+        res.sourceSha256 = exporter::fileSha256Hex(res.file);
+        const std::string bid = res.blocks[0].id;
+
+        Issue highConf;
+        highConf.id = "i-punct";
+        highConf.category = "punctuation";
+        highConf.severity = "error";
+        highConf.sourceKind = "rule";
+        highConf.sourceId = "PUNCT.DUPLICATE";
+        highConf.sourceVersion = "1.0";
+        highConf.original = "，，";
+        highConf.suggestion = "，";
+        highConf.fixKind = FixKind::Replace;
+        highConf.safeToOfferApply = true;
+        highConf.anchor.blockId = bid;
+        highConf.anchor.span = {2, 4};
+
+        Issue exprSug;
+        exprSug.id = "i-expr";
+        exprSug.category = "grammar";
+        exprSug.severity = "suggestion";
+        exprSug.sourceKind = "rule";
+        exprSug.sourceId = "LANG.EXPRESSION";
+        exprSug.sourceVersion = "1.0";
+        exprSug.original = "增强";
+        exprSug.suggestion = "提高";
+        exprSug.fixKind = FixKind::Replace;
+        exprSug.safeToOfferApply = false;
+        exprSug.anchor.blockId = bid;
+        exprSug.anchor.span = {6, 8};
+
+        Issue modelSug;
+        modelSug.id = "i-model";
+        modelSug.category = "typo";
+        modelSug.severity = "warning";
+        modelSug.sourceKind = "model";
+        modelSug.sourceId = "albert-tiny-csc-int8";
+        modelSug.sourceVersion = "0.1.0";
+        modelSug.original = "布署";
+        modelSug.suggestion = "部署";
+        modelSug.fixKind = FixKind::Replace;
+        modelSug.safeToOfferApply = false;
+        modelSug.anchor.blockId = bid;
+        modelSug.anchor.span = {13, 15};
+
+        Issue revOnly;
+        revOnly.id = "i-struct";
+        revOnly.category = "structure";
+        revOnly.severity = "warning";
+        revOnly.sourceKind = "rule";
+        revOnly.sourceId = "STRUCT.OFFICIAL";
+        revOnly.sourceVersion = "1.0";
+        revOnly.original = "研究";
+        revOnly.advisoryHint = "请核对落款日期";
+        revOnly.fixKind = FixKind::ReviewOnly;
+        revOnly.safeToOfferApply = false;
+        revOnly.anchor.blockId = bid;
+        revOnly.anchor.span = {0, 2};
+
+        res.issues = {highConf, exprSug, modelSug, revOnly};
+        QVERIFY(QMetaObject::invokeMethod(&w, "onReviewFinished", Qt::DirectConnection, Q_ARG(ReviewResult, res)));
+        QCOMPARE(w.decisionCount(), 0);
+        QCOMPARE(w.liveAppliedCount(), 0);
+
+        // 分级批量采纳弹窗：默认仅勾选高置信规则项（i-punct），排除模型与语境表达项
+        BatchAcceptDialog dlg(w.currentIssues(), w.currentBlocks(), {0, 1, 2}, {}, {}, 1);
+        QCOMPARE(dlg.tier1Count(), 1);
+        QCOMPARE(dlg.tier2Count(), 2);
+        QCOMPARE(dlg.checkedCount(), 1);
+        QCOMPARE(dlg.selectedIssueIds(), std::vector<std::string>{"i-punct"});
+
+        dlg.selectAllNonOverlapping();
+        QCOMPARE(dlg.checkedCount(), 3);
+        dlg.selectHighConfidenceOnly();
+        QCOMPARE(dlg.checkedCount(), 1);
+        const auto shotDir = qEnvironmentVariable("PROOF_SCREENSHOT_DIR");
+        if (!shotDir.isEmpty()) {
+            QDir().mkpath(shotDir);
+            dlg.resize(900, 520);
+            dlg.show();
+            QTest::qWait(40);
+            dlg.grab().save(shotDir + "/batch-accept-dialog.png");
+        }
+
+        QCOMPARE(w.applyBatchAcceptedIds(dlg.selectedIssueIds()), 1);
+        QCOMPARE(w.liveAppliedCount(), 1);
+
+        auto* preview = w.wordPreview();
+        QVERIFY(preview);
+        // 模式 A（默认柔和绿底留痕）：正文为更正后“研究，决定”，无原词残留
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("研究，决定")));
+        QVERIFY(!preview->toPlainText().contains(QString::fromUtf8("，，")));
+        QVERIFY(!preview->extraSelections().isEmpty());
+
+        // 模式 B（开启原词→新词对照）：行内并排显示“，，→，”
+        w.setInlineDiffEnabled(true);
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("，，→，")));
+
+        // 定稿净览模式：隐藏所有下划线与修订对照，所见即导出净稿
+        w.setPreviewMode(MainWindow::PreviewMode::CleanFinal);
+        QVERIFY(preview->extraSelections().isEmpty());
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("研究，决定")));
+        QVERIFY(!preview->toPlainText().contains(QString::fromUtf8("，，")));
+
+        // 原稿视图模式：不丢决策但还原未修改原文
+        w.setPreviewMode(MainWindow::PreviewMode::OriginalRaw);
+        QCOMPARE(w.decisionCount(), 1);
+        QVERIFY(preview->toPlainText().contains(QString::fromUtf8("研究，，决定")));
+    }
+
+    void multiPageWordViewAndNativeTableClick() {
+        QTemporaryDir tmp;
+        const QString docPath = tmp.path() + "/multipage_table.docx";
+        {
+            const std::string relsXml =
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>"
+                "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
+                "</Relationships>";
+            const std::string hdrXml =
+                "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                "<w:p><w:r><w:t>某市电子公文审阅样张</w:t></w:r></w:p></w:hdr>";
+            const std::string ftrXml =
+                "<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                "<w:p><w:r><w:t>公文核稿专页</w:t></w:r></w:p></w:ftr>";
+            const std::string docXml =
+                "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+                "<w:body>"
+                "<w:p><w:pPr><w:jc w:val=\"center\"/><w:pBdr><w:bottom w:val=\"single\" w:color=\"DC2626\"/></w:pBdr></w:pPr>"
+                "<w:r><w:rPr><w:b/><w:sz w:val=\"40\"/><w:color w:val=\"DC2626\"/></w:rPr><w:t>某市人民政府办公厅通知</w:t></w:r></w:p>"
+                "<w:tbl>"
+                "<w:tr><w:tc><w:p><w:r><w:t>责任部门</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>工作要求</w:t></w:r></w:p></w:tc></w:tr>"
+                "<w:tr><w:tc><w:p><w:r><w:t>综合处</w:t></w:r></w:p></w:tc>"
+                "<w:tc><w:p><w:r><w:t>认真进行进行工作部署。</w:t></w:r></w:p></w:tc></w:tr>"
+                "</w:tbl>"
+                "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+                "<w:p><w:r><w:t>第二页续文：经研究，，决定印发实施。</w:t></w:r></w:p>"
+                "</w:body></w:document>";
+
+            int err = 0;
+            zip_t* z = zip_open(docPath.toStdString().c_str(), ZIP_CREATE | ZIP_EXCL, &err);
+            QVERIFY(z);
+            auto addPart = [&](const char* name, const std::string& content) {
+                zip_source_t* s = zip_source_buffer(z, content.data(), content.size(), 0);
+                QVERIFY(zip_file_add(z, name, s, 0) >= 0);
+            };
+            addPart("word/_rels/document.xml.rels", relsXml);
+            addPart("word/header1.xml", hdrXml);
+            addPart("word/footer1.xml", ftrXml);
+            addPart("word/document.xml", docXml);
+            QCOMPARE(zip_close(z), 0);
+        }
+
+        MainWindow w;
+        w.resize(1280, 820);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.service().setUserDictPath(tmp.path() + "/dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/terms.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/ov.json");
+
+        QVERIFY(w.openDocument(docPath));
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        auto* preview = w.wordPreview();
+        QVERIFY(tree && preview);
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() >= 2, 10000);
+
+        // 验证多页切分与真实 QTextTable 网格构建成功
+        QVERIFY2(preview->pageCount() >= 2, qPrintable(QString::number(preview->pageCount())));
+        QVERIFY(!preview->document()->rootFrame()->childFrames().isEmpty());
+        // 无校审问题的页眉/页脚不应被重复拼入正文末尾，而是在纸张页眉页脚区绘制
+        QVERIFY(!preview->toPlainText().contains(QString::fromUtf8("[页眉]")));
+
+        // 点击第 1 页 QTextTable 单元格内的“进行进行”高亮，应精确反向定位右侧列表对应项
+        preview->scrollToPage(1);
+        QTest::qWait(20);
+        QTextCursor tblHit = preview->document()->find(QString::fromUtf8("进行进行"));
+        QVERIFY(!tblHit.isNull());
+        QTextCursor clickCur1(preview->document());
+        clickCur1.setPosition(tblHit.selectionStart() + 1);
+        const QRect r1 = preview->cursorRect(clickCur1);
+        QTest::mouseClick(preview->viewport(), Qt::LeftButton, Qt::NoModifier, r1.center());
+        QVERIFY(!tree->selectedItems().isEmpty());
+        QCOMPARE(tree->selectedItems().first()->text(2), QString::fromUtf8("进行进行"));
+
+        // 翻至第 2 页并验证第 2 页首段物理坐标确实落在第 2 张 A4 纸面上（Y > 1050px），且点击精确反查
+        preview->scrollToPage(2);
+        QTest::qWait(20);
+        QCOMPARE(preview->currentPage(), 2);
+        QTextCursor p2Hit = preview->document()->find(QString::fromUtf8("，，"));
+        QVERIFY(!p2Hit.isNull());
+        const QRectF p2BlockRect =
+            preview->document()->documentLayout()->blockBoundingRect(p2Hit.block());
+        QVERIFY2(p2BlockRect.top() > 1050.0, qPrintable(QString::number(p2BlockRect.top())));
+        QTextCursor clickCur2(preview->document());
+        clickCur2.setPosition(p2Hit.selectionStart());
+        const QRect r2 = preview->cursorRect(clickCur2);
+        QTest::mouseClick(preview->viewport(), Qt::LeftButton, Qt::NoModifier, r2.center());
+        QVERIFY(!tree->selectedItems().isEmpty());
+        QCOMPARE(tree->selectedItems().first()->text(2), QString::fromUtf8("，，"));
+
+        const auto shotDir = qEnvironmentVariable("PROOF_SCREENSHOT_DIR");
+        if (!shotDir.isEmpty()) {
+            QDir().mkpath(shotDir);
+            w.resize(1360, 860);
+            preview->scrollToPage(1);
+            QTest::qWait(40);
+            w.grab().save(shotDir + "/multipage-page1.png");
+
+            // 采纳第 2 页标点并开启“原词→新词对照”，滚动至第 1 页页脚与第 2 页页眉交界处抓拍多页纸缝效果
+            QVERIFY(QMetaObject::invokeMethod(&w, "onAccept", Qt::DirectConnection));
+            w.setInlineDiffEnabled(true);
+            if (auto* vbar = preview->verticalScrollBar()) {
+                vbar->setValue(std::min(vbar->maximum(), 988));
+            }
+            QTest::qWait(40);
+            w.grab().save(shotDir + "/multipage-gap-page2.png");
+        }
     }
 };
 QTEST_MAIN(TestGui)

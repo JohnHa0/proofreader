@@ -3,7 +3,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QString>
+#include <QTemporaryDir>
 #include <QtTest>
+#include <zip.h>
 
 #include "common/unicode.h"
 #include "document/documentReader.h"
@@ -48,6 +50,7 @@ private slots:
     void zipSlipRejected();
     void unsupportedType();
     void inspectNoModifiedFile();
+    void stylesPageBreaksAndTableGrid();
 
 private:
     static bool load(const std::string& path, DocumentSnapshot& out, ReaderError& err) {
@@ -267,6 +270,108 @@ void TestDocument::inspectNoModifiedFile() {
     QCOMPARE(before, after);
     QCOMPARE(fi.size(), sizeBefore);
     QCOMPARE(fi.lastModified(), mtimeBefore);
+}
+
+void TestDocument::stylesPageBreaksAndTableGrid() {
+    QTemporaryDir tmp;
+    const std::string docPath = (tmp.path() + "/styled_multipage.docx").toStdString();
+    const std::string stylesXml =
+        "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        "<w:docDefaults>"
+        "<w:rPrDefault><w:rPr>"
+        "<w:rFonts w:eastAsia=\"仿宋\" w:ascii=\"Times New Roman\"/>"
+        "<w:sz w:val=\"32\"/>"
+        "</w:rPr></w:rPrDefault>"
+        "<w:pPrDefault><w:pPr><w:spacing w:line=\"360\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault>"
+        "</w:docDefaults>"
+        "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"OfficialBody\">"
+        "<w:name w:val=\"Normal\"/>"
+        "<w:pPr><w:ind w:firstLineChars=\"200\"/></w:pPr>"
+        "</w:style>"
+        "<w:style w:type=\"paragraph\" w:styleId=\"RedHeader\">"
+        "<w:name w:val=\"标题 1\"/>"
+        "<w:basedOn w:val=\"OfficialBody\"/>"
+        "<w:pPr><w:jc w:val=\"center\"/><w:ind w:firstLineChars=\"0\"/>"
+        "<w:pBdr><w:bottom w:val=\"single\" w:color=\"DC2626\"/></w:pBdr></w:pPr>"
+        "<w:rPr><w:rFonts w:eastAsia=\"方正小标宋简体\"/><w:b/><w:sz w:val=\"44\"/><w:color w:val=\"DC2626\"/></w:rPr>"
+        "</w:style>"
+        "</w:styles>";
+
+    const std::string docXml =
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        "<w:body>"
+        "<w:p><w:pPr><w:pStyle w:val=\"RedHeader\"/></w:pPr><w:r><w:t>某市人民政府文件</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>各区县人民政府，市直各委办局：</w:t></w:r></w:p>"
+        "<w:tbl>"
+        "<w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t>重点任务清单</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:tr>"
+        "<w:tc><w:p><w:r><w:t>第一项</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:p><w:r><w:t>加快政务协同</w:t></w:r></w:p></w:tc>"
+        "</w:tr>"
+        "</w:tbl>"
+        "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"
+        "<w:p><w:r><w:t>第二页正文段落。</w:t></w:r></w:p>"
+        "<w:p><w:r><w:lastRenderedPageBreak/><w:t>第三页渲染分页段落。</w:t></w:r></w:p>"
+        "</w:body></w:document>";
+
+    {
+        int ze = 0;
+        zip_t* z = zip_open(docPath.c_str(), ZIP_CREATE | ZIP_EXCL, &ze);
+        QVERIFY(z);
+        zip_source_t* s1 = zip_source_buffer(z, stylesXml.data(), stylesXml.size(), 0);
+        QVERIFY(zip_file_add(z, "word/styles.xml", s1, 0) >= 0);
+        zip_source_t* s2 = zip_source_buffer(z, docXml.data(), docXml.size(), 0);
+        QVERIFY(zip_file_add(z, "word/document.xml", s2, 0) >= 0);
+        QCOMPARE(zip_close(z), 0);
+    }
+
+    DocumentSnapshot snap;
+    ReaderError err;
+    QVERIFY(load(docPath, snap, err));
+    QCOMPARE(err, ReaderError::Ok);
+    QCOMPARE(snap.blocks.size(), static_cast<size_t>(7));
+
+    const TextBlock* redHdr = findBlock(snap, "某市人民政府文件");
+    QVERIFY(redHdr);
+    QCOMPARE(redHdr->role, std::string("title"));
+    const BlockStyle* hdrStyle = snap.styleFor(redHdr->id);
+    QVERIFY(hdrStyle);
+    QCOMPARE(hdrStyle->align, std::string("center"));
+    QCOMPARE(hdrStyle->fontSizePt, 22.0);
+    QCOMPARE(hdrStyle->colorHex, std::string("#DC2626"));
+    QVERIFY(hdrStyle->bottomRuleRed);
+    QVERIFY(!hdrStyle->pageBreakBefore);
+
+    const TextBlock* body1 = findBlock(snap, "各区县人民政府");
+    QVERIFY(body1);
+    QCOMPARE(body1->role, std::string("body"));
+    const BlockStyle* b1Style = snap.styleFor(body1->id);
+    QVERIFY(b1Style);
+    QCOMPARE(b1Style->fontFamily, std::string("仿宋"));
+    QCOMPARE(b1Style->fontSizePt, 16.0);
+    QVERIFY(b1Style->firstLineIndent);
+    QCOMPARE(b1Style->firstLineChars, 2.0);
+    QCOMPARE(b1Style->lineSpacingMult, 1.5);
+
+    const TextBlock* tblMerged = findBlock(snap, "重点任务清单");
+    const TextBlock* tblC0 = findBlock(snap, "第一项");
+    const TextBlock* tblC1 = findBlock(snap, "加快政务协同");
+    QVERIFY(tblMerged && tblC0 && tblC1);
+    QCOMPARE(snap.styleFor(tblMerged->id)->tableId, 1);
+    QCOMPARE(snap.styleFor(tblMerged->id)->tableRow, 0);
+    QCOMPARE(snap.styleFor(tblMerged->id)->tableCol, 0);
+    QCOMPARE(snap.styleFor(tblMerged->id)->gridSpan, 2);
+    QCOMPARE(snap.styleFor(tblC0->id)->tableRow, 1);
+    QCOMPARE(snap.styleFor(tblC0->id)->tableCol, 0);
+    QCOMPARE(snap.styleFor(tblC1->id)->tableRow, 1);
+    QCOMPARE(snap.styleFor(tblC1->id)->tableCol, 1);
+
+    const TextBlock* page2 = findBlock(snap, "第二页正文段落。");
+    const TextBlock* page3 = findBlock(snap, "第三页渲染分页段落。");
+    QVERIFY(page2 && page3);
+    QVERIFY(snap.styleFor(page2->id)->pageBreakBefore);
+    QVERIFY(snap.styleFor(page3->id)->pageBreakBefore);
+    QCOMPARE(snap.mapFor(page3->id)->size(), unicode::countCodePoints(page3->textUtf8));
 }
 
 QTEST_MAIN(TestDocument)
