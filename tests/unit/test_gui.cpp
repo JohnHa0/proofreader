@@ -1044,7 +1044,93 @@ private slots:
             }
             QTest::qWait(40);
             w.grab().save(shotDir + "/multipage-gap-page2.png");
+
+            // 切换“温润宣纸护眼底色”并抓拍第 1 页宣纸雅致效果
+            if (auto* toneBtn = w.findChild<QPushButton*>("pillToggleBtn")) {
+                toneBtn->setChecked(true);
+            }
+            w.setInlineDiffEnabled(false);
+            preview->scrollToPage(1);
+            QTest::qWait(40);
+            w.grab().save(shotDir + "/multipage-warm-paper.png");
         }
+    }
+
+    void boutiqueMetricPillsWarmPaperAndInspectorAutoCollapse() {
+        QTemporaryDir tmp;
+        const QString doc = tmp.path() + "/boutique.txt";
+        {
+            QFile f(doc);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("研究，，决定增强工作效率。\n");
+        }
+
+        MainWindow w;
+        w.resize(1280, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.service().setUserDictPath(tmp.path() + "/dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/terms.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/ov.json");
+
+        auto* dock = w.findChild<QWidget*>("inspectorDock");
+        auto* toneBtn = w.findChild<QPushButton*>("pillToggleBtn");
+        auto* preview = w.wordPreview();
+        QVERIFY(dock && toneBtn && preview);
+
+        // 1) 欢迎页与纯阅读态：底部问题检视坞自动收起，最大化 A4 纸面阅读空间
+        QVERIFY(dock->isHidden());
+        QVERIFY(w.openDocument(doc));
+        QVERIFY(dock->isHidden());
+
+        // 2) 一键切换“温润宣纸护眼”底色
+        QVERIFY(!preview->isWarmPaperTone());
+        toneBtn->click();
+        QVERIFY(preview->isWarmPaperTone());
+        toneBtn->click();
+        QVERIFY(!preview->isWarmPaperTone());
+
+        // 3) 校审出问题后检视坞自动展开，顶部统计胶囊支持一键点击按严重度/待审状态筛选
+        QVERIFY(QMetaObject::invokeMethod(&w, "onQuickReview", Qt::DirectConnection));
+        auto* tree = w.findChild<QTreeWidget*>();
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() >= 2, 10000);
+        QVERIFY(!dock->isHidden());
+
+        auto* pillErr = w.findChild<QPushButton*>("metricPillErr");
+        auto* pillSug = w.findChild<QPushButton*>("metricPillSug");
+        auto* pillAll = w.findChild<QPushButton*>("metricPillAll");
+        QVERIFY(pillErr && pillSug && pillAll);
+
+        pillErr->click();
+        QVERIFY(pillErr->isChecked());
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            auto* it = tree->topLevelItem(i);
+            if (!it->isHidden()) QCOMPARE(it->text(0), QString::fromUtf8("错误"));
+        }
+
+        pillSug->click();
+        QVERIFY(pillSug->isChecked());
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            auto* it = tree->topLevelItem(i);
+            if (!it->isHidden()) QCOMPARE(it->text(0), QString::fromUtf8("建议"));
+        }
+
+        pillAll->click();
+        QVERIFY(pillAll->isChecked());
+
+        // 4) 模型配置对话框：精度协同档位持久化往返校验
+        const QString mcfgPath = tmp.path() + "/model-profile.json";
+        ModelConfigDialog mdlg(mcfgPath);
+        auto* profCombo = mdlg.findChild<QComboBox*>("accuracyProfileCombo");
+        QVERIFY(profCombo);
+        const int guardIdx = profCombo->findData(QStringLiteral("precision_guard"));
+        QVERIFY(guardIdx >= 0);
+        profCombo->setCurrentIndex(guardIdx);
+        QString err;
+        QVERIFY2(mdlg.saveToFile(&err), qPrintable(err));
+
+        ModelConfigDialog mdlg2(mcfgPath);
+        QCOMPARE(mdlg2.runtimeConfig().accuracyProfile, std::string("precision_guard"));
     }
 };
 QTEST_MAIN(TestGui)

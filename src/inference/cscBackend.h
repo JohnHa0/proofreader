@@ -57,6 +57,8 @@ inline std::unique_ptr<ICscBackend> makeConfiguredModelBackend(const ModelRuntim
             opts.minConfidence = cfg.minConfidence;
             opts.requireConfusionSet = cfg.requireConfusionSet;
             opts.inferenceStrategy = cfg.inferenceStrategy;
+            opts.accuracyProfile = cfg.accuracyProfile;
+            opts.allowContextRescue = cfg.contextReviewEnabled && !resolveContextModelPack(cfg).empty();
             return makeCscBackend(cfg.modelPackDir, opts);
         }
     }

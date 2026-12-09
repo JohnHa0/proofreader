@@ -20,7 +20,9 @@ struct OnnxRuntimeOptions {
     int threads = 2;
     double minConfidence = 0.85;
     bool requireConfusionSet = true;
-    std::string inferenceStrategy = "auto";  // "auto" | "direct_csc" | "mlm_mask_verify"
+    bool allowContextRescue = false;
+    std::string inferenceStrategy = "auto";   // "auto" | "direct_csc" | "mlm_mask_verify"
+    std::string accuracyProfile = "balanced"; // "precision_guard" | "balanced" | "recall_explore"
 };
 
 class OnnxCscBackend final : public ICscBackend {

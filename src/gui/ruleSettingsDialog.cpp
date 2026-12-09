@@ -1,4 +1,5 @@
 #include "gui/ruleSettingsDialog.h"
+#include "gui/uiTheme.h"
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -65,16 +66,7 @@ RuleSettingsDialog::RuleSettingsDialog(const QString& overridePath,
     : QDialog(parent), overridePath_(overridePath), userRulesPackPath_(userRulesPackPath) {
     setWindowTitle(QString::fromUtf8("规则包与规则管理中心"));
     resize(980, 580);
-    setStyleSheet(QString::fromUtf8(
-        "QDialog { background: #F7F9FC; }"
-        "QTableWidget { background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 6px; }"
-        "QHeaderView::section { background: #F1F5F9; border: none; border-bottom: 1px solid #DCE3EC; "
-        "  padding: 6px; font-weight: 600; color: #334155; }"
-        "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; "
-        "  padding: 5px 12px; color: #1E293B; }"
-        "QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }"
-        "QPushButton#primaryBtn { background: #2563EB; color: #FFFFFF; border-color: #1D4ED8; font-weight: 600; }"
-        "QPushButton#primaryBtn:hover { background: #1D4ED8; }"));
+    setStyleSheet(UiTheme::dialogStyleSheet());
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 14, 14, 14);

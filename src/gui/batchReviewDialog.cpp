@@ -1,4 +1,5 @@
 #include "gui/batchReviewDialog.h"
+#include "gui/uiTheme.h"
 
 #include "common/config.h"
 #include "service/reviewService.h"
@@ -138,17 +139,7 @@ BatchReviewDialog::BatchReviewDialog(const QString& userDictPath,
     qRegisterMetaType<BatchFileResult>("proofreader::BatchFileResult");
     setWindowTitle(QString::fromUtf8("目录级批量校审队列"));
     resize(960, 580);
-    setStyleSheet(QString::fromUtf8(
-        "QDialog { background: #F7F9FC; }"
-        "QTableWidget { background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 6px; }"
-        "QHeaderView::section { background: #F1F5F9; border: none; border-bottom: 1px solid #DCE3EC; "
-        "  padding: 6px; font-weight: 600; color: #334155; }"
-        "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; "
-        "  padding: 5px 12px; color: #1E293B; }"
-        "QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }"
-        "QPushButton:disabled { color: #94A3B8; background: #F8FAFC; }"
-        "QPushButton#primaryBtn { background: #2563EB; color: #FFFFFF; border-color: #1D4ED8; font-weight: 600; }"
-        "QPushButton#primaryBtn:hover { background: #1D4ED8; }"));
+    setStyleSheet(UiTheme::dialogStyleSheet());
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 14, 14, 14);

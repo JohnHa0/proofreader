@@ -36,6 +36,7 @@ struct ModelRuntimeConfig {
     std::string contextPackDir;        // empty = use the companion named by the CSC pack
     bool requireConfusionSet = true;   // 启用公文音形混淆集防误报约束
     std::string inferenceStrategy = "auto";  // "auto" | "direct_csc" | "mlm_mask_verify"
+    std::string accuracyProfile = "balanced"; // "precision_guard" | "balanced" | "recall_explore"
     std::vector<ModelExtensionSlot> extensionSlots;
 
     static ModelRuntimeConfig defaults();

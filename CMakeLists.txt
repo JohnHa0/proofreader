@@ -187,6 +187,7 @@ add_custom_command(TARGET proofreader-cli POST_BUILD
 if(PROOF_BUILD_GUI)
   add_executable(proofreader-gui
     src/gui/main.cpp
+    src/gui/uiTheme.cpp
     src/gui/mainWindow.cpp
     src/gui/wordPreviewEdit.cpp
     src/gui/batchAcceptDialog.cpp
@@ -293,6 +294,7 @@ if(PROOF_BUILD_TESTS)
   if(PROOF_BUILD_GUI)
     add_executable(proofreader-tests-gui
       tests/unit/test_gui.cpp
+      src/gui/uiTheme.cpp
       src/gui/mainWindow.cpp
       src/gui/wordPreviewEdit.cpp
       src/gui/batchAcceptDialog.cpp

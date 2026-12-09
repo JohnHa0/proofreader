@@ -402,9 +402,8 @@ static CliModelOutcome augmentRunWithModel(RulesRun& run,
 
     out.modelPackVer = backend->modelId() + "-" + backend->modelVersion();
     const auto contextPath = resolveContextModelPack(mcfg);
-    if (!contextPath.empty() && std::any_of(run.issues.begin(), run.issues.end(), [](const auto& issue) {
-        return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
-    })) {
+    ICscBackend* activeContext = nullptr;
+    if (!contextPath.empty()) {
         auto contextCfg = mcfg;
         contextCfg.modelPackDir = contextPath;
         const auto contextKey = modelResourceFingerprint(contextCfg);
@@ -413,10 +412,15 @@ static CliModelOutcome augmentRunWithModel(RulesRun& run,
             session->contextFingerprint = contextKey;
         }
         if (session->contextBackend->available()) {
-            inference::refineExpressionIssues(*session->contextBackend, snap.blocks, run.issues, nullptr, "");
+            activeContext = session->contextBackend.get();
         } else {
-            run.warnings.push_back("上下文表达模型不可用，表达规则仍生效：" + session->contextBackend->unavailableReason());
+            run.warnings.push_back("上下文语言模型不可用，已使用主模型独立解码：" + session->contextBackend->unavailableReason());
         }
+    }
+    if (activeContext && std::any_of(run.issues.begin(), run.issues.end(), [](const auto& issue) {
+        return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
+    })) {
+        inference::refineExpressionIssues(*activeContext, snap.blocks, run.issues, nullptr, "");
     }
 
     std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
@@ -433,7 +437,8 @@ static CliModelOutcome augmentRunWithModel(RulesRun& run,
         out.modelUsed = true;
         const auto& b = snap.blocks[bi];
         const auto protectedTerms = run.modelProtection->match(b.textUtf8, false);
-        for (auto iss : backend->suggest(b)) {
+        const auto rawModelIssues = backend->suggest(b);
+        for (auto iss : inference::verifyCscCandidatesWithContext(rawModelIssues, b, activeContext, mcfg.accuracyProfile)) {
             if (inference::overlapsProtectedTerm(iss, protectedTerms)) continue;
             bool ov = false;
             for (const auto& ex : occupiedByBlock[iss.anchor.blockId]) {

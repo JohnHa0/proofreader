@@ -1,4 +1,5 @@
 #include "gui/termDictDialog.h"
+#include "gui/uiTheme.h"
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -45,20 +46,7 @@ TermDictDialog::TermDictDialog(const QString& userTermDictPath, QWidget* parent)
     : QDialog(parent), dictPath_(userTermDictPath) {
     setWindowTitle(QString::fromUtf8("自定义机构名与专名词典"));
     resize(860, 560);
-    setStyleSheet(QString::fromUtf8(
-        "QDialog { background: #F7F9FC; }"
-        "QGroupBox { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
-        "  margin-top: 10px; padding-top: 10px; font-weight: 600; color: #1F2937; }"
-        "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
-        "QLineEdit, QListWidget, QTableWidget { background: #FFFFFF; border: 1px solid #CFD8E3; "
-        "  border-radius: 4px; padding: 4px 6px; }"
-        "QLineEdit:focus, QListWidget:focus, QTableWidget:focus { border-color: #2563EB; }"
-        "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; "
-        "  padding: 5px 12px; color: #1E293B; }"
-        "QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }"
-        "QPushButton:disabled { color: #94A3B8; background: #F8FAFC; }"
-        "QPushButton#primaryBtn { background: #2563EB; color: #FFFFFF; border-color: #1D4ED8; font-weight: 600; }"
-        "QPushButton#primaryBtn:hover { background: #1D4ED8; }"));
+    setStyleSheet(UiTheme::dialogStyleSheet());
 
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(14, 14, 14, 14);

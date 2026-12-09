@@ -71,6 +71,7 @@ private:
     QDoubleSpinBox* confidenceSpin_ = nullptr;
     QCheckBox* confusionChk_ = nullptr;
     QComboBox* strategyCombo_ = nullptr;
+    QComboBox* accuracyProfileCombo_ = nullptr;
     QCheckBox* suspectOnlyChk_ = nullptr;
     QCheckBox* contextReviewChk_ = nullptr;
     QLineEdit* contextDirEdit_ = nullptr;

@@ -1,4 +1,5 @@
 #include "gui/batchAcceptDialog.h"
+#include "gui/uiTheme.h"
 #include "common/unicode.h"
 
 #include <QAbstractItemView>
@@ -34,6 +35,7 @@ BatchAcceptDialog::BatchAcceptDialog(const std::vector<Issue>& issues,
     setObjectName(QStringLiteral("batchAcceptDialog"));
     setWindowTitle(QString::fromUtf8("批量采纳建议 — 人在环路分级确认"));
     resize(880, 560);
+    setStyleSheet(UiTheme::dialogStyleSheet());
 
     for (size_t i = 0; i < occupiedSpans.size() && i < occupiedBlockIds.size(); ++i) {
         baseOccupiedByBlock_[occupiedBlockIds[i]].push_back(occupiedSpans[i]);
@@ -168,13 +170,17 @@ BatchAcceptDialog::BatchAcceptDialog(const std::vector<Issue>& issues,
     summaryLabel_->setStyleSheet(QStringLiteral("color: #334155; font-size: 12px; padding: 2px 0;"));
     root->addWidget(summaryLabel_);
 
-    auto* box = new QDialogButtonBox(this);
-    applyBtn_ = box->addButton(QString::fromUtf8("确认采纳所选项"), QDialogButtonBox::AcceptRole);
+    auto* box = new QHBoxLayout;
+    box->setSpacing(10);
+    box->addStretch(1);
+    applyBtn_ = new QPushButton(QString::fromUtf8("确认采纳所选项"), this);
     applyBtn_->setObjectName(QStringLiteral("primaryBtn"));
-    auto* cancelBtn = box->addButton(QString::fromUtf8("取消（保持原稿不变）"), QDialogButtonBox::RejectRole);
+    auto* cancelBtn = new QPushButton(QString::fromUtf8("取消（保持原稿不变）"), this);
     connect(applyBtn_, &QPushButton::clicked, this, &QDialog::accept);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
-    root->addWidget(box);
+    box->addWidget(applyBtn_);
+    box->addWidget(cancelBtn);
+    root->addLayout(box);
 
     connect(btnSafeOnly, &QPushButton::clicked, this, &BatchAcceptDialog::selectHighConfidenceOnly);
     connect(btnAll, &QPushButton::clicked, this, &BatchAcceptDialog::selectAllNonOverlapping);

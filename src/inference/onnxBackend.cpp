@@ -354,6 +354,8 @@ std::vector<Issue> OnnxCscBackend::suggest(const TextBlock& block) const {
     inference::CscDecodeConfig decCfg;
     decCfg.minConfidence = opts_.minConfidence;
     decCfg.requireConfusionSet = opts_.requireConfusionSet;
+    decCfg.allowContextRescue = opts_.allowContextRescue;
+    decCfg.accuracyProfile = opts_.accuracyProfile;
 
     const bool useMlmVerify =
         (opts_.inferenceStrategy == "mlm_mask_verify") ||

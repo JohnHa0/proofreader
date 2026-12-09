@@ -1,4 +1,5 @@
 #include "gui/modelConfigDialog.h"
+#include "gui/uiTheme.h"
 
 #include "inference/cscBackend.h"
 #include "inference/modelManifest.h"
@@ -30,23 +31,8 @@ namespace proofreader {
 ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     : QDialog(parent), configPath_(configPath) {
     setWindowTitle(QString::fromUtf8("离线校审模型与扩展引擎管理中心"));
-    resize(860, 620);
-    setStyleSheet(QString::fromUtf8(
-        "QDialog { background: #F7F9FC; }"
-        "QTabWidget::pane { border: 1px solid #DCE3EC; border-radius: 6px; background: #FFFFFF; padding: 8px; }"
-        "QTabBar::tab { background: #EEF2F6; border: 1px solid #DCE3EC; border-bottom: none; "
-        "  padding: 7px 16px; margin-right: 4px; border-top-left-radius: 6px; border-top-right-radius: 6px; color: #475569; }"
-        "QTabBar::tab:selected { background: #FFFFFF; color: #1D4ED8; font-weight: 600; }"
-        "QGroupBox { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 6px; "
-        "  margin-top: 10px; padding-top: 10px; font-weight: 600; color: #1F2937; }"
-        "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }"
-        "QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTextEdit { background: #FFFFFF; border: 1px solid #CFD8E3; "
-        "  border-radius: 4px; padding: 4px 8px; }"
-        "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 4px; "
-        "  padding: 5px 12px; color: #1E293B; }"
-        "QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }"
-        "QPushButton#primaryBtn { background: #2563EB; color: #FFFFFF; border-color: #1D4ED8; font-weight: 600; }"
-        "QPushButton#primaryBtn:hover { background: #1D4ED8; }"));
+    resize(880, 650);
+    setStyleSheet(UiTheme::dialogStyleSheet());
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 14, 14, 14);
@@ -69,7 +55,9 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
 
     auto* cfgBox = new QGroupBox(QString::fromUtf8("主引擎配置（ONNX INT8 轻量中文纠错模型）"));
     auto* cg = new QGridLayout(cfgBox);
-    cg->setSpacing(8);
+    cg->setContentsMargins(12, 14, 12, 12);
+    cg->setVerticalSpacing(9);
+    cg->setHorizontalSpacing(8);
 
 #ifdef PROOF_HAVE_ONNX
     const QString ortText = QString::fromUtf8("ONNX Runtime CPU 引擎已启用");
@@ -128,10 +116,21 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
 
     strategyCombo_ = new QComboBox;
     strategyCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    strategyCombo_->setMinimumContentsLength(16);
+    strategyCombo_->setMinimumContentsLength(14);
     strategyCombo_->addItem(QString::fromUtf8("自动匹配模型包（推荐）"), QStringLiteral("auto"));
-    strategyCombo_->addItem(QString::fromUtf8("单遍纠错（适用于经过 CSC 训练的模型）"), QStringLiteral("direct_csc"));
-    strategyCombo_->addItem(QString::fromUtf8("掩码复核（适用于基础预训练模型，耗时更多）"), QStringLiteral("mlm_mask_verify"));
+    strategyCombo_->addItem(QString::fromUtf8("单遍纠错（CSC 模型）"), QStringLiteral("direct_csc"));
+    strategyCombo_->addItem(QString::fromUtf8("掩码复核（预训练 MLM）"), QStringLiteral("mlm_mask_verify"));
+
+    accuracyProfileCombo_ = new QComboBox;
+    accuracyProfileCombo_->setObjectName(QStringLiteral("accuracyProfileCombo"));
+    accuracyProfileCombo_->addItem(QString::fromUtf8("均衡协同（CSC + 上下文双向复核，推荐）"), QStringLiteral("balanced"));
+    accuracyProfileCombo_->addItem(QString::fromUtf8("公文高准守门（严控干净句误报）"), QStringLiteral("precision_guard"));
+    accuracyProfileCombo_->addItem(QString::fromUtf8("深度探索模式（放宽近音召回）"), QStringLiteral("recall_explore"));
+    accuracyProfileCombo_->setToolTip(QString::fromUtf8(
+        "控制轻量纠错模型与配套上下文语言模型的双阶段复核门限：\n"
+        "• 均衡协同：兼顾同音/双字词检出与无偏语言模型误报否决\n"
+        "• 公文高准守门：提高边缘混淆对与虚词门限，最大限度压低误报\n"
+        "• 深度探索模式：适度放宽核心同音字候选供人工逐条甄别"));
 
     cg->addWidget(new QLabel(QString::fromUtf8("编译引擎")), 0, 0);
     cg->addWidget(runtimeStatusLabel_, 0, 1, 1, 3);
@@ -159,18 +158,20 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     pl->addWidget(verifyBtn_);
     cg->addWidget(new QLabel(QString::fromUtf8("推理参数")), 5, 0);
     cg->addWidget(paramRow, 5, 1, 1, 3);
-    cg->addWidget(confusionChk_, 6, 1, 1, 3);
+    cg->addWidget(new QLabel(QString::fromUtf8("严谨度档位")), 6, 0);
+    cg->addWidget(accuracyProfileCombo_, 6, 1, 1, 3);
+    cg->addWidget(confusionChk_, 7, 1, 1, 3);
     suspectOnlyChk_ = new QCheckBox("仅复核规则疑点及相邻段落（更快，可能漏检）");
-    cg->addWidget(suspectOnlyChk_, 7, 1, 1, 3);
-    contextReviewChk_ = new QCheckBox("启用用词与句式的上下文复核（配套语言模型）");
+    cg->addWidget(suspectOnlyChk_, 8, 1, 1, 3);
+    contextReviewChk_ = new QCheckBox("启用双阶段上下文语言模型双向复核（同时增强字词防误报与用词句式评分）");
     contextReviewChk_->setChecked(true);
-    cg->addWidget(contextReviewChk_, 8, 1, 1, 3);
+    cg->addWidget(contextReviewChk_, 9, 1, 1, 3);
     contextDirEdit_ = new QLineEdit;
-    contextDirEdit_->setPlaceholderText("自动使用配套上下文模型；也可指定其他语言模型包");
+    contextDirEdit_->setPlaceholderText("自动使用配套上下文模型（albert-tiny-context-int8）；也可指定其他语言模型包");
     auto* contextBrowse = new QPushButton("浏览目录…");
-    cg->addWidget(new QLabel("上下文模型"), 9, 0);
-    cg->addWidget(contextDirEdit_, 9, 1, 1, 2);
-    cg->addWidget(contextBrowse, 9, 3);
+    cg->addWidget(new QLabel("上下文模型"), 10, 0);
+    cg->addWidget(contextDirEdit_, 10, 1, 1, 2);
+    cg->addWidget(contextBrowse, 10, 3);
     connect(contextBrowse, &QPushButton::clicked, this, [this]() {
         const auto path = QFileDialog::getExistingDirectory(this, "选择上下文语言模型", contextDirEdit_->text());
         if (!path.isEmpty()) { contextDirEdit_->setText(path); runValidation(); }
@@ -325,6 +326,10 @@ void ModelConfigDialog::loadFromFile() {
     contextDirEdit_->setText(QString::fromStdString(cfg.contextPackDir));
     const int sIdx = strategyCombo_->findData(QString::fromStdString(cfg.inferenceStrategy));
     if (sIdx >= 0) strategyCombo_->setCurrentIndex(sIdx);
+    if (accuracyProfileCombo_) {
+        const int pIdx = accuracyProfileCombo_->findData(QString::fromStdString(cfg.accuracyProfile));
+        if (pIdx >= 0) accuracyProfileCombo_->setCurrentIndex(pIdx);
+    }
 
     for (auto& sw : extWidgets_) {
         for (const auto& s : cfg.extensionSlots) {
@@ -350,6 +355,9 @@ ModelRuntimeConfig ModelConfigDialog::runtimeConfig() const {
     cfg.contextReviewEnabled = contextReviewChk_->isChecked();
     cfg.contextPackDir = contextDirEdit_->text().trimmed().toStdString();
     cfg.inferenceStrategy = strategyCombo_->currentData().toString().toStdString();
+    if (accuracyProfileCombo_) {
+        cfg.accuracyProfile = accuracyProfileCombo_->currentData().toString().toStdString();
+    }
     cfg.extensionSlots.clear();
     for (const auto& sw : extWidgets_) {
         cfg.extensionSlots.push_back({

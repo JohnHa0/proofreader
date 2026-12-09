@@ -96,6 +96,7 @@ private slots:
     void onToggleAppliedMarks();
     void onToggleInlineDiff();
     void onToggleBlockTags();
+    void onTogglePaperTone(bool warm);
     void onZoomComboChanged(int index);
     void onPrevPage();
     void onNextPage();
@@ -148,6 +149,7 @@ private:
     void recordDecision(const Issue& iss, ReviewDecision::Action action, bool save = true);
     void advanceIfEnabled();
     void updateNoticeSummary();
+    void syncMetricPills();
     void updateSessionBanner();
     bool saveSession() const;
     void persistSession();
@@ -179,6 +181,7 @@ private:
     QAction* actViewRevised_ = nullptr;
     QAction* actViewMarks_ = nullptr;
     QAction* actViewInlineDiff_ = nullptr;
+    QAction* actViewWarmPaper_ = nullptr;
     QAction* actViewTags_ = nullptr;
     QComboBox* docTypeCombo_ = nullptr;
 
@@ -189,6 +192,7 @@ private:
     QCheckBox* showAppliedMarksChk_ = nullptr;
     QCheckBox* inlineDiffChk_ = nullptr;
     QCheckBox* showBlockTagsChk_ = nullptr;
+    QPushButton* paperToneBtn_ = nullptr;
     QComboBox* zoomCombo_ = nullptr;
     QPushButton* prevPageBtn_ = nullptr;
     QPushButton* nextPageBtn_ = nullptr;
@@ -203,6 +207,12 @@ private:
     int pendingSessionCount_ = 0;
 
     QTreeWidget* issueTree_ = nullptr;
+    QPushButton* pillAll_ = nullptr;
+    QPushButton* pillErr_ = nullptr;
+    QPushButton* pillWarn_ = nullptr;
+    QPushButton* pillSug_ = nullptr;
+    QPushButton* pillPending_ = nullptr;
+    QWidget* noticeBox_ = nullptr;
     QComboBox* sevFilter_ = nullptr;
     QComboBox* catFilter_ = nullptr;
     QComboBox* stateFilter_ = nullptr;
@@ -219,6 +229,8 @@ private:
     QPushButton* resetAllBtn_ = nullptr;
     QPushButton* nextPendingBtn_ = nullptr;
 
+    QWidget* inspectorDock_ = nullptr;
+    QLabel* cardSevBadge_ = nullptr;
     QLineEdit* originalEdit_ = nullptr;
     QLineEdit* suggestionEdit_ = nullptr;
     QLabel* explainLabel_ = nullptr;

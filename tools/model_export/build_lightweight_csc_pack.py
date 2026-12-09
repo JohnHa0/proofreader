@@ -34,15 +34,15 @@ def load_pairs(path):
         raise ValueError("No training/evaluation pairs")
     return list(dict.fromkeys(pairs))
 
-def write_training_confusions(output, pairs):
-    """Directed candidates seen at least three times in training, never held-out data."""
+def write_training_confusions(output, pairs, min_count=3):
+    """Directed candidates seen at least min_count times in training, never held-out data."""
     counts = Counter((a, b) for source, target in pairs for a, b in zip(source, target) if a != b)
     candidates = defaultdict(list)
     for (source, target), count in sorted(counts.items()):
-        if count >= 3:
+        if count >= min_count:
             candidates[source].append(target)
     path = Path(output) / "confusion_set.txt"
-    path.write_text("# Directed confusions observed >=3 times in the training split only\n" +
+    path.write_text(f"# Directed confusions observed >={min_count} times in the training split only\n" +
         "".join(f"{source} {''.join(targets)}\n" for source, targets in sorted(candidates.items())), encoding="utf-8")
     return sha256_file(path)
 
@@ -92,6 +92,10 @@ def train(model, tokenizer, pairs, args):
     model.to(args.device).train()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
     rng = random.Random(args.seed)
+    clean_pool = []
+    if getattr(args, "clean_extra_file", None):
+        raw_clean = Path(args.clean_extra_file).read_text(encoding="utf-8-sig")
+        clean_pool = [line.strip() for line in raw_clean.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     indices = list(range(len(pairs)))
     rng.shuffle(indices)
     cursor = 0
@@ -102,6 +106,9 @@ def train(model, tokenizer, pairs, args):
         batch = [pairs[i] for i in indices[cursor:cursor + args.batch_size]]
         cursor += args.batch_size
         batch += [(t, t) for _, t in batch[:max(1, len(batch) // 4)]]
+        if clean_pool:
+            extra_n = max(2, len(batch) // 5)
+            batch += [(s, s) for s in (clean_pool[(step * extra_n + k) % len(clean_pool)] for k in range(extra_n))]
         source = tokenizer([s for s, _ in batch], padding=True, truncation=True, max_length=args.max_length, return_tensors="pt").to(args.device)
         target = tokenizer([t for _, t in batch], padding=True, truncation=True, max_length=args.max_length, return_tensors="pt").to(args.device)
         if source.input_ids.shape != target.input_ids.shape:
@@ -163,7 +170,10 @@ def build(args):
         teacher_revision = train(model, tokenizer, pairs, args)
     strategy = "direct_csc" if args.finetune_steps or args.csc_checkpoint or args.preset == "macbert4csc" else "mlm_mask_verify"
     output.mkdir(parents=True, exist_ok=True)
-    confusion_sha = write_training_confusions(output, pairs) if args.finetune_steps else None
+    confusion_sha = write_training_confusions(output, pairs, args.min_confusion_count) if args.finetune_steps else None
+    if not confusion_sha and (directory / "confusion_set.txt").exists():
+        (output / "confusion_set.txt").write_bytes((directory / "confusion_set.txt").read_bytes())
+        confusion_sha = sha256_file(output / "confusion_set.txt")
     model.cpu().eval()
     if args.save_checkpoint:
         model.save_pretrained(args.save_checkpoint, safe_serialization=True)
@@ -182,7 +192,22 @@ def build(args):
         dynamic_axes={name: {0: "batch", 1: "sequence"} for name in names + ["logits"]},
         opset_version=14, do_constant_folding=True, dynamo=False)
     onnx.checker.check_model(str(fp32))
-    quantize_dynamic(str(fp32), str(output / "model.onnx"), weight_type=QuantType.QUInt8)
+    excluded_nodes = []
+    if args.keep_lm_head_fp32:
+        fp32_proto = onnx.load(str(fp32), load_external_data=False)
+        vocab_dim = len(tokenizer)
+        vocab_inits = {init.name for init in fp32_proto.graph.initializer if vocab_dim in list(init.dims)}
+        for node in fp32_proto.graph.node:
+            if node.op_type in ("MatMul", "Gemm") and any(inp in vocab_inits for inp in node.input):
+                excluded_nodes.append(node.name)
+    q_weight = QuantType.QInt8 if args.per_channel else QuantType.QUInt8
+    quantize_dynamic(
+        str(fp32),
+        str(output / "model.onnx"),
+        weight_type=q_weight,
+        per_channel=args.per_channel,
+        nodes_to_exclude=excluded_nodes,
+    )
     onnx.checker.check_model(str(output / "model.onnx"))
     options = ort.SessionOptions()
     options.intra_op_num_threads = args.threads
@@ -214,7 +239,8 @@ def build(args):
         training_recipe="weighted-csc-ce+gold-agreeing-teacher-kl-v2",
         confusion_sha256=confusion_sha, builder_sha256=builder_sha256,
         transformers=transformers.__version__,
-        quantization="ORT dynamic QUInt8", torch=torch.__version__, onnx=onnx.__version__, ort=ort.__version__,
+        quantization=("ORT dynamic per-channel QInt8" if args.per_channel else "ORT dynamic QUInt8")
+                     + (" + FP32 LM head" if excluded_nodes else ""), torch=torch.__version__, onnx=onnx.__version__, ort=ort.__version__,
         export_argmax_agreement=float(np.mean(agreements)), export_sample_count=len(agreements),
         model_bytes=(output / "model.onnx").stat().st_size,
         base_training=base_training,
@@ -239,8 +265,9 @@ def build(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--preset", choices=PRESETS, default="rbt3")
-    for name in ["checkpoint", "outdir", "endpoint", "train-file", "validation-file", "teacher", "save-checkpoint"]:
+    for name in ["checkpoint", "outdir", "endpoint", "train-file", "validation-file", "teacher", "save-checkpoint", "clean-extra-file"]:
         p.add_argument("--" + name)
+    p.add_argument("--min-confusion-count", type=int, default=3)
     p.add_argument("--revision", default="main")
     p.add_argument("--context-pack", default="albert-tiny-context-int8", help="Sibling general MLM pack used to rank expression candidates")
     p.add_argument("--teacher-revision", default="main")
@@ -253,7 +280,7 @@ def main():
     p.add_argument("--distill-weight", type=float, default=0.3)
     p.add_argument("--device", default="cpu")
     p.add_argument("--seed", type=int, default=42)
-    for flag in ["local-files-only", "csc-checkpoint", "keep-fp32", "overwrite"]:
+    for flag in ["local-files-only", "csc-checkpoint", "keep-fp32", "overwrite", "per-channel", "keep-lm-head-fp32"]:
         p.add_argument("--" + flag, action="store_true")
     a = p.parse_args()
     if a.finetune_steps < 0 or a.batch_size < 1 or a.threads < 1 or not 8 <= a.max_length <= 512:

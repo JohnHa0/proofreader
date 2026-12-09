@@ -76,7 +76,7 @@ flowchart TB
 - 19 类规则与词典引擎：[ruleEngine.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/ruleEngine.cpp)、[r13ChineseTypo.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/r13ChineseTypo.cpp)、[r14OfficialCompactRules.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/r14OfficialCompactRules.cpp)、[r19Expression.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/r19Expression.cpp)、[termDictionary.cpp](file:///home/junyao/文档/Code/proofreader/src/rules/termDictionary.cpp)
 - ONNX 推理、分词解码与扩展配置：[onnxBackend.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/onnxBackend.cpp)、[wordpieceTokenizer.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/wordpieceTokenizer.cpp)、[cscDecoder.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/cscDecoder.cpp)、[reviewPolicy.h](file:///home/junyao/文档/Code/proofreader/src/inference/reviewPolicy.h)、[modelConfig.cpp](file:///home/junyao/文档/Code/proofreader/src/inference/modelConfig.cpp)、[extensionBackends.h](file:///home/junyao/文档/Code/proofreader/src/inference/extensionBackends.h)
 - 异步服务与安全导出：[reviewService.cpp](file:///home/junyao/文档/Code/proofreader/src/service/reviewService.cpp)、[reviewExportJob.cpp](file:///home/junyao/文档/Code/proofreader/src/service/reviewExportJob.cpp)、[docxCopyWriter.cpp](file:///home/junyao/文档/Code/proofreader/src/export/docxCopyWriter.cpp)、[reportHtml.cpp](file:///home/junyao/文档/Code/proofreader/src/export/reportHtml.cpp)、[reportJson.cpp](file:///home/junyao/文档/Code/proofreader/src/export/reportJson.cpp)
-- 桌面工作台与命令行：[mainWindow.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/mainWindow.cpp)、[wordPreviewEdit.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/wordPreviewEdit.cpp)、[batchAcceptDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchAcceptDialog.cpp)、[modelConfigDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/modelConfigDialog.cpp)、[ruleSettingsDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/ruleSettingsDialog.cpp)、[termDictDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/termDictDialog.cpp)、[batchReviewDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchReviewDialog.cpp)、[main.cpp](file:///home/junyao/文档/Code/proofreader/src/cli/main.cpp)
+- 桌面工作台与命令行：[mainWindow.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/mainWindow.cpp)、[uiTheme.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/uiTheme.cpp)、[wordPreviewEdit.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/wordPreviewEdit.cpp)、[batchAcceptDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchAcceptDialog.cpp)、[modelConfigDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/modelConfigDialog.cpp)、[ruleSettingsDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/ruleSettingsDialog.cpp)、[termDictDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/termDictDialog.cpp)、[batchReviewDialog.cpp](file:///home/junyao/文档/Code/proofreader/src/gui/batchReviewDialog.cpp)、[main.cpp](file:///home/junyao/文档/Code/proofreader/src/cli/main.cpp)
 - 离线训练、蒸馏导出与 C++ 评测工具：[prepare_public_csc.py](file:///home/junyao/文档/Code/proofreader/tools/model_export/prepare_public_csc.py)、[build_lightweight_csc_pack.py](file:///home/junyao/文档/Code/proofreader/tools/model_export/build_lightweight_csc_pack.py)、[evaluate_model.cpp](file:///home/junyao/文档/Code/proofreader/tools/model_export/evaluate_model.cpp)
 
 ---
@@ -111,16 +111,16 @@ flowchart TB
 
 ## 5. 轻量级离线模型与可扩展插件架构
 
-### 5.1 已实装 ONNX INT8 主引擎与配套上下文模型
-系统通过原生 C++ `Ort::Session`（CPU 顺序执行、关闭空闲自旋）集成三款离线模型包：
-1. **`albert-tiny-csc-int8`（11.17 MiB，默认首选纠错包）**：基于 `voidful/albert_chinese_tiny` 经公开语料与 `shibing624/macbert4csc-base-chinese` 教师一致性蒸馏 + 400 步书写错误适配后动态 `QUInt8` 量化导出，体积小、查准率较高。
-2. **`rbt3-csc-int8`（52.49 MiB，高召回备选纠错包）**：基于 `hfl/rbt3`（3 层中文 RoBERTa）经同等两阶段蒸馏适配与 `QUInt8` 导出，字符纠错召回率更高。
-3. **`albert-tiny-context-int8`（11.17 MiB，配套表达上下文语言模型）**：独立加载并保留会话，通过 `replacementLogRatio()` 为 R19 表达模板检出的等长替换、变长修改与字符删除计算上下文对数似然比，为审稿人提供语境倾向参考而不强行否决规则发现。
+### 5.1 已实装 ONNX INT8 主引擎与双阶段上下文级联复核
+系统通过原生 C++ `Ort::Session`（CPU 顺序执行、关闭空闲自旋）集成三款离线模型包，并构建了**第一阶段 Direct-CSC 检错 + 第二阶段 Context-MLM 双向掩码似然复核**的双阶段协同流水线：
+1. **`albert-tiny-csc-int8`（11.17 MiB，默认超轻量首选包）**：基于 `voidful/albert_chinese_tiny` 经公开语料与 `shibing624/macbert4csc-base-chinese` 教师一致性蒸馏 + 400 步书写错误适配量化导出；配合双阶段上下文复核后查准率达 `87.1%～88.6%`。
+2. **`rbt3-csc-int8`（52.69 MiB，高精度高召回备选包）**：基于 `hfl/rbt3`（3 层中文 RoBERTa）经两阶段蒸馏适配、**逐通道 `QInt8` 保真动态量化**（FP32/INT8 argmax 一致率 `96.74%`）与 **120 步干净公文负样本校准**导出，查准率跃升至 `86.2%～88.5%`，召回率达 `46.2%～47.0%`。
+3. **`albert-tiny-context-int8`（11.17 MiB，双用途配套上下文语言模型）**：独立加载并共享保留会话，一方面在第二阶段对 CSC 候选计算掩码对数似然增益（`verifyCscCandidatesWithContext`，精准否决不通顺误报、确认双字连词与高频同音纠错），另一方面通过 `replacementLogRatio()` 为 R19 表达模板检出的等长替换、变长修改与字符删除提供语境倾向评分。
 
 ### 5.2 多重防误报与工程加速机制
-- **音形混淆集双重解码门限**：结合内置 ~110 组公文音形混淆簇与训练集高频有向 `confusion_set.txt`，同时约束候选字预测概率 `P(cand) ≥ 0.85`、原字保持概率上限与候选/原字概率倍率。
+- **分级 3500 常用字音形混淆矩阵与双字联动解码**：区分 `Core`（标准普通话同音字簇、高频平翘舌/前后鼻音近音对、核心公文形近对）与 `Extended`（外部训练统计对），支持相邻两字连词（如“报欠→抱歉”）联合解码与“的/地/得”虚词高门槛守卫，并提供**均衡协同 / 公文高准守门 / 深度探索**三档严谨度策略。
 - **专名词典与白名单强保护**：`modelProtectionDictionary()` 自动提取专名词典中的规范名、现用简称、保护词及用户白名单，精准屏蔽重叠的模型误改建议，同时保留历史旧称由 R09 正常提示。
-- **保留会话与指纹缓存**：`ModelSession` 与 `BlockCheckCache` 依据主模型及配套上下文模型目录文件签名（`modelResourceFingerprint`）跨轮次、跨批量文档复用推理会话与未改动段落结果。
+- **保留会话与指纹缓存**：`ModelSession` 与 `BlockCheckCache` 依据主模型、配套上下文模型目录签名及精度档位（`modelResourceFingerprint`）跨轮次、跨批量文档复用推理会话与未改动段落结果。
 
 ### 5.3 三类预留扩展槽位契约与配置管理
 围绕 `ICscBackend` 工厂（`makeConfiguredModelBackend`）与 `proofreader-model-config-v2` 规范，系统已为后续演进预留三类标准化扩展槽位，并在 GUI 模型配置中心（Tab 2）与 CLI `doctor` 中提供路径登记、参数编辑与 `manifest.json` + SHA-256 离线完整性预检（`inspectExtensionSlotPack`）：
@@ -132,10 +132,10 @@ flowchart TB
 
 ## 6. 商业化交互工作流与 CLI 工具链
 
-### 6.1 Qt 桌面五区审阅工作台（`proofreader-gui`）
-- **轻量级类 Word 多页 A4 纸张视图（`WordPreviewEdit`）**：纯 Qt5 实现（零外部重型渲染组件），完整解析还原 `word/styles.xml` 样式继承、中文字体、红头标题色与版头红线、首行缩进、段距行距、`QTextTable` 原生表格网格（含 `gridSpan` 横向合并单元格）以及四类 DOCX 原生分页信号（`w:br type="page"` / `w:pageBreakBefore` / `w:lastRenderedPageBreak` / 非连续 `w:sectPr`）与 A4 版高自适应分页；独立绘制浅灰办公桌面、多张白纸卡片、页间灰缝阴影、每页页眉页脚与 GB/T 9704 公文页码（`— 1 —`），支持 `85%～150%` 缩放（含 `Ctrl+滚轮`）与实时 `第 X / N 页` 滚动定位。
-- **双模式修订留痕与三态视图自由切换**：同时支持**审阅视图（模式 A 柔和绿底留痕 + 模式 B 行内 `原词̶ → 新词` 对照一键切换）**、**定稿净览（无标记所见即导出效果）**与**原稿视图（100% 未修改原文）**，且多页与表格单元格内所有高亮均支持鼠标点击精确反向定位右侧卡片。
-- **人在环路（Human-in-the-Loop）分级审阅闭环**：校审结束正文 **100% 保持原稿零静默自动改写**；若检测到历史审阅会话，以顶部提示条显式询问 `[恢复进度]` 或 `[全新审阅]`；提供“批量采纳建议…”分级确认弹窗（`BatchAcceptDialog`），默认仅勾选高确定性规则项，将实验性轻量模型候选与语境表达建议留给审稿人结合上下文勾选确认，并支持单条/分组/全局随时撤销。
+### 6.1 “小而精美”精品五区审阅工作台（`proofreader-gui`）
+- **纯代码高清矢量微设计系统（`UiTheme`）**：零外部图片资源依赖，采用 `QPainter` 实时渲染 `@1x/@2x` HiDPI 矢量图标、主次胶囊按钮层级、8px 极细圆角滚动条与全对话框统一现代样式；欢迎态与纯阅读态自动收起底部三段紧凑式检视坞（`inspectorDock_`），闲时自动隐藏状态栏进度条，将视觉焦点完全让位于公文纸面。
+- **轻量级类 Word 多页 A4 纸张视图与温润宣纸护眼模式（`WordPreviewEdit`）**：纯 Qt5 实现，完整解析还原 `word/styles.xml` 样式继承、中文字体、红头标题色与版头红线、首行缩进、段距行距、`QTextTable` 原生表格网格以及四类 DOCX 原生分页信号与 A4 版高自适应分页；独立绘制浅灰办公桌面、多张纸面投影、每页页眉页脚与 GB/T 9704 公文页码（`— 1 —`），支持一键切换**纯白公文纸（`#FFFFFF`）**与**温润宣纸护眼色（`#FCFBF7`）**、`85%～150%` 缩放与实时页码翻页。
+- **交互式指标筛选胶囊、双模式留痕与人在环路分级闭环**：右侧顶部提供可一键点击过滤的交互式统计胶囊（`全部 / 错误 / 警告 / 建议 / 待审`）；支持**审阅留痕（柔和绿底 + 行内 `原词̶ → 新词` 对照一键切换） / 定稿净览 / 原稿视图**三态自由切换；校审完成 **100% 保持原稿零静默自动改写**，配合历史会话显式恢复横幅与 `BatchAcceptDialog` 分级批量采纳预览弹窗，实现严谨可控的人在环路核稿体验。
 - **会话安全持久化**：按文档保存 `proofreader-session-v2`，同时校验源文件 SHA-256、规则包版本、模型 ID/版本与单条问题原文一致性。
 - **配套管理中心**：专名词典可视化管理、规则启停/严重度调整与规则包导入、模型与扩展引擎异步校验配置中心、支持可选轻量模型会话复用的目录级批量校审队列。
 
@@ -156,10 +156,10 @@ flowchart TB
 - **C++ 单元与离屏 GUI 集成测试（10 套）**：`unit.basic`、`unit.document`（含截断归档与 `zip_slip` 安全穿越防护）、`unit.rules`（覆盖 R01–R19 正例与困难负例）、`unit.consistency`、`integration.cli`、`unit.service`（万字文档异步与即时取消）、`unit.export`（报告转义防注入、宏文档拒写、副本字节一致性）、`unit.model`（二进制哈希、张量契约、实模推理、扩展槽位预检与配置往返）、`integration.gui`（离屏全流程自动更正、分组、批量队列与模型配置）、`unit.inference`（分句滑窗与缓存键）。
 - **Python 质量与工具契约测试（3 套）**：`model.tools`（训练数据无泄漏隔离与等长对齐校验）、`quality.contract`（评测器防漏检/误报自检）、`quality.seed`（55 条覆盖 19 类规则的合成回归门禁，`TP=29, FP=0, FN=0`）。
 
-### 7.2 轻量模型真实 C++ 评测与性能指标
-基于与训练集/验证集完全无重叠的 400 句冻结公共 CSC 测试子集（266 处预期修改，门限 `0.85` + 混淆集开启）：
-- **`albert-tiny-csc-int8`（11.17 MiB）**：精确率 **85.0%**（91/107），召回率 **34.2%**（91/266），干净句误报 `8/200`；单句 `p50 = 8.72 ms`，3000 字保留会话热推理中位 **0.73 s**，峰值 RSS **~85.1 MiB**。
-- **`rbt3-csc-int8`（52.49 MiB）**：精确率 **79.4%**（112/141），召回率 **42.1%**（112/266），干净句误报 `13/200`；单句 `p50 = 14.29 ms`，3000 字保留会话热推理中位 **1.35 s**，峰值 RSS **~121.0 MiB**。
+### 7.2 轻量模型真实 C++ 双阶段级联评测与性能指标
+基于与训练集/验证集完全无重叠的 400 句冻结公共 CSC 测试子集（266 处预期修改，门限 `0.85` + 分级混淆集 + `albert-tiny-context-int8` 双阶段复核）：
+- **`albert-tiny-csc-int8`（11.17 MiB）**：均衡协同档精确率 **87.1%**（108/124）、召回率 **40.6%**（108/266）、$F_1 = 55.4\%$（较单阶段基线召回相对提升 **+18.7%**）；公文高准守门档精确率 **88.6%**（101/114）、干净句误报仅 `7/200`；单句 `p50 = 10.0 ms`。
+- **`rbt3-csc-int8`（52.69 MiB，v0.8.1 逐通道 `QInt8` + 干净公文校准）**：均衡协同档精确率 **86.2%**（125/145）、召回率 **47.0%**（125/266）、$F_1 = 60.8\%$；公文高准守门档精确率 **88.5%**（123/139，较初版 `79.4%` 跃升 **+9.1 个百分点**）、召回率 **46.2%**、干净句误报由 `13/200` 降至 **`8/200`**（下降 **38.5%**）；单句 `p50 = 9.1 ms`（较初版 `14.3 ms` 提速 **36%**）。
 - **完整 CLI 联合流水线（冷启动 + 19 类规则 + 模型 + JSON 报告）**：普通 3000 字公文约 **0.92 s**（RSS ~76 MiB）；高密度触发 180 次上下文表达评分的压力样本（3000 字）约 **3.23 s**（RSS ~114 MiB）。
 
 ---

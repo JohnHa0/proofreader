@@ -26,13 +26,16 @@ std::string resolveContextModelPack(const ModelRuntimeConfig& config) {
     if (!file.open(QIODevice::ReadOnly) || !loadModelManifest(file.readAll().toStdString(), manifest, error) || manifest.contextPack.empty()) return {};
     QDir directory(QString::fromStdString(config.modelPackDir));
     directory.cdUp();
-    return directory.filePath(QString::fromStdString(manifest.contextPack)).toStdString();
+    const QString candidate = directory.filePath(QString::fromStdString(manifest.contextPack));
+    if (!QFileInfo::exists(QDir(candidate).filePath("manifest.json"))) return {};
+    return candidate.toStdString();
 }
 
 std::string modelResourceFingerprint(const ModelRuntimeConfig& config) {
     const std::string resolvedCtxDir = resolveContextModelPack(config);
     QJsonArray signature{config.enabled, static_cast<int>(config.activeBackend), config.threads, config.minConfidence,
         config.requireConfusionSet, config.suspectOnly, QString::fromStdString(config.inferenceStrategy),
+        QString::fromStdString(config.accuracyProfile),
         config.contextReviewEnabled, QString::fromStdString(config.contextPackDir),
         QString::fromStdString(resolvedCtxDir),
         QString::fromStdString(config.ortLibraryPath), QString::fromStdString(config.modelPackDir)};
@@ -126,6 +129,14 @@ ModelRuntimeConfig ModelRuntimeConfig::loadFromFile(const std::string& jsonPath)
     cfg.inferenceStrategy = o.value(QStringLiteral("inference_strategy"))
                                 .toString(QStringLiteral("auto"))
                                 .toStdString();
+    cfg.accuracyProfile = o.value(QStringLiteral("accuracy_profile"))
+                              .toString(QStringLiteral("balanced"))
+                              .toStdString();
+    if (cfg.accuracyProfile != "precision_guard" &&
+        cfg.accuracyProfile != "balanced" &&
+        cfg.accuracyProfile != "recall_explore") {
+        cfg.accuracyProfile = "balanced";
+    }
 
     if (o.contains(QStringLiteral("extension_slots")) && o.value(QStringLiteral("extension_slots")).isArray()) {
         const QJsonArray arr = o.value(QStringLiteral("extension_slots")).toArray();
@@ -172,6 +183,7 @@ bool ModelRuntimeConfig::saveToFile(const std::string& jsonPath, std::string* er
     o.insert("context_pack_path", QString::fromStdString(contextPackDir));
     o.insert(QStringLiteral("require_confusion_set"), requireConfusionSet);
     o.insert(QStringLiteral("inference_strategy"), QString::fromStdString(inferenceStrategy));
+    o.insert(QStringLiteral("accuracy_profile"), QString::fromStdString(accuracyProfile));
 
     QJsonArray slotsArr;
     for (const auto& s : extensionSlots) {

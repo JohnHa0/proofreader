@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <map>
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <set>
 namespace proofreader::inference {
@@ -115,17 +117,94 @@ inline std::vector<bool> modelBlockSelection(const std::vector<TextBlock>& block
     return selected;
 }
 
+inline std::vector<Issue> verifyCscCandidatesWithContext(
+        const std::vector<Issue>& rawCandidates,
+        const TextBlock& block,
+        ICscBackend* contextBackend,
+        const std::string& accuracyProfile = "balanced") {
+    std::vector<Issue> kept;
+    kept.reserve(rawCandidates.size());
+    const bool hasCtx = (contextBackend && contextBackend->available());
+    const bool strict = (accuracyProfile == "precision_guard");
+    const bool explore = (accuracyProfile == "recall_explore");
+
+    auto parseProbTag = [](const std::string& ev) -> double {
+        const auto p = ev.find("csc_prob=");
+        if (p == std::string::npos) return 0.85;
+        return std::strtod(ev.c_str() + p + 9, nullptr);
+    };
+
+    for (const auto& cand : rawCandidates) {
+        const bool needsConfirm = (cand.evidence.find("needs_mlm_confirm=1") != std::string::npos);
+        const bool isExt = (cand.evidence.find("tier=ext") != std::string::npos);
+        const bool isPair = (cand.evidence.find("local-csc-pair") != std::string::npos);
+        if (!hasCtx) {
+            if (!needsConfirm) kept.push_back(cand);
+            continue;
+        }
+        const auto gainOpt = contextBackend->replacementLogRatio(block, cand);
+        if (!gainOpt.has_value()) {
+            if (!needsConfirm) kept.push_back(cand);
+            continue;
+        }
+        const double gain = *gainOpt;
+        const double cscProb = parseProbTag(cand.evidence);
+
+        if (needsConfirm) {
+            // Extended 边缘混淆对只需 MLM 正向背书（> 0.35~1.2）；低置信救援项需明确正向增益
+            double reqGain = 1.6;
+            if (isExt) {
+                reqGain = strict ? 1.10 : (explore ? 0.15 : 0.45);
+            } else if (isPair) {
+                reqGain = strict ? 1.80 : (explore ? 0.90 : 1.35);
+            } else if (cscProb >= 0.85) {
+                // 已过 0.85 的结构助词（的/地/得），只要无偏语言模型认可新字优于原字即可放行
+                reqGain = strict ? 0.60 : 0.15;
+            } else {
+                reqGain = strict ? 2.60 : (explore ? 1.50 : 2.05);
+            }
+            if (gain < reqGain) continue;
+        } else {
+            // 已过主模型高置信门槛的核心同音候选：仅在无偏语言模型显著倾向保留原字时才否决（避免同句多错点互扰误杀）
+            double vetoFloor = strict ? -0.90 : (explore ? -2.60 : -1.80);
+            if (isExt) {
+                vetoFloor = strict ? 0.35 : (explore ? -0.60 : -0.10);
+            } else if (cscProb >= 0.94) {
+                vetoFloor = strict ? -1.80 : -3.00;
+            }
+            if (gain < vetoFloor) continue;
+        }
+
+        Issue verified = cand;
+        char tagBuf[128];
+        std::snprintf(tagBuf, sizeof(tagBuf), "; context_mlm=%s; mlm_gain=%.2f",
+                      contextBackend->modelId().c_str(), gain);
+        verified.evidence += tagBuf;
+        if (gain >= 1.2) {
+            char expBuf[96];
+            std::snprintf(expBuf, sizeof(expBuf), "；上下文模型双向复核支持（增益 +%.1f）", gain);
+            verified.explanation += expBuf;
+        }
+        kept.push_back(std::move(verified));
+    }
+    return kept;
+}
+
 inline std::vector<Issue> cachedModelSuggestions(ICscBackend& backend, const TextBlock& block,
-        rules::BlockCheckCache* cache, const std::string& resourceKey, int* hits = nullptr) {
+        rules::BlockCheckCache* cache, const std::string& resourceKey, int* hits = nullptr,
+        ICscBackend* contextBackend = nullptr, const std::string& accuracyProfile = "balanced") {
+    const std::string ctxId = (contextBackend && contextBackend->available()) ? contextBackend->modelId() : "";
     const QJsonArray fields{QString::fromStdString(resourceKey), QString::fromStdString(backend.modelId()),
-        QString::fromStdString(backend.modelVersion()), QString::fromStdString(block.id),
+        QString::fromStdString(backend.modelVersion()), QString::fromStdString(ctxId),
+        QString::fromStdString(accuracyProfile), QString::fromStdString(block.id),
         QString::fromStdString(block.role), QString::fromStdString(block.textUtf8), block.readOnly, block.unsupportedForPatch};
     const auto key = QString::fromStdString(exporter::sha256Hex(QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString()));
     if (cache) {
         auto result = cache->get(key);
         if (result) { if (hits) ++*hits; return std::move(*result); }
     }
-    auto result = backend.suggest(block);
+    auto raw = backend.suggest(block);
+    auto result = verifyCscCandidatesWithContext(raw, block, contextBackend, accuracyProfile);
     if (cache && backend.available()) cache->put(key, result);
     return result;
 }

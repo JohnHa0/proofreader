@@ -9,8 +9,10 @@
 #include <string>
 
 #include "inference/cscBackend.h"
+#include "inference/cscDecoder.h"
 #include "inference/modelManifest.h"
 #include "inference/onnxBackend.h"
+#include "inference/reviewPolicy.h"
 #include "proofreader/api/types.h"
 
 using namespace proofreader;
@@ -377,6 +379,82 @@ private slots:
         QCOMPARE(loaded.extensionSlots[1].enabled, true);
         QCOMPARE(loaded.extensionSlots[1].packDir, klmDir.toStdString());
         QCOMPARE(loaded.extensionSlots[1].extraParam, std::string("ppl_margin=3.5"));
+    }
+
+    void gradedConfusionTwoCharCoalescingAndContextCascade() {
+        // 1) 分级音形混淆集：内置同音/高频近音对为 Core，外部统计对为 Extended 且不降级 Core
+        inference::ConfusionSet conf;
+        QCOMPARE(conf.tierOf(U'布', U'部'), inference::ConfusionTier::Core);
+        QCOMPARE(conf.tierOf(U'仗', U'丈'), inference::ConfusionTier::Core);
+        conf.addDirectedPair(U'布', U'部', inference::ConfusionTier::Extended);
+        QCOMPARE(conf.tierOf(U'布', U'部'), inference::ConfusionTier::Core);
+        conf.addDirectedPair(U'甲', U'乙', inference::ConfusionTier::Extended);
+        QCOMPARE(conf.tierOf(U'甲', U'乙'), inference::ConfusionTier::Extended);
+
+        // 2) 双字联动聚合解码：相邻两字连词（如“报歉→抱歉”）被合并为单条 2 字替换建议
+        inference::WordPieceTokenizer tok;
+        QVERIFY(tok.loadVocabText("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\n很\n报\n歉\n抱\n欠\n。\n"));
+        conf.addDirectedPair(U'报', U'抱', inference::ConfusionTier::Core);
+        conf.addDirectedPair(U'欠', U'歉', inference::ConfusionTier::Core);
+
+        const auto enc = tok.encode("很报欠。", 0, 16);
+        const size_t seqLen = enc.inputIds.size();
+        const size_t vocabSize = tok.vocabSize();
+        std::vector<float> logits(seqLen * vocabSize, -8.0f);
+        auto setTop = [&](size_t pos, const std::string& tokStr, float hi, const std::string& origStr, float lo) {
+            logits[pos * vocabSize + static_cast<size_t>(tok.tokenToId(origStr))] = lo;
+            logits[pos * vocabSize + static_cast<size_t>(tok.tokenToId(tokStr))] = hi;
+        };
+        // pos 1 = "很" 保持不变；pos 2 = "报"->抱；pos 3 = "欠"->歉；pos 4 = "。" 保持不变
+        logits[1 * vocabSize + static_cast<size_t>(tok.tokenToId("很"))] = 7.0f;
+        setTop(2, "抱", 4.5f, "报", 1.8f);  // 单字置信 ~0.92，但 origProb ~0.06
+        setTop(3, "歉", 4.6f, "欠", 1.7f);
+        logits[4 * vocabSize + static_cast<size_t>(tok.tokenToId("。"))] = 7.0f;
+
+        inference::CscDecodeConfig dcfg;
+        dcfg.minConfidence = 0.85;
+        dcfg.allowContextRescue = true;
+        const auto decoded = inference::decodeCscWindowLogits(
+            enc, logits.data(), seqLen, vocabSize, tok, conf, dcfg, "b1", "test-csc", "0.8.1");
+        QCOMPARE(decoded.size(), static_cast<size_t>(1));
+        QCOMPARE(decoded[0].original, std::string("报欠"));
+        QCOMPARE(decoded[0].suggestion, std::string("抱歉"));
+        QVERIFY(decoded[0].evidence.find("local-csc-pair") != std::string::npos);
+
+        // 3) 双阶段 Context-MLM 双向复核：拒绝负增益误报，放行正增益救援项
+        class MockContextBackend final : public ICscBackend {
+        public:
+            std::string backendName() const override { return "mock"; }
+            bool available() const override { return true; }
+            std::string unavailableReason() const override { return {}; }
+            std::string modelId() const override { return "mock-context-mlm"; }
+            std::string modelVersion() const override { return "1.0"; }
+            std::vector<Issue> suggest(const TextBlock&) const override { return {}; }
+            std::optional<double> replacementLogRatio(const TextBlock&, const Issue& iss) const override {
+                if (iss.suggestion == "误改") return -2.5;
+                if (iss.suggestion == "部署") return 2.8;
+                return 0.0;
+            }
+        } mockCtx;
+
+        TextBlock blk{"b1", "认真做好工作布署。", "body"};
+        Issue falsePos;
+        falsePos.id = "fp";
+        falsePos.original = "工作";
+        falsePos.suggestion = "误改";
+        falsePos.evidence = "detector=local-csc; tier=core; csc_prob=0.870";
+
+        Issue rescued;
+        rescued.id = "tp";
+        rescued.original = "布署";
+        rescued.suggestion = "部署";
+        rescued.evidence = "detector=local-csc; tier=core; csc_prob=0.720; needs_mlm_confirm=1";
+
+        const auto verified = inference::verifyCscCandidatesWithContext(
+            {falsePos, rescued}, blk, &mockCtx, "balanced");
+        QCOMPARE(verified.size(), static_cast<size_t>(1));
+        QCOMPARE(verified[0].id, std::string("tp"));
+        QVERIFY(verified[0].evidence.find("context_mlm=mock-context-mlm") != std::string::npos);
     }
 };
 

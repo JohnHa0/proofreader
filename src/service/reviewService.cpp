@@ -269,10 +269,8 @@ void ReviewWorker::run() {
             result.modelVersion = backend->modelVersion();
 
             const auto contextPath = resolveContextModelPack(mcfg);
-            const bool hasExpressions = std::any_of(result.issues.begin(), result.issues.end(), [](const auto& issue) {
-                return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
-            });
-            if (hasExpressions && !contextPath.empty()) {
+            ICscBackend* activeContext = nullptr;
+            if (!contextPath.empty()) {
                 auto contextConfig = mcfg;
                 contextConfig.modelPackDir = contextPath;
                 const auto contextKey = modelResourceFingerprint(contextConfig);
@@ -280,12 +278,21 @@ void ReviewWorker::run() {
                     session->contextBackend = makeCscBackend(contextPath, OnnxRuntimeOptions{mcfg.threads});
                     session->contextFingerprint = contextKey;
                 }
-                auto& context = *session->contextBackend;
-                if (context.available()) {
-                    emit progress(71, "用词与句式上下文复核中");
-                    inference::refineExpressionIssues(context, snap.blocks, result.issues, cache_.get(), contextKey, [this]() { return cancelled_(); });
+                if (session->contextBackend->available()) {
+                    activeContext = session->contextBackend.get();
+                } else {
+                    result.warnings.push_back("上下文语言模型不可用，已使用主模型独立解码：" + session->contextBackend->unavailableReason());
                 }
-                if (!context.available()) result.warnings.push_back("上下文表达模型不可用，表达规则仍生效：" + context.unavailableReason());
+            }
+            const bool hasExpressions = std::any_of(result.issues.begin(), result.issues.end(), [](const auto& issue) {
+                return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly;
+            });
+            if (hasExpressions && activeContext) {
+                auto contextConfig = mcfg;
+                contextConfig.modelPackDir = contextPath;
+                const auto contextKey = modelResourceFingerprint(contextConfig);
+                emit progress(71, "用词与句式上下文复核中");
+                inference::refineExpressionIssues(*activeContext, snap.blocks, result.issues, cache_.get(), contextKey, [this]() { return cancelled_(); });
             }
 
             std::unordered_map<std::string, std::vector<Span>> occupiedByBlock;
@@ -325,7 +332,7 @@ void ReviewWorker::run() {
                     emit progress(mpct, "轻量模型校审中");
                 }
                 const auto protectedTerms = protection.match(snap.blocks[bi].textUtf8, false);
-                for (auto iss : inference::cachedModelSuggestions(*backend, snap.blocks[bi], cache_.get(), modelKey, &result.cacheHits)) {
+                for (auto iss : inference::cachedModelSuggestions(*backend, snap.blocks[bi], cache_.get(), modelKey, &result.cacheHits, activeContext, mcfg.accuracyProfile)) {
                     if (inference::overlapsProtectedTerm(iss, protectedTerms)) continue;
                     if (overlapsRule(iss.anchor.blockId, iss.anchor.span)) continue;
                     if (iss.anchor.part.empty()) iss.anchor.part = result.partHint;

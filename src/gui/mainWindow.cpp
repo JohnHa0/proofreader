@@ -10,6 +10,7 @@
 #include "gui/modelConfigDialog.h"
 #include "gui/ruleSettingsDialog.h"
 #include "gui/termDictDialog.h"
+#include "gui/uiTheme.h"
 #include "gui/wordPreviewEdit.h"
 
 #include "common/config.h"
@@ -238,56 +239,22 @@ bool MainWindow::isIssueAutoApplicable(const Issue& iss) const {
 }
 
 void MainWindow::buildUi() {
-    setStyleSheet(QString::fromUtf8(
-        "QMainWindow { background: #F4F6FA; }"
-        "QMenuBar { background: #FFFFFF; border-bottom: 1px solid #E2E8F0; padding: 2px 6px; color: #1E293B; }"
-        "QMenuBar::item { padding: 4px 10px; border-radius: 4px; }"
-        "QMenuBar::item:selected { background: #EEF2FF; color: #1D4ED8; }"
-        "QMenu { background: #FFFFFF; border: 1px solid #CBD5E1; padding: 4px; }"
-        "QMenu::item { padding: 6px 24px 6px 14px; border-radius: 4px; color: #1E293B; }"
-        "QMenu::item:selected { background: #EFF6FF; color: #1D4ED8; }"
-        "QMenu::item:disabled { color: #94A3B8; }"
-        "QToolBar { background: #FFFFFF; border-bottom: 1px solid #DCE3EC; spacing: 6px; padding: 5px 10px; }"
-        "QToolButton { padding: 5px 10px; border-radius: 5px; color: #1E293B; font-weight: 500; }"
-        "QToolButton:hover { background: #EEF2F6; }"
-        "QToolButton:disabled { color: #94A3B8; }"
-        "QGroupBox { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 8px; "
-        "  margin-top: 10px; padding-top: 10px; font-weight: 600; color: #1F2937; }"
-        "QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }"
-        "QTextEdit { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 8px; "
-        "  padding: 14px 18px; selection-background-color: #BFDBFE; color: #1E293B; }"
-        "QTextEdit#wordPreviewEdit { background: transparent; border: 1px solid #CBD5E1; "
-        "  border-radius: 8px; padding: 0px; selection-background-color: #BFDBFE; color: #1E293B; }"
-        "QTreeWidget { background: #FFFFFF; border: 1px solid #DCE3EC; border-radius: 8px; "
-        "  alternate-background-color: #F8FAFC; }"
-        "QTreeWidget::item { padding: 5px 3px; }"
-        "QTreeWidget::item:selected { background: #DBEAFE; color: #1E3A8A; }"
-        "QHeaderView::section { background: #F1F5F9; border: none; border-bottom: 1px solid #DCE3EC; "
-        "  padding: 6px; font-weight: 600; color: #334155; }"
-        "QLineEdit, QComboBox { background: #FFFFFF; border: 1px solid #CFD8E3; border-radius: 5px; "
-        "  padding: 4px 8px; min-height: 22px; }"
-        "QLineEdit:focus, QComboBox:focus { border-color: #2563EB; }"
-        "QPushButton { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 5px; "
-        "  padding: 5px 12px; color: #1E293B; }"
-        "QPushButton:hover { background: #F1F5F9; border-color: #94A3B8; }"
-        "QPushButton:disabled { color: #94A3B8; background: #F8FAFC; border-color: #E2E8F0; }"
-        "QPushButton#primaryBtn { background: #2563EB; color: #FFFFFF; border-color: #1D4ED8; font-weight: 600; }"
-        "QPushButton#primaryBtn:hover { background: #1D4ED8; }"
-        "QPushButton#primaryBtn:disabled { background: #93C5FD; border-color: #93C5FD; color: #FFFFFF; }"
-        "QPushButton#successBtn { background: #059669; color: #FFFFFF; border-color: #047857; font-weight: 600; }"
-        "QPushButton#successBtn:hover { background: #047857; }"
-        "QPushButton#successBtn:disabled { background: #A7F3D0; border-color: #A7F3D0; color: #FFFFFF; }"
-        "QStatusBar { background: #FFFFFF; border-top: 1px solid #DCE3EC; color: #475569; }"
-        "QProgressBar { border: 1px solid #CBD5E1; border-radius: 4px; text-align: center; background: #F1F5F9; height: 14px; }"
-        "QProgressBar::chunk { background: #2563EB; border-radius: 3px; }"));
+    setStyleSheet(UiTheme::mainWindowStyleSheet());
 
-    // ---- (1) 工具栏 ----
+    // ---- (1) 顶部精品工具栏（高清矢量图标 + 主操作胶囊高亮） ----
     QToolBar* bar = addToolBar(QString::fromUtf8("主工具栏"));
     bar->setMovable(false);
-    actOpen_ = bar->addAction(QString::fromUtf8("打开文档…"));
+    bar->setIconSize(QSize(16, 16));
+    bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+    actOpen_ = bar->addAction(UiTheme::icon(UiIcon::OpenDoc, QColor(30, 41, 59)),
+                              QString::fromUtf8("打开文档…"));
     actOpen_->setShortcut(QKeySequence::Open);
     actOpen_->setToolTip(QString::fromUtf8("打开本地 .docx 或 .txt 文档（Ctrl+O，支持直接拖入窗口）"));
-    bar->addWidget(new QLabel(QString::fromUtf8(" 文种：")));
+
+    auto* docTypeLbl = new QLabel(QString::fromUtf8(" 文种"));
+    docTypeLbl->setStyleSheet(QStringLiteral("color: #64748B; font-size: 12px; padding-left: 2px;"));
+    bar->addWidget(docTypeLbl);
     docTypeCombo_ = new QComboBox;
     docTypeCombo_->addItem(QString::fromUtf8("通用 (自动)"), "all");
     docTypeCombo_->addItem(QString::fromUtf8("通知"), "notice");
@@ -297,31 +264,51 @@ void MainWindow::buildUi() {
     docTypeCombo_->setToolTip(QString::fromUtf8("选择公文文种以启用对应格式要素检查（R08）"));
     bar->addWidget(docTypeCombo_);
 
-    actQuick_ = bar->addAction(QString::fromUtf8("开始校审 (F5)"));
+    actQuick_ = bar->addAction(UiTheme::icon(UiIcon::QuickCheck, QColor(255, 255, 255)),
+                               QString::fromUtf8("开始校审 (F5)"));
     actQuick_->setShortcut(QKeySequence(Qt::Key_F5));
     actQuick_->setToolTip(QString::fromUtf8("执行本地 19 类公文规则、错字漏字、文号规范、专名与一致性检查（F5）"));
-    actFull_ = bar->addAction(QString::fromUtf8("深度模型校审"));
+    if (auto* qb = qobject_cast<QToolButton*>(bar->widgetForAction(actQuick_))) {
+        qb->setObjectName(QStringLiteral("toolbarPrimaryBtn"));
+    }
+
+    actFull_ = bar->addAction(UiTheme::icon(UiIcon::DeepModel, QColor(55, 48, 163)),
+                              QString::fromUtf8("深度协同校审"));
     actFull_->setShortcut(QKeySequence(Qt::SHIFT + Qt::Key_F5));
     actFull_->setEnabled(false);
     actFull_->setToolTip(QString::fromUtf8("模型未安装（当前为增强规则模式）"));
-    actCancel_ = bar->addAction(QString::fromUtf8("取消"));
+    if (auto* fb = qobject_cast<QToolButton*>(bar->widgetForAction(actFull_))) {
+        fb->setObjectName(QStringLiteral("toolbarModelBtn"));
+    }
+
+    actCancel_ = bar->addAction(UiTheme::icon(UiIcon::Cancel, QColor(220, 38, 38)),
+                                QString::fromUtf8("取消"));
     actCancel_->setShortcut(QKeySequence(Qt::Key_Escape));
     actCancel_->setEnabled(false);
+    actCancel_->setVisible(false);
+
     bar->addSeparator();
-    actExportReport_ = bar->addAction(QString::fromUtf8("导出审阅报告"));
-    actExportReport_->setShortcut(QKeySequence::Save);
-    actExportReport_->setToolTip(QString::fromUtf8("导出离线 HTML 或 JSON 审阅报告（Ctrl+S）"));
-    actExportCopy_ = bar->addAction(QString::fromUtf8("导出更正后文档"));
+    actExportCopy_ = bar->addAction(UiTheme::icon(UiIcon::ExportDoc, QColor(5, 150, 105)),
+                                    QString::fromUtf8("导出更正文档"));
     actExportCopy_->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_S));
     actExportCopy_->setToolTip(QString::fromUtf8("将已接受的自动更正写入全新干净文档副本，绝不修改原文件（Ctrl+Shift+S）"));
+
+    actExportReport_ = bar->addAction(UiTheme::icon(UiIcon::Report, QColor(51, 65, 85)),
+                                      QString::fromUtf8("导出报告"));
+    actExportReport_->setShortcut(QKeySequence::Save);
+    actExportReport_->setToolTip(QString::fromUtf8("导出离线 HTML 或 JSON 审阅报告（Ctrl+S）"));
+
     bar->addSeparator();
-    actTermDict_ = bar->addAction(QString::fromUtf8("专名词典…"));
+    actTermDict_ = new QAction(QString::fromUtf8("专名词典…"), this);
     actTermDict_->setToolTip(QString::fromUtf8("管理自定义机构名、简称/历史旧称映射及保护词"));
-    actRuleSettings_ = bar->addAction(QString::fromUtf8("规则管理…"));
+    actRuleSettings_ = new QAction(QString::fromUtf8("规则管理…"), this);
     actRuleSettings_->setToolTip(QString::fromUtf8("查看 19 条内置规则、导入规则包、启停规则或调整严重度"));
-    actModelConfig_ = bar->addAction(QString::fromUtf8("模型配置…"));
-    actModelConfig_->setToolTip(QString::fromUtf8("安装、校验离线中文纠错（CSC）模型包以启用深度模型校审"));
-    actBatchReview_ = bar->addAction(QString::fromUtf8("批量校审…"));
+    actModelConfig_ = new QAction(UiTheme::icon(UiIcon::DeepModel, QColor(55, 48, 163)),
+                                  QString::fromUtf8("轻量模型与精度策略…"), this);
+    actModelConfig_->setToolTip(QString::fromUtf8("管理离线中文纠错（CSC + 上下文复核）模型包与精度档位"));
+
+    actBatchReview_ = bar->addAction(UiTheme::icon(UiIcon::Batch, QColor(51, 65, 85)),
+                                     QString::fromUtf8("批量校审…"));
     actBatchReview_->setShortcut(QKeySequence(Qt::CTRL + Qt::Key_B));
     actBatchReview_->setToolTip(QString::fromUtf8("扫描文件夹或多文档进行批量校审并导出汇总报告（Ctrl+B）"));
 
@@ -336,67 +323,72 @@ void MainWindow::buildUi() {
     connect(actModelConfig_, &QAction::triggered, this, &MainWindow::onOpenModelConfig);
     connect(actBatchReview_, &QAction::triggered, this, &MainWindow::onOpenBatchReview);
 
-    for (auto* action : {actTermDict_, actRuleSettings_, actModelConfig_}) bar->removeAction(action);
     auto* settingsButton = new QToolButton;
-    settingsButton->setText("设置与词典");
+    settingsButton->setIcon(UiTheme::icon(UiIcon::Settings, QColor(51, 65, 85)));
+    settingsButton->setText(QString::fromUtf8("设置与模型"));
+    settingsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     settingsButton->setPopupMode(QToolButton::InstantPopup);
     auto* settingsMenu = new QMenu(settingsButton);
-    settingsMenu->addActions({actTermDict_, actRuleSettings_, actModelConfig_});
+    settingsMenu->addActions({actModelConfig_, actRuleSettings_, actTermDict_});
     settingsButton->setMenu(settingsMenu);
     bar->addWidget(settingsButton);
 
-    // ---- 中央：左(定稿预览+操作卡片) / 右(问题清单) ----
+    // ---- 中央：左(类 Word A4 纸张画布 + 自适应检视坞) / 右(指标胶囊 + 精简问题清单) ----
     QSplitter* root = new QSplitter(Qt::Horizontal, this);
     root->setContentsMargins(10, 8, 10, 8);
     root->setHandleWidth(8);
 
-    // (2) 类 Word 多页 A4 仿真预览区与三态工具栏
+    // (2) 极简一行式纸张预览控制栏
     QWidget* previewToolbar = new QWidget;
-    QVBoxLayout* ptOuter = new QVBoxLayout(previewToolbar);
-    ptOuter->setContentsMargins(2, 0, 2, 0);
-    ptOuter->setSpacing(4);
-
-    QHBoxLayout* ptTop = new QHBoxLayout;
-    ptTop->setContentsMargins(0, 0, 0, 0);
+    previewToolbar->setObjectName(QStringLiteral("studioPreviewBar"));
+    QHBoxLayout* ptTop = new QHBoxLayout(previewToolbar);
+    ptTop->setContentsMargins(8, 5, 8, 5);
     ptTop->setSpacing(6);
 
-    ptTop->addWidget(new QLabel(QString::fromUtf8("视图：")));
     viewModeCombo_ = new QComboBox;
     viewModeCombo_->setObjectName(QStringLiteral("previewModeCombo"));
-    viewModeCombo_->addItem(QString::fromUtf8("审阅视图（显示留痕）"), static_cast<int>(PreviewMode::ReviewMarkup));
+    viewModeCombo_->addItem(QString::fromUtf8("审阅留痕视图"), static_cast<int>(PreviewMode::ReviewMarkup));
     viewModeCombo_->addItem(QString::fromUtf8("定稿净览（无标记）"), static_cast<int>(PreviewMode::CleanFinal));
     viewModeCombo_->addItem(QString::fromUtf8("原稿视图（未修改）"), static_cast<int>(PreviewMode::OriginalRaw));
     viewModeCombo_->setToolTip(QString::fromUtf8(
         "切换文档呈现模式：\n"
-        "• 审阅视图：显示待审问题波浪线与已采纳修改留痕（默认推荐）\n"
+        "• 审阅留痕视图：显示待审问题波浪线与已采纳修改留痕（默认推荐）\n"
         "• 定稿净览：隐藏所有标记，所见即导出的干净文档效果\n"
         "• 原稿视图：100% 展示未应用任何修改的原始文稿"));
     ptTop->addWidget(viewModeCombo_);
 
-    inlineDiffChk_ = new QCheckBox(QString::fromUtf8("原词→新词对照"));
+    inlineDiffChk_ = new QCheckBox(QString::fromUtf8("原词对照"));
     inlineDiffChk_->setObjectName(QStringLiteral("inlineDiffChk"));
     inlineDiffChk_->setChecked(false);
+    inlineDiffChk_->setStyleSheet(QStringLiteral("color: #334155; font-size: 12px;"));
     inlineDiffChk_->setToolTip(QString::fromUtf8(
         "开启后，在审阅视图内以“删除线原词 → 绿底新词”并排对照展示已采纳修改；关闭则直接显示更正后文字配柔和绿底留痕"));
     ptTop->addWidget(inlineDiffChk_);
 
-    showAppliedMarksChk_ = new QCheckBox(QString::fromUtf8("标记已更正位置"));
-    showAppliedMarksChk_->setChecked(true);
-    showAppliedMarksChk_->setToolTip(QString::fromUtf8(
-        "在审阅视图中以柔和浅绿底色与下划线标出已采纳更正之处，悬停可核对原词，点击可撤销"));
-    ptTop->addWidget(showAppliedMarksChk_);
+    paperToneBtn_ = new QPushButton(UiTheme::icon(UiIcon::PaperTone, QColor(146, 64, 14), 14),
+                                    QString::fromUtf8("宣纸护眼"));
+    paperToneBtn_->setObjectName(QStringLiteral("pillToggleBtn"));
+    paperToneBtn_->setCheckable(true);
+    paperToneBtn_->setChecked(false);
+    paperToneBtn_->setToolTip(QString::fromUtf8(
+        "一键切换 A4 纸张底色：纯白公文纸（#FFFFFF） / 温润宣纸护眼底色（#FCFBF7）"));
+    ptTop->addWidget(paperToneBtn_);
+
+    previewAppliedBadge_ = new QLabel;
+    previewAppliedBadge_->setVisible(false);
+    ptTop->addWidget(previewAppliedBadge_);
 
     ptTop->addStretch(1);
 
     prevPageBtn_ = new QPushButton(QString::fromUtf8("‹"));
-    prevPageBtn_->setObjectName(QStringLiteral("prevPageBtn"));
+    prevPageBtn_->setObjectName(QStringLiteral("pageNavBtn"));
     prevPageBtn_->setFixedWidth(28);
     prevPageBtn_->setToolTip(QString::fromUtf8("滚动至上一页"));
-    pageInfoLabel_ = new QLabel(QString::fromUtf8("第 1 / 1 页"));
+    pageInfoLabel_ = new QLabel(QString::fromUtf8("1 / 1 页"));
     pageInfoLabel_->setObjectName(QStringLiteral("pageInfoLabel"));
     pageInfoLabel_->setStyleSheet(QStringLiteral("color: #334155; font-size: 12px; font-weight: 500; padding: 0 2px;"));
     nextPageBtn_ = new QPushButton(QString::fromUtf8("›"));
-    nextPageBtn_->setObjectName(QStringLiteral("nextPageBtn"));
+    nextPageBtn_->setObjectName(QStringLiteral("pageNavBtn"));
     nextPageBtn_->setFixedWidth(28);
     nextPageBtn_->setToolTip(QString::fromUtf8("滚动至下一页"));
     ptTop->addWidget(prevPageBtn_);
@@ -411,43 +403,35 @@ void MainWindow::buildUi() {
     zoomCombo_->setCurrentIndex(1);  // 100%
     zoomCombo_->setToolTip(QString::fromUtf8("调整 A4 纸张页面缩放比例（亦支持按住 Ctrl 滚动鼠标滚轮缩放）"));
     ptTop->addWidget(zoomCombo_);
-    ptOuter->addLayout(ptTop);
 
-    QHBoxLayout* ptSub = new QHBoxLayout;
-    ptSub->setContentsMargins(0, 0, 0, 0);
-    ptSub->setSpacing(8);
-
-    previewRevisedChk_ = new QCheckBox(QString::fromUtf8("实时显示修改后结果"));
-    previewRevisedChk_->setChecked(true);
-    previewRevisedChk_->setStyleSheet(QString::fromUtf8("color: #0F766E; font-size: 12px;"));
-    previewRevisedChk_->setToolTip(QString::fromUtf8(
-        "开启后实时呈现已采纳修改；取消勾选可一键对照未修改原稿"));
-    ptSub->addWidget(previewRevisedChk_);
-
-    showBlockTagsChk_ = new QCheckBox(QString::fromUtf8("显示段落标记"));
-    showBlockTagsChk_->setChecked(false);
-    showBlockTagsChk_->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 12px;"));
-    showBlockTagsChk_->setToolTip(QString::fromUtf8("查看底层段落角色与 XML 块 ID"));
-    ptSub->addWidget(showBlockTagsChk_);
-
-    previewAppliedBadge_ = new QLabel;
-    previewAppliedBadge_->setVisible(false);
-    ptSub->addWidget(previewAppliedBadge_);
-    ptSub->addStretch(1);
-
-    openExternalBtn_ = new QPushButton(QString::fromUtf8("用办公软件打开原件"));
+    openExternalBtn_ = new QPushButton(UiTheme::icon(UiIcon::ExternalOpen, QColor(71, 85, 105), 14),
+                                       QString::fromUtf8("原件"));
+    openExternalBtn_->setObjectName(QStringLiteral("subtleBtn"));
     openExternalBtn_->setToolTip(QString::fromUtf8("调用系统默认 WPS / LibreOffice 打开原文档对照版式"));
     openExternalBtn_->setEnabled(false);
-    ptSub->addWidget(openExternalBtn_);
-    ptOuter->addLayout(ptSub);
+    ptTop->addWidget(openExternalBtn_);
 
-    previewToolbar->setToolTip(QString::fromUtf8("点击纸面高亮问题可反向定位右侧卡片；按住 Ctrl + 滚轮可缩放页面"));
+    // 低频辅助复选框收纳至“视图(V)”菜单，保持顶部预览栏干净清爽（保留隐藏实例以同步状态与回归测试）
+    previewRevisedChk_ = new QCheckBox(QString::fromUtf8("实时显示修改后结果"), this);
+    previewRevisedChk_->setChecked(true);
+    previewRevisedChk_->hide();
+
+    showAppliedMarksChk_ = new QCheckBox(QString::fromUtf8("标记已更正位置"), this);
+    showAppliedMarksChk_->setChecked(true);
+    showAppliedMarksChk_->hide();
+
+    showBlockTagsChk_ = new QCheckBox(QString::fromUtf8("显示段落标记"), this);
+    showBlockTagsChk_->setChecked(false);
+    showBlockTagsChk_->hide();
+
+    previewToolbar->setToolTip(QString::fromUtf8("点击纸面高亮问题可反向定位检视坞；按住 Ctrl + 滚轮可缩放页面"));
     connect(viewModeCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::onViewModeComboChanged);
     connect(previewRevisedChk_, &QCheckBox::toggled, this, &MainWindow::onTogglePreviewRevised);
     connect(showAppliedMarksChk_, &QCheckBox::toggled, this, &MainWindow::onToggleAppliedMarks);
     connect(inlineDiffChk_, &QCheckBox::toggled, this, &MainWindow::onToggleInlineDiff);
     connect(showBlockTagsChk_, &QCheckBox::toggled, this, &MainWindow::onToggleBlockTags);
+    connect(paperToneBtn_, &QPushButton::toggled, this, &MainWindow::onTogglePaperTone);
     connect(zoomCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::onZoomComboChanged);
     connect(prevPageBtn_, &QPushButton::clicked, this, &MainWindow::onPrevPage);
@@ -481,50 +465,98 @@ void MainWindow::buildUi() {
         }
     });
 
-    // (4) 问题详情与更正操作卡片
-    QGroupBox* card = new QGroupBox(QString::fromUtf8("问题详情与更正操作"));
-    QGridLayout* cg = new QGridLayout(card);
-    cg->setSpacing(8);
+    // (4) 三段紧凑式自适应问题检视坞（欢迎页与纯阅读态自动收起，把空间让给 A4 纸面）
+    inspectorDock_ = new QWidget;
+    inspectorDock_->setObjectName(QStringLiteral("inspectorDock"));
+    QVBoxLayout* dockLay = new QVBoxLayout(inspectorDock_);
+    dockLay->setContentsMargins(12, 9, 12, 9);
+    dockLay->setSpacing(6);
+
+    // 第 1 行：[级别徽章] [原文] → [可编辑更正建议]  规则来源
+    QHBoxLayout* band1 = new QHBoxLayout;
+    band1->setContentsMargins(0, 0, 0, 0);
+    band1->setSpacing(6);
+
+    cardSevBadge_ = new QLabel(QString::fromUtf8("待选问题"));
+    cardSevBadge_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    cardSevBadge_->setMinimumWidth(88);
+    cardSevBadge_->setAlignment(Qt::AlignCenter);
+    cardSevBadge_->setStyleSheet(QStringLiteral(
+        "background: #F1F5F9; color: #475569; border: 1px solid #CBD5E1; "
+        "border-radius: 10px; padding: 2px 10px; font-size: 11px; font-weight: 600;"));
+    band1->addWidget(cardSevBadge_);
+
     originalEdit_ = new QLineEdit;
     originalEdit_->setAccessibleName("问题原文");
     originalEdit_->setReadOnly(true);
-    originalEdit_->setPlaceholderText(QString::fromUtf8("原文片段（点击文档高亮或右侧列表定位）"));
-    originalEdit_->setStyleSheet(QString::fromUtf8("background: #FEF2F2; color: #991B1B;"));
+    originalEdit_->setPlaceholderText(QString::fromUtf8("问题原文（点击纸面高亮或右侧清单定位）"));
+    originalEdit_->setStyleSheet(QStringLiteral(
+        "background: #FEF2F2; color: #991B1B; border: 1px solid #FECACA; font-weight: 500;"));
+    band1->addWidget(originalEdit_, 2);
+
+    auto* arrowLbl = new QLabel(QString::fromUtf8("→"));
+    arrowLbl->setStyleSheet(QStringLiteral("color: #64748B; font-weight: 700; font-size: 14px;"));
+    band1->addWidget(arrowLbl);
+
     suggestionEdit_ = new QLineEdit;
     suggestionEdit_->setAccessibleName("编辑更正文字");
     suggestionEdit_->setReadOnly(true);
-    suggestionEdit_->setPlaceholderText(QString::fromUtf8("修改建议（自动更正目标文字，可直接编辑后点接受）"));
-    suggestionEdit_->setStyleSheet(QString::fromUtf8("background: #F0FDF4; color: #166534; font-weight: 500;"));
+    suggestionEdit_->setPlaceholderText(QString::fromUtf8("修改建议（可直接微调更正文字后点击接受）"));
+    suggestionEdit_->setStyleSheet(QStringLiteral(
+        "background: #F0FDF4; color: #166534; border: 1px solid #BBF7D0; font-weight: 600;"));
+    band1->addWidget(suggestionEdit_, 3);
+
+    sourceLabel_ = new QLabel;
+    sourceLabel_->setTextFormat(Qt::PlainText);
+    sourceLabel_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    sourceLabel_->setStyleSheet(QStringLiteral("color: #64748B; font-size: 11px; padding-left: 4px;"));
+    band1->addWidget(sourceLabel_);
+    dockLay->addLayout(band1);
+
+    // 第 2 行：规则说明 + 柔和上下文条
     explainLabel_ = new QLabel;
     explainLabel_->setTextFormat(Qt::PlainText);
     explainLabel_->setWordWrap(true);
-    explainLabel_->setStyleSheet("color:#334155;");
-    sourceLabel_ = new QLabel;
-    sourceLabel_->setTextFormat(Qt::PlainText);
-    sourceLabel_->setWordWrap(true);
-    sourceLabel_->setStyleSheet("color:#64748B; font-size:12px;");
+    explainLabel_->setStyleSheet(QStringLiteral("color: #334155; font-size: 12px;"));
+    dockLay->addWidget(explainLabel_);
 
-    acceptBtn_ = new QPushButton(QString::fromUtf8("接受更正 (Alt+A)"));
+    contextLabel_ = new QLabel;
+    contextLabel_->setTextFormat(Qt::PlainText);
+    contextLabel_->setWordWrap(true);
+    contextLabel_->setStyleSheet(QStringLiteral(
+        "color: #475569; font-size: 12px; padding: 4px 8px; "
+        "background: #F8FAFC; border: 1px solid #EAEFF5; border-radius: 5px;"));
+    contextLabel_->setAccessibleName("问题所在上下文");
+    dockLay->addWidget(contextLabel_);
+
+    // 第 3 行：操作按钮栏
+    QHBoxLayout* band3 = new QHBoxLayout;
+    band3->setContentsMargins(0, 2, 0, 0);
+    band3->setSpacing(8);
+
+    acceptBtn_ = new QPushButton(UiTheme::icon(UiIcon::CheckCircle, QColor(255, 255, 255), 14),
+                                 QString::fromUtf8("接受更正 (Alt+A)"));
     acceptBtn_->setObjectName(QStringLiteral("primaryBtn"));
     acceptBtn_->setShortcut(QKeySequence(Qt::ALT + Qt::Key_A));
 
-    cardAcceptAllBtn_ = new QPushButton(QString::fromUtf8("一键全部更正"));
+    cardAcceptAllBtn_ = new QPushButton(QString::fromUtf8("一键全部更正"), inspectorDock_);
     cardAcceptAllBtn_->setObjectName(QStringLiteral("successBtn"));
-    cardAcceptAllBtn_->setToolTip(QString::fromUtf8(
-        "自动更正当前列表全部可替换/可删除问题，正文中直接呈现干净修改后结果（人工核阅提示项保留待核，绝不误写入说明词）"));
+    cardAcceptAllBtn_->hide();
 
     ignoreBtn_ = new QPushButton(QString::fromUtf8("忽略 (Alt+I)"));
     ignoreBtn_->setShortcut(QKeySequence(Qt::ALT + Qt::Key_I));
 
-    resetIssueBtn_ = new QPushButton(QString::fromUtf8("撤销更正 (Alt+Z)"));
+    resetIssueBtn_ = new QPushButton(UiTheme::icon(UiIcon::Undo, QColor(71, 85, 105), 14),
+                                     QString::fromUtf8("撤销 (Alt+Z)"));
     resetIssueBtn_->setShortcut(QKeySequence(Qt::ALT + Qt::Key_Z));
     resetIssueBtn_->setToolTip(QString::fromUtf8("撤销本条更正或忽略操作，恢复原文片段"));
 
-    addDictBtn_ = new QPushButton(QString::fromUtf8("加入白名单"));
+    addDictBtn_ = new QPushButton(QString::fromUtf8("加入英文白名单"));
+    addDictBtn_->setVisible(false);
 
     autoNextChk_ = new QCheckBox(QString::fromUtf8("处理后自动下一条"));
     autoNextChk_->setChecked(true);
-    autoNextChk_->setStyleSheet(QString::fromUtf8("color: #475569; font-size: 12px;"));
+    autoNextChk_->setStyleSheet(QStringLiteral("color: #475569; font-size: 12px;"));
     autoNextChk_->setToolTip(QString::fromUtf8("点击“接受”或“忽略”后自动选中并定位下一条待处理问题"));
 
     acceptBtn_->setEnabled(false);
@@ -533,32 +565,15 @@ void MainWindow::buildUi() {
     resetIssueBtn_->setEnabled(false);
     addDictBtn_->setEnabled(false);
 
-    cg->addWidget(new QLabel(QString::fromUtf8("问题原文")), 0, 0);
-    cg->addWidget(originalEdit_, 0, 1);
-    cg->addWidget(new QLabel(QString::fromUtf8("更正为")), 1, 0);
-    cg->addWidget(suggestionEdit_, 1, 1);
-    cg->addWidget(new QLabel(QString::fromUtf8("规则说明")), 2, 0);
-    cg->addWidget(explainLabel_, 2, 1);
-    cg->addWidget(new QLabel(QString::fromUtf8("规则来源")), 3, 0);
-    cg->addWidget(sourceLabel_, 3, 1);
-    QWidget* btnRow = new QWidget;
-    QGridLayout* bl = new QGridLayout(btnRow);
-    bl->setContentsMargins(0, 2, 0, 0);
-    bl->setSpacing(8);
-    bl->addWidget(acceptBtn_, 0, 0);
-    bl->addWidget(ignoreBtn_, 0, 1);
-    bl->addWidget(resetIssueBtn_, 0, 2);
-    // Bulk actions live beside the list; keep the detail card focused on one issue.
-    cardAcceptAllBtn_->hide();
-    bl->addWidget(addDictBtn_, 1, 0);
-    bl->addWidget(autoNextChk_, 1, 1, 1, 2);
-    contextLabel_ = new QLabel;
-    contextLabel_->setTextFormat(Qt::PlainText);
-    contextLabel_->setWordWrap(true);
-    contextLabel_->setStyleSheet("color:#475569; padding:3px; background:#F8FAFC;");
-    contextLabel_->setAccessibleName("问题所在上下文");
-    cg->addWidget(contextLabel_, 4, 0, 1, 2);
-    cg->addWidget(btnRow, 5, 0, 1, 2);
+    band3->addWidget(acceptBtn_);
+    band3->addWidget(ignoreBtn_);
+    band3->addWidget(resetIssueBtn_);
+    band3->addWidget(addDictBtn_);
+    band3->addStretch(1);
+    band3->addWidget(autoNextChk_);
+    dockLay->addLayout(band3);
+
+    inspectorDock_->setVisible(false);
     connect(acceptBtn_, &QPushButton::clicked, this, &MainWindow::onAccept);
     connect(cardAcceptAllBtn_, &QPushButton::clicked, this, &MainWindow::onAcceptAll);
     connect(ignoreBtn_, &QPushButton::clicked, this, &MainWindow::onIgnore);
@@ -570,41 +585,80 @@ void MainWindow::buildUi() {
     lv->setContentsMargins(0, 0, 0, 0);
     lv->setSpacing(6);
     lv->addWidget(previewToolbar);
-    lv->addWidget(previewEdit_, 3);
-    lv->addWidget(card, 1);
+    lv->addWidget(previewEdit_, 1);
+    lv->addWidget(inspectorDock_, 0);
 
-    // (3) 右侧双轨问题清单与批量操作
+    // (3) 右侧精品审阅清单面板（交互式统计胶囊 + 单行搜索 + 分级批量采纳）
     QWidget* rightCol = new QWidget;
+    rightCol->setObjectName(QStringLiteral("rightPanelCard"));
     QVBoxLayout* rv = new QVBoxLayout(rightCol);
-    rv->setContentsMargins(0, 0, 0, 0);
-    rv->setSpacing(6);
-    QWidget* filterRow = new QWidget;
-    QHBoxLayout* fl = new QHBoxLayout(filterRow);
-    fl->setContentsMargins(0, 0, 0, 0);
-    fl->setSpacing(6);
-    fl->addWidget(new QLabel(QString::fromUtf8("级别")));
-    sevFilter_ = new QComboBox;
+    rv->setContentsMargins(10, 10, 10, 10);
+    rv->setSpacing(7);
+
+    // 保留底层级别与状态下拉框（隐藏并与顶部胶囊双向同步，零破坏既有过滤架构）
+    sevFilter_ = new QComboBox(rightCol);
     sevFilter_->addItem(QString::fromUtf8("全部"), "all");
     sevFilter_->addItem(QString::fromUtf8("错误"), "error");
     sevFilter_->addItem(QString::fromUtf8("警告"), "warning");
     sevFilter_->addItem(QString::fromUtf8("建议"), "suggestion");
-    fl->addWidget(sevFilter_);
-    fl->addWidget(new QLabel(QString::fromUtf8("类别")));
-    catFilter_ = new QComboBox;
-    catFilter_->addItem(QString::fromUtf8("全部"), "all");
-    fl->addWidget(catFilter_);
-    fl->addWidget(new QLabel(QString::fromUtf8("状态")));
-    stateFilter_ = new QComboBox;
+    sevFilter_->hide();
+
+    stateFilter_ = new QComboBox(rightCol);
     stateFilter_->addItem(QString::fromUtf8("全部"), "all");
     stateFilter_->addItem(QString::fromUtf8("待处理"), "pending");
     stateFilter_->addItem(QString::fromUtf8("已接受"), "accepted");
     stateFilter_->addItem(QString::fromUtf8("已忽略"), "ignored");
     stateFilter_->addItem(QString::fromUtf8("已加入词典"), "added_to_dict");
-    fl->addWidget(stateFilter_);
-    fl->addStretch(1);
-    rv->addWidget(filterRow);
+    stateFilter_->hide();
 
+    // 顶部可点击统计筛选胶囊栏
+    QHBoxLayout* pillRow = new QHBoxLayout;
+    pillRow->setContentsMargins(0, 0, 0, 0);
+    pillRow->setSpacing(5);
+    auto makePill = [&](const QString& text, const QString& objName) {
+        auto* btn = new QPushButton(text);
+        btn->setObjectName(objName);
+        btn->setProperty("metricPill", true);
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        return btn;
+    };
+    pillAll_ = makePill(QString::fromUtf8("全部 0"), QStringLiteral("metricPillAll"));
+    pillErr_ = makePill(QString::fromUtf8("错误 0"), QStringLiteral("metricPillErr"));
+    pillWarn_ = makePill(QString::fromUtf8("警告 0"), QStringLiteral("metricPillWarn"));
+    pillSug_ = makePill(QString::fromUtf8("建议 0"), QStringLiteral("metricPillSug"));
+    pillPending_ = makePill(QString::fromUtf8("待审 0"), QStringLiteral("metricPillPending"));
+    pillAll_->setChecked(true);
+    pillRow->addWidget(pillAll_);
+    pillRow->addWidget(pillErr_);
+    pillRow->addWidget(pillWarn_);
+    pillRow->addWidget(pillSug_);
+    pillRow->addWidget(pillPending_);
+    pillRow->addStretch(1);
+    rv->addLayout(pillRow);
+
+    auto applyPillFilter = [this](const QString& sevVal, const QString& stateVal) {
+        QSignalBlocker b1(sevFilter_), b2(stateFilter_);
+        const int sIdx = sevFilter_->findData(sevVal);
+        const int tIdx = stateFilter_->findData(stateVal);
+        if (sIdx >= 0) sevFilter_->setCurrentIndex(sIdx);
+        if (tIdx >= 0) stateFilter_->setCurrentIndex(tIdx);
+        syncMetricPills();
+        applyFilters();
+    };
+    connect(pillAll_, &QPushButton::clicked, this, [applyPillFilter]() { applyPillFilter("all", "all"); });
+    connect(pillErr_, &QPushButton::clicked, this, [applyPillFilter]() { applyPillFilter("error", "all"); });
+    connect(pillWarn_, &QPushButton::clicked, this, [applyPillFilter]() { applyPillFilter("warning", "all"); });
+    connect(pillSug_, &QPushButton::clicked, this, [applyPillFilter]() { applyPillFilter("suggestion", "all"); });
+    connect(pillPending_, &QPushButton::clicked, this, [applyPillFilter]() { applyPillFilter("all", "pending"); });
+
+    // 单行搜索 + 类别下拉 + 重置
+    QHBoxLayout* searchRow = new QHBoxLayout;
+    searchRow->setContentsMargins(0, 0, 0, 0);
+    searchRow->setSpacing(6);
     searchEdit_ = new QLineEdit;
+    searchEdit_->addAction(UiTheme::icon(UiIcon::Search, QColor(100, 116, 139), 14),
+                           QLineEdit::LeadingPosition);
     searchEdit_->setPlaceholderText(QString::fromUtf8("搜索原文、更正词或说明…"));
     searchEdit_->setClearButtonEnabled(true);
     searchEdit_->setObjectName("issueSearch");
@@ -613,25 +667,39 @@ void MainWindow::buildUi() {
     focusSearch->setShortcut(QKeySequence::Find);
     addAction(focusSearch);
     connect(focusSearch, &QAction::triggered, searchEdit_, QOverload<>::of(&QLineEdit::setFocus));
-    auto* searchRow = new QHBoxLayout;
     searchRow->addWidget(searchEdit_, 1);
-    auto* clearFilters = new QPushButton("清除筛选");
+
+    catFilter_ = new QComboBox;
+    catFilter_->addItem(QString::fromUtf8("全部分类"), "all");
+    catFilter_->setMinimumWidth(96);
+    catFilter_->setToolTip(QString::fromUtf8("按校审问题分类过滤"));
+    searchRow->addWidget(catFilter_);
+
+    auto* clearFilters = new QPushButton(QString::fromUtf8("重置"));
     clearFilters->setObjectName("clearFilters");
+    clearFilters->setToolTip(QString::fromUtf8("清除全部搜索词与分类筛选条件"));
     searchRow->addWidget(clearFilters);
     rv->addLayout(searchRow);
-    auto* groupRow = new QHBoxLayout;
+
+    // 同类问题聚合条（未选分组时自动隐藏“接受本组/忽略本组”，消除置灰噪音）
+    QHBoxLayout* groupRow = new QHBoxLayout;
+    groupRow->setContentsMargins(0, 0, 0, 0);
+    groupRow->setSpacing(6);
     groupFilter_ = new QComboBox;
     groupFilter_->setObjectName("issueGroup");
     groupFilter_->setMinimumContentsLength(8);
     groupFilter_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    groupFilter_->addItem("全部建议", "all");
-    groupFilter_->setToolTip("按同一规则、原文和修改建议聚合；逐条定位查看上下文后，可处理本组");
+    groupFilter_->addItem(QString::fromUtf8("按同类问题聚合：全部建议"), "all");
+    groupFilter_->setToolTip(QString::fromUtf8("按同一规则、原文和修改建议聚合；选中具体分组后可一键接受或忽略本组"));
     groupRow->addWidget(groupFilter_, 1);
-    acceptGroupBtn_ = new QPushButton("接受本组");
-    ignoreGroupBtn_ = new QPushButton("忽略本组");
+    acceptGroupBtn_ = new QPushButton(QString::fromUtf8("接受本组"));
+    ignoreGroupBtn_ = new QPushButton(QString::fromUtf8("忽略本组"));
+    acceptGroupBtn_->setVisible(false);
+    ignoreGroupBtn_->setVisible(false);
     groupRow->addWidget(acceptGroupBtn_);
     groupRow->addWidget(ignoreGroupBtn_);
     rv->addLayout(groupRow);
+
     connect(groupFilter_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onFilterChanged);
     connect(acceptGroupBtn_, &QPushButton::clicked, this, [this]() {
         if (groupFilter_->currentIndex() > 0) {
@@ -647,37 +715,42 @@ void MainWindow::buildUi() {
         stateFilter_->setCurrentIndex(0);
         searchEdit_->clear();
         groupFilter_->setCurrentIndex(0);
+        syncMetricPills();
         applyFilters();
     });
 
-    QWidget* batchRow = new QWidget;
-    QGridLayout* batchLay = new QGridLayout(batchRow);
+    // 单行四键分级批量操作栏
+    QHBoxLayout* batchLay = new QHBoxLayout;
     batchLay->setContentsMargins(0, 0, 0, 0);
     batchLay->setSpacing(6);
-    acceptAllBtn_ = new QPushButton(QString::fromUtf8("批量采纳建议…"));
+    acceptAllBtn_ = new QPushButton(UiTheme::icon(UiIcon::CheckCircle, QColor(255, 255, 255), 14),
+                                    QString::fromUtf8("批量采纳…"));
     acceptAllBtn_->setObjectName(QStringLiteral("successBtn"));
     acceptAllBtn_->setToolTip(QString::fromUtf8(
         "打开人在环路分级预览清单（Ctrl+Shift+A）：默认仅勾选高确定性规则，模型与表达建议可逐项核对勾选后再应用"));
     acceptAllBtn_->setEnabled(false);
 
-    acceptAllSafeBtn_ = new QPushButton(QString::fromUtf8("采纳高置信项"));
+    acceptAllSafeBtn_ = new QPushButton(QString::fromUtf8("高置信采纳"));
     acceptAllSafeBtn_->setToolTip(QString::fromUtf8(
         "仅批量采纳高确定性规则（重复标点字词、发文字号、多余空格、计量单位、专名映射与高频确定错字），不动模型猜测项"));
     acceptAllSafeBtn_->setEnabled(false);
 
-    resetAllBtn_ = new QPushButton(QString::fromUtf8("全部撤销"));
+    nextPendingBtn_ = new QPushButton(UiTheme::icon(UiIcon::NextArrow, QColor(51, 65, 85), 13),
+                                      QString::fromUtf8("下一待办"));
+    nextPendingBtn_->setShortcut(QKeySequence(Qt::ALT + Qt::Key_Down));
+    nextPendingBtn_->setToolTip(QString::fromUtf8("定位下一条待处理问题（Alt+↓）"));
+    nextPendingBtn_->setEnabled(false);
+
+    resetAllBtn_ = new QPushButton(UiTheme::icon(UiIcon::Undo, QColor(71, 85, 105), 13),
+                                   QString::fromUtf8("全部撤销"));
     resetAllBtn_->setToolTip(QString::fromUtf8("撤销当前文档全部更正与审阅状态，100% 恢复原始文稿"));
     resetAllBtn_->setEnabled(false);
 
-    nextPendingBtn_ = new QPushButton(QString::fromUtf8("下一待办 (Alt+↓)"));
-    nextPendingBtn_->setShortcut(QKeySequence(Qt::ALT + Qt::Key_Down));
-    nextPendingBtn_->setEnabled(false);
-
-    batchLay->addWidget(acceptAllBtn_, 0, 0);
-    batchLay->addWidget(acceptAllSafeBtn_, 0, 1);
-    batchLay->addWidget(resetAllBtn_, 1, 0);
-    batchLay->addWidget(nextPendingBtn_, 1, 1);
-    rv->addWidget(batchRow);
+    batchLay->addWidget(acceptAllBtn_);
+    batchLay->addWidget(acceptAllSafeBtn_);
+    batchLay->addWidget(nextPendingBtn_);
+    batchLay->addWidget(resetAllBtn_);
+    rv->addLayout(batchLay);
     connect(acceptAllBtn_, &QPushButton::clicked, this, &MainWindow::onOpenBatchAcceptDialog);
     connect(acceptAllSafeBtn_, &QPushButton::clicked, this, &MainWindow::onAcceptAllSafe);
     connect(resetAllBtn_, &QPushButton::clicked, this, &MainWindow::onResetAllDecisions);
@@ -694,7 +767,7 @@ void MainWindow::buildUi() {
     sessionBannerLabel_ = new QLabel;
     sessionBannerLabel_->setWordWrap(true);
     sessionBannerLabel_->setStyleSheet(QStringLiteral("color: #92400E; font-size: 12px; background: transparent; border: none;"));
-    restoreSessionBtn_ = new QPushButton(QString::fromUtf8("恢复上次进度"));
+    restoreSessionBtn_ = new QPushButton(QString::fromUtf8("恢复进度"));
     restoreSessionBtn_->setObjectName(QStringLiteral("restoreSessionBtn"));
     restoreSessionBtn_->setToolTip(QString::fromUtf8("恢复同一文档上次保存的已接受/已忽略审阅记录"));
     dismissSessionBtn_ = new QPushButton(QString::fromUtf8("全新审阅"));
@@ -708,18 +781,21 @@ void MainWindow::buildUi() {
     connect(restoreSessionBtn_, &QPushButton::clicked, this, &MainWindow::restoreSavedSession);
     connect(dismissSessionBtn_, &QPushButton::clicked, this, &MainWindow::dismissSavedSession);
 
+    // 轻量提示条（仅在待校审、零问题或存在警告时显现，常规审阅态收起把空间留给问题表）
     noticeLabel_ = new QLabel(QString::fromUtf8("请打开或拖入公文开始智能校审。"));
     noticeLabel_->setWordWrap(true);
     noticeLabel_->setTextFormat(Qt::PlainText);
-    noticeLabel_->setStyleSheet(QString::fromUtf8(
-        "background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; "
-        "padding: 6px 10px; color: #334155; font-size: 12px;"));
+    noticeLabel_->setStyleSheet(QStringLiteral(
+        "background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; "
+        "padding: 6px 10px; color: #475569; font-size: 12px;"));
     auto* noticeScroll = new QScrollArea;
     noticeScroll->setWidgetResizable(true);
     noticeScroll->setFrameShape(QFrame::NoFrame);
-    noticeScroll->setMaximumHeight(110);
+    noticeScroll->setMaximumHeight(76);
     noticeScroll->setWidget(noticeLabel_);
-    rv->addWidget(noticeScroll);
+    noticeBox_ = noticeScroll;
+    rv->addWidget(noticeBox_);
+
     connect(stateFilter_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::onFilterChanged);
     connect(searchEdit_, &QLineEdit::textChanged, this, &MainWindow::onFilterChanged);
 
@@ -729,17 +805,24 @@ void MainWindow::buildUi() {
     issueTree_->setTextElideMode(Qt::ElideRight);
     issueTree_->setHeaderLabels(QStringList()
         << QString::fromUtf8("级别") << QString::fromUtf8("类别")
-        << QString::fromUtf8("问题原文") << QString::fromUtf8("更正结果 / 核阅提示")
+        << QString::fromUtf8("问题原文") << QString::fromUtf8("更正建议 / 核阅提示")
         << QString::fromUtf8("状态"));
     issueTree_->setRootIsDecorated(false);
     issueTree_->setSelectionBehavior(QAbstractItemView::SelectRows);
     issueTree_->setSelectionMode(QAbstractItemView::SingleSelection);
-    issueTree_->header()->setStretchLastSection(true);
-    issueTree_->setColumnWidth(0, 52);
-    issueTree_->setColumnWidth(1, 82);
-    issueTree_->setColumnWidth(2, 110);
-    issueTree_->setColumnWidth(3, 145);
-    resultCount_ = new QLabel("问题清单 · 等待校审");
+    issueTree_->header()->setStretchLastSection(false);
+    issueTree_->header()->setSectionResizeMode(0, QHeaderView::Fixed);
+    issueTree_->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+    issueTree_->header()->setSectionResizeMode(2, QHeaderView::Interactive);
+    issueTree_->header()->setSectionResizeMode(3, QHeaderView::Stretch);
+    issueTree_->header()->setSectionResizeMode(4, QHeaderView::Fixed);
+    issueTree_->setColumnWidth(0, 50);
+    issueTree_->setColumnWidth(1, 78);
+    issueTree_->setColumnWidth(2, 108);
+    issueTree_->setColumnWidth(4, 68);
+
+    resultCount_ = new QLabel(QString::fromUtf8("审阅清单 · 等待校审"));
+    resultCount_->setStyleSheet(QStringLiteral("color: #64748B; font-size: 12px; font-weight: 500;"));
     rv->addWidget(resultCount_);
     rv->addWidget(issueTree_, 1);
     connect(issueTree_, &QTreeWidget::itemSelectionChanged,
@@ -753,20 +836,21 @@ void MainWindow::buildUi() {
     root->addWidget(rightCol);
     root->setStretchFactor(0, 3);
     root->setStretchFactor(1, 2);
-    root->setSizes({720, 540});
+    root->setSizes({760, 520});
     setCentralWidget(root);
 
-    // ---- (5) 状态栏 ----
+    // ---- (5) 状态栏（进度条闲时自动退场，不挤压左侧状态提示） ----
     progressBar_ = new QProgressBar;
-    progressBar_->setMaximumWidth(150);
+    progressBar_->setMaximumWidth(140);
     progressBar_->setValue(0);
+    progressBar_->setVisible(false);
     statusArch_ = new QLabel;
-    statusMode_ = new QLabel(QString::fromUtf8("模式：待命"));
+    statusMode_ = new QLabel(QString::fromUtf8("待命"));
     statusModel_ = new QLabel;
     statusElapsed_ = new QLabel;
-    statusVersion_ = new QLabel(QString::fromUtf8("v%1 · © 2026 Proofreader")
+    statusVersion_ = new QLabel(QString::fromUtf8("v%1 · 离线安全")
         .arg(QString::fromUtf8(PROOFREADER_VERSION)));
-    statusVersion_->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 11px; padding: 0 4px;"));
+    statusVersion_->setStyleSheet(QStringLiteral("color: #64748B; font-size: 11px; padding: 0 4px;"));
     statusVersion_->setToolTip(QString::fromUtf8("%1 v%2（构建日期 %3）\n%4\n100% 本地离线运行 · 绝不改动源文档")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION),
@@ -831,6 +915,13 @@ void MainWindow::buildMenus() {
     connect(actViewInlineDiff_, &QAction::toggled, inlineDiffChk_, &QCheckBox::setChecked);
     connect(inlineDiffChk_, &QCheckBox::toggled, actViewInlineDiff_, &QAction::setChecked);
 
+    actViewWarmPaper_ = viewMenu->addAction(QString::fromUtf8("温润宣纸护眼底色（#FCFBF7）"));
+    actViewWarmPaper_->setCheckable(true);
+    actViewWarmPaper_->setChecked(false);
+    connect(actViewWarmPaper_, &QAction::toggled, paperToneBtn_, &QPushButton::setChecked);
+    connect(paperToneBtn_, &QPushButton::toggled, actViewWarmPaper_, &QAction::setChecked);
+
+    viewMenu->addSeparator();
     actViewTags_ = viewMenu->addAction(QString::fromUtf8("显示段落/ID 结构标记"));
     actViewTags_->setCheckable(true);
     actViewTags_->setChecked(false);
@@ -849,25 +940,29 @@ void MainWindow::renderWelcomeGuide() {
     previewEdit_->setPageChrome(QString(), QString(), true);
     previewEdit_->setLayoutMarkers({}, {});
     previewAppliedBadge_->setVisible(false);
+    if (inspectorDock_) inspectorDock_->setVisible(false);
     previewEdit_->setHtml(QString::fromUtf8(
-        "<div style='margin: 18px 12px; color: #1E293B; line-height: 1.75;'>"
-        "<h2 style='color: #1E3A8A; margin-bottom: 4px;'>%1 <span style='font-size: 13px; color: #2563EB;'>v%2</span></h2>"
-        "<p style='color: #64748B; margin-top: 0;'>人在环路分级审阅 · 类 Word 多页 A4 纸张视图 · 100% 离线零外发 · 原件零改动</p>"
-        "<hr style='border: none; border-top: 1px solid #E2E8F0; margin: 14px 0;'/>"
-        "<h3 style='color: #0F172A; margin-bottom: 6px;'>人在环路标准校审流程</h3>"
-        "<ol style='margin-top: 4px; padding-left: 20px;'>"
-        "<li><b>导入文稿</b>：点击<b>“打开文档…”</b>（<code>Ctrl+O</code>），或直接把 <code>.docx</code> / <code>.txt</code> 文件拖入窗口，即可以类 Word 多页 A4 纸张视图浏览版面。</li>"
-        "<li><b>运行校审（零自动改写）</b>：按 <code>F5</code> 执行快速规则校审，按 <code>Shift+F5</code> 执行规则 + 轻量模型联合校审。校审结束正文<b>100% 保持原稿</b>并标出问题下划线，您可逐条核对接受（<code>Alt+A</code>），或通过<b>“批量采纳建议…”</b>按置信度分级勾选确认。</li>"
-        "<li><b>灵活视图对照与导出定稿</b>：支持在<b>审阅留痕视图</b>（含柔和绿底与“原词→新词”行内对照两种样式）、<b>定稿净览</b>与<b>原稿视图</b>间自由切换，确认无误后点击<b>“导出更正后文档”</b>生成干净副本。</li>"
+        "<div style='margin: 26px 18px 18px 18px; color: #1E293B; line-height: 1.78;'>"
+        "<p style='color: #2563EB; font-size: 11px; font-weight: 700; letter-spacing: 1px; margin-bottom: 4px;'>"
+        "OFFLINE OFFICIAL DOCUMENT STUDIO · 纯离线精品公文校审工作台</p>"
+        "<h2 style='color: #0F172A; font-size: 21px; margin-top: 0; margin-bottom: 6px;'>%1 "
+        "<span style='font-size: 12px; color: #1D4ED8; background: #EFF6FF; padding: 2px 8px;'>v%2</span></h2>"
+        "<p style='color: #64748B; font-size: 13px; margin-top: 0; margin-bottom: 14px;'>"
+        "人在环路分级审阅 · 类 Word 多页 A4 纸面（支持温润宣纸护眼） · 双阶段轻量模型协同 · 原件 100% 零改动</p>"
+        "<hr style='border: none; border-top: 1px solid #E2E8F0; margin: 14px 0 16px 0;'/>"
+        "<h4 style='color: #0F172A; font-size: 14px; margin-bottom: 6px;'>三步完成高质量公文核稿</h4>"
+        "<ol style='margin-top: 4px; padding-left: 20px; color: #334155; font-size: 13px;'>"
+        "<li style='margin-bottom: 6px;'><b>导入或拖入文稿</b>：点击左上角<b>“打开文档…”</b>（<code>Ctrl+O</code>）或将 <code>.docx</code> / <code>.txt</code> 直接拖入窗口，即刻还原多页 A4 版式、红头标题、原生表格与页眉页脚。</li>"
+        "<li style='margin-bottom: 6px;'><b>分级校审与人在环路确认</b>：按 <code>F5</code> 执行 19 类公文规则极速检查，按 <code>Shift+F5</code> 启动<b>规则 + 双阶段轻量 INT8 模型</b>深度协同校审。校审完成<b>零静默改写原稿</b>，您可点击纸面波浪线逐条核对（<code>Alt+A</code>），或点<b>“批量采纳…”</b>分级预览勾选。</li>"
+        "<li style='margin-bottom: 6px;'><b>双模留痕对照与净稿导出</b>：支持<b>柔和绿底留痕</b>与<b>“原词→新词”行内对照</b>一键切换，切至<b>定稿净览</b>确认无误后，点击<b>“导出更正文档”</b>生成干净修订副本。</li>"
         "</ol>"
-        "<h3 style='color: #0F172A; margin-bottom: 6px;'>内置 19 类精悍本地校审规则 + 轻量 INT8 模型协同</h3>"
-        "<ul style='margin-top: 4px; padding-left: 20px; color: #334155;'>"
-        "<li><b>字词错漏与公文语病（R03/R13/R17 + ONNX INT8）</b>：同音形近错别字与成语、核心专名/四字格漏字、双重否定失当、句式杂糅，配合 5～36MB 离线模型与混淆集守卫。</li>"
-        "<li><b>用词与句式（R19＋上下文复核）</b>：动宾搭配、关联词关系、语义重复、主语结构及夹入字符核查。</li>"
-        "<li><b>公文文号、数值与单位规范（R04/R05/R14/R15/R18）</b>：发文字号六角括号<code>〔〕</code>归一、百分数区间补齐、法定计量单位与常见缩写大小写规范。</li>"
-        "<li><b>标点、层级与全文一致性（R01/R02/R06–R12/R16）</b>：重复标点、错配括号修复、多级标题跳号修正、专名词典及全文一致性核查。</li>"
+        "<h4 style='color: #0F172A; font-size: 14px; margin-top: 16px; margin-bottom: 6px;'>精悍双擎内核（19 类本地公文规则 × 双阶段轻量神经网络）</h4>"
+        "<ul style='margin-top: 4px; padding-left: 20px; color: #475569; font-size: 12.5px;'>"
+        "<li style='margin-bottom: 4px;'><b>双阶段模型级联复核</b>：Direct-CSC 逐字检错 + Context-MLM 上下文双向掩码似然复核，兼顾两字连词纠错、同音别字召回与干净公文低误报。</li>"
+        "<li style='margin-bottom: 4px;'><b>公文专精规则矩阵</b>：覆盖发文字号六角括号<code>〔〕</code>归一、核心专名/四字格漏字、双重否定与句式杂糅、动宾搭配、多级标题跳号、法定计量单位及全文一致性核查。</li>"
+        "<li><b>离线安全红线</b>：零云端请求、零遥测外发、源文档严格只读不落盘改写。</li>"
         "</ul>"
-        "<p style='margin-top: 18px; color: #94A3B8; font-size: 12px;'>%3</p>"
+        "<p style='margin-top: 22px; color: #94A3B8; font-size: 11.5px;'>%3</p>"
         "</div>")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION),
@@ -931,7 +1026,9 @@ void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap
     setWindowTitle(appWindowTitle(QFileInfo(file).fileName()));
     hasResult_ = false;
     result_ = std::make_shared<ReviewResult>();
-    noticeLabel_->setText(QString::fromUtf8("文档已加载，点击工具栏“开始校审 (F5)”执行智能检查。"));
+    noticeLabel_->setText(QString::fromUtf8("文档已就绪，点击上方“开始校审 (F5)”或“深度协同校审”开始检查。"));
+    if (noticeBox_) noticeBox_->setVisible(true);
+    if (inspectorDock_) inspectorDock_->setVisible(false);
     blocks_.clear();
     previewStyles_.clear();
     issues_.clear();
@@ -951,7 +1048,9 @@ void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap
     issueTree_->clear();
     populateGroups();
     catFilter_->clear();
-    catFilter_->addItem(QString::fromUtf8("全部"), "all");
+    catFilter_->addItem(QString::fromUtf8("全部分类"), "all");
+    syncMetricPills();
+    updateNoticeSummary();
     clearCard();
 
     {
@@ -1197,16 +1296,30 @@ void MainWindow::updateActions() {
     if (actMenuResetAll_) actMenuResetAll_->setEnabled(!busy_ && hasDecisions);
     if (nextPendingBtn_) nextPendingBtn_->setEnabled(!busy_ && hasPending);
     if (groupFilter_) groupFilter_->setEnabled(!busy_ && hasResult_);
-    if (acceptGroupBtn_) acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0);
-    if (ignoreGroupBtn_) ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0);
+    const bool groupSelected = groupFilter_ && groupFilter_->currentIndex() > 0;
+    if (acceptGroupBtn_) {
+        acceptGroupBtn_->setVisible(hasResult_ && groupSelected);
+        acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupSelected);
+    }
+    if (ignoreGroupBtn_) {
+        ignoreGroupBtn_->setVisible(hasResult_ && groupSelected);
+        ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupSelected);
+    }
     actCancel_->setEnabled(busy_ && !exporting_);
+    actCancel_->setVisible(busy_ && !exporting_);
+    if (inspectorDock_) {
+        inspectorDock_->setVisible(hasResult_ && !issues_.empty());
+    }
     if (busy_) clearCard();
 }
 
 void MainWindow::setBusy(bool busy) {
     busy_ = busy;
+    if (progressBar_) {
+        progressBar_->setVisible(busy);
+        if (busy) progressBar_->setValue(0);
+    }
     updateActions();
-    if (busy) progressBar_->setValue(0);
 }
 
 QString MainWindow::roleLabel(const std::string& role) {
@@ -1793,6 +1906,12 @@ void MainWindow::onToggleBlockTags() {
     refreshPreviewHighlights(currentIndex_);
 }
 
+void MainWindow::onTogglePaperTone(bool warm) {
+    if (previewEdit_) {
+        previewEdit_->setWarmPaperTone(warm);
+    }
+}
+
 void MainWindow::onZoomComboChanged(int index) {
     if (!zoomCombo_ || !previewEdit_ || index < 0) return;
     const int pct = zoomCombo_->itemData(index).toInt();
@@ -1809,7 +1928,7 @@ void MainWindow::onNextPage() {
 
 void MainWindow::onPageStatsChanged(int currentPage, int totalPages) {
     if (pageInfoLabel_) {
-        pageInfoLabel_->setText(QString::fromUtf8("第 %1 / %2 页").arg(currentPage).arg(totalPages));
+        pageInfoLabel_->setText(QString::fromUtf8("%1 / %2 页").arg(currentPage).arg(totalPages));
     }
     if (prevPageBtn_) prevPageBtn_->setEnabled(currentPage > 1);
     if (nextPageBtn_) nextPageBtn_->setEnabled(currentPage < totalPages);
@@ -1829,7 +1948,7 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
     QSet<QString> cats;
     for (const auto& iss : issues) cats.insert(QString::fromStdString(iss.category));
     catFilter_->clear();
-    catFilter_->addItem(QString::fromUtf8("全部"), "all");
+    catFilter_->addItem(QString::fromUtf8("全部分类"), "all");
     QStringList sorted = cats.values();
     sorted.sort();
     for (const QString& c : sorted)
@@ -1860,6 +1979,17 @@ void MainWindow::populateIssues(const std::vector<Issue>& issues) {
     applyFilters();
 }
 
+void MainWindow::syncMetricPills() {
+    if (!pillAll_ || !sevFilter_ || !stateFilter_) return;
+    const QString sev = sevFilter_->currentData().toString();
+    const QString st = stateFilter_->currentData().toString();
+    pillAll_->setChecked(sev == QStringLiteral("all") && st == QStringLiteral("all"));
+    if (pillErr_) pillErr_->setChecked(sev == QStringLiteral("error") && st == QStringLiteral("all"));
+    if (pillWarn_) pillWarn_->setChecked(sev == QStringLiteral("warning") && st == QStringLiteral("all"));
+    if (pillSug_) pillSug_->setChecked(sev == QStringLiteral("suggestion") && st == QStringLiteral("all"));
+    if (pillPending_) pillPending_->setChecked(sev == QStringLiteral("all") && st == QStringLiteral("pending"));
+}
+
 void MainWindow::updateNoticeSummary() {
     int errCnt = 0, warnCnt = 0, sugCnt = 0, pendingCnt = 0, autoFixedCnt = 0, reviewedCnt = 0;
     for (const auto& iss : issues_) {
@@ -1874,28 +2004,44 @@ void MainWindow::updateNoticeSummary() {
             else ++reviewedCnt;
         }
     }
+    if (pillAll_) pillAll_->setText(QString::fromUtf8("全部 %1").arg(issues_.size()));
+    if (pillErr_) pillErr_->setText(QString::fromUtf8("错误 %1").arg(errCnt));
+    if (pillWarn_) pillWarn_->setText(QString::fromUtf8("警告 %1").arg(warnCnt));
+    if (pillSug_) pillSug_->setText(QString::fromUtf8("建议 %1").arg(sugCnt));
+    if (pillPending_) pillPending_->setText(QString::fromUtf8("待审 %1").arg(pendingCnt));
+    syncMetricPills();
+
+    if (!hasResult_) {
+        if (noticeBox_) noticeBox_->setVisible(true);
+        return;
+    }
+
     QStringList lines;
     if (issues_.empty()) {
-        lines << QString::fromUtf8("在本次检查范围内未发现问题，请结合检查提示完成复核。");
-    } else {
-        QString stat = QString::fromUtf8("共 %1 条：错误 %2 / 警告 %3 / 建议 %4 ｜ 待处理 %5")
-                           .arg(issues_.size()).arg(errCnt).arg(warnCnt).arg(sugCnt).arg(pendingCnt);
-        if (autoFixedCnt > 0)
-            stat += QString::fromUtf8(" ｜ 已自动更正 %1").arg(autoFixedCnt);
-        if (reviewedCnt > 0)
-            stat += QString::fromUtf8(" ｜ 已人工核阅 %1").arg(reviewedCnt);
-        lines << stat;
+        lines << QString::fromUtf8("在本次检查范围内未检出待改问题，请结合版面预览完成终审复核。");
     }
     if (!sessionNotice_.isEmpty())
         lines << sessionNotice_;
-    for (const auto& w : result_->warnings)
-        lines << QString::fromStdString(w);
-    noticeLabel_->setText(lines.join("\n"));
+    for (const auto& w : result_->warnings) {
+        const QString qw = QString::fromStdString(w);
+        // 内置规则包路径等调试诊断信息仅保留在导出报告元数据中，不在右侧面板展示以保持界面清爽
+        if (qw.startsWith(QString::fromUtf8("规则包来源："))) continue;
+        lines << qw;
+    }
+
+    if (lines.isEmpty()) {
+        // 统计数字已由顶部交互式胶囊直观呈现，无额外警告时自动收起文本框，最大化问题列表视野
+        if (noticeBox_) noticeBox_->setVisible(false);
+    } else {
+        noticeLabel_->setText(lines.join("\n"));
+        if (noticeBox_) noticeBox_->setVisible(true);
+    }
 }
 
 void MainWindow::populateGroups() {
     QSignalBlocker blocker(groupFilter_);
-    groupFilter_->clear(); groupFilter_->addItem("全部建议", "all");
+    groupFilter_->clear();
+    groupFilter_->addItem(QString::fromUtf8("按同类问题聚合：全部建议"), "all");
     issueGroups_.clear();
     std::map<QString, std::pair<QString, int>> groups;
     for (const auto& issue : issues_) {
@@ -1960,11 +2106,34 @@ void MainWindow::applyFilters() {
     }
     int visible = 0;
     for (int i = 0; i < n; ++i) if (!issueTree_->topLevelItem(i)->isHidden()) ++visible;
-    if (resultCount_) resultCount_->setText(hasResult_
-        ? QString("问题清单 · 显示 %1 / %2 条%3").arg(visible).arg(n).arg(visible == 0 && n > 0 ? " · 请调整筛选条件" : "")
-        : QString("问题清单 · 等待校审"));
-    if (acceptGroupBtn_) acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0 && visible > 0);
-    if (ignoreGroupBtn_) ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupFilter_->currentIndex() > 0 && visible > 0);
+    if (resultCount_) {
+        if (!hasResult_) {
+            resultCount_->setText(QString::fromUtf8("审阅清单 · 等待校审"));
+        } else {
+            int acceptedCnt = 0;
+            for (const auto& d : decisions_) {
+                if (d.action == ReviewDecision::Action::Accepted) ++acceptedCnt;
+            }
+            QString summary = QString::fromUtf8("审阅清单 · 显示 %1 / %2 条").arg(visible).arg(n);
+            if (acceptedCnt > 0) {
+                summary += QString::fromUtf8(" · 已采纳 %1 处").arg(acceptedCnt);
+            }
+            if (visible == 0 && n > 0) {
+                summary += QString::fromUtf8(" · 请点击上方胶囊或重置筛选");
+            }
+            resultCount_->setText(summary);
+        }
+    }
+    const bool groupSelected = groupFilter_ && groupFilter_->currentIndex() > 0;
+    if (acceptGroupBtn_) {
+        acceptGroupBtn_->setVisible(hasResult_ && groupSelected);
+        acceptGroupBtn_->setEnabled(!busy_ && hasResult_ && groupSelected && visible > 0);
+    }
+    if (ignoreGroupBtn_) {
+        ignoreGroupBtn_->setVisible(hasResult_ && groupSelected);
+        ignoreGroupBtn_->setEnabled(!busy_ && hasResult_ && groupSelected && visible > 0);
+    }
+    syncMetricPills();
     if (issueTree_->currentItem() && issueTree_->currentItem()->isHidden()) {
         issueTree_->clearSelection();
         currentIndex_ = -1;
@@ -1993,6 +2162,25 @@ void MainWindow::onIssueSelectionChanged() {
 }
 
 void MainWindow::showIssueCard(const Issue& iss) {
+    if (inspectorDock_) inspectorDock_->setVisible(true);
+    if (cardSevBadge_) {
+        if (iss.severity == "error") {
+            cardSevBadge_->setText(QString::fromUtf8("错误 · %1").arg(categoryLabel(iss.category)));
+            cardSevBadge_->setStyleSheet(QStringLiteral(
+                "background: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5; "
+                "border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 600;"));
+        } else if (iss.severity == "warning") {
+            cardSevBadge_->setText(QString::fromUtf8("警告 · %1").arg(categoryLabel(iss.category)));
+            cardSevBadge_->setStyleSheet(QStringLiteral(
+                "background: #FEF3C7; color: #92400E; border: 1px solid #FCD34D; "
+                "border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 600;"));
+        } else {
+            cardSevBadge_->setText(QString::fromUtf8("建议 · %1").arg(categoryLabel(iss.category)));
+            cardSevBadge_->setStyleSheet(QStringLiteral(
+                "background: #DBEAFE; color: #1E40AF; border: 1px solid #93C5FD; "
+                "border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 600;"));
+        }
+    }
     originalEdit_->setText(QString::fromStdString(iss.original));
     const bool locSafe = isIssueLocationEditable(iss);
     suggestionEdit_->setReadOnly(busy_ || !locSafe);
@@ -2045,13 +2233,21 @@ void MainWindow::showIssueCard(const Issue& iss) {
     acceptBtn_->setEnabled(!busy_);
     ignoreBtn_->setEnabled(!busy_);
     if (resetIssueBtn_) resetIssueBtn_->setEnabled(!busy_ && hasDec);
-    addDictBtn_->setEnabled(!busy_ && iss.sourceId == "SPELL.ENGLISH");
+    const bool isEnglishSpell = (iss.sourceId == "SPELL.ENGLISH");
+    addDictBtn_->setVisible(isEnglishSpell);
+    addDictBtn_->setEnabled(!busy_ && isEnglishSpell);
     addDictBtn_->setToolTip(QString::fromUtf8("将当前英文词加入本地用户白名单，下次校审不再提示"));
 }
 
 void MainWindow::clearCard() {
+    if (cardSevBadge_) {
+        cardSevBadge_->setText(QString::fromUtf8("点击问题核对"));
+        cardSevBadge_->setStyleSheet(QStringLiteral(
+            "background: #F1F5F9; color: #64748B; border: 1px solid #CBD5E1; "
+            "border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 600;"));
+    }
     originalEdit_->clear();
-    if (contextLabel_) contextLabel_->clear();
+    if (contextLabel_) contextLabel_->setText(QString::fromUtf8("点击上方 A4 纸面波浪线或右侧清单中的任意条目，即可在此核对上下文并一键采纳或微调。"));
     suggestionEdit_->clear();
     suggestionEdit_->setReadOnly(true);
     explainLabel_->clear();
@@ -2059,6 +2255,7 @@ void MainWindow::clearCard() {
     acceptBtn_->setEnabled(false);
     ignoreBtn_->setEnabled(false);
     if (resetIssueBtn_) resetIssueBtn_->setEnabled(false);
+    addDictBtn_->setVisible(false);
     addDictBtn_->setEnabled(false);
 }
 

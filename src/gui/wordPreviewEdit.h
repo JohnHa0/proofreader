@@ -33,8 +33,10 @@ public:
     int pageCount() const { return std::max(1, static_cast<int>(pages_.size())); }
     int currentPage() const { return currentPage_; }
     int zoomPercent() const { return zoomPercent_; }
+    bool isWarmPaperTone() const { return warmPaperTone_; }
 
     void setZoomPercent(int percent);
+    void setWarmPaperTone(bool warm);
     void scrollToPage(int pageNumber);
 
 signals:
@@ -69,6 +71,7 @@ private:
     QString headerText_;
     QString footerText_;
     bool welcomeMode_ = true;
+    bool warmPaperTone_ = false;
     int zoomPercent_ = 100;
     int currentPage_ = 1;
     bool inLayoutPass_ = false;
