@@ -16,8 +16,10 @@
 #include "common/config.h"
 #include "common/unicode.h"
 #include "document/documentReader.h"
+#include "document/txtReader.h"
 #include "export/reportJson.h"
 #include "export/reportHtml.h"
+#include "export/reportSarif.h"
 #include "inference/cscBackend.h"
 #include "version.h"
 
@@ -26,6 +28,7 @@
 #include <QApplication>
 #include <QBrush>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QColor>
 #include <QComboBox>
 #include <QDateTime>
@@ -196,6 +199,7 @@ QString MainWindow::categoryLabel(const std::string& cat) {
     if (cat == "typo") return QString::fromUtf8("字词与语病");
     if (cat == "grammar") return QString::fromUtf8("用词与句式");
     if (cat == "format") return QString::fromUtf8("版式与文号");
+    if (cat == "numeric") return QString::fromUtf8("金额与表格");
     if (cat == "date") return QString::fromUtf8("日期表达");
     if (cat == "structure") return QString::fromUtf8("标题结构");
     if (cat == "terminology") return QString::fromUtf8("专名词典");
@@ -250,7 +254,25 @@ void MainWindow::buildUi() {
     actOpen_ = bar->addAction(UiTheme::icon(UiIcon::OpenDoc, QColor(30, 41, 59)),
                               QString::fromUtf8("打开文档…"));
     actOpen_->setShortcut(QKeySequence::Open);
-    actOpen_->setToolTip(QString::fromUtf8("打开本地 .docx 或 .txt 文档（Ctrl+O，支持直接拖入窗口）"));
+    actOpen_->setToolTip(QString::fromUtf8("打开本地 .docx / .txt 文档（Ctrl+O）；点击右侧小箭头可一键“粘贴文本即审（Ctrl+Shift+V）”"));
+
+    actPasteReview_ = new QAction(QString::fromUtf8("粘贴文本即审 (Ctrl+Shift+V)"), this);
+    actPasteReview_->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_V));
+    actPasteReview_->setToolTip(QString::fromUtf8("无需新建临时文件，直接读取系统剪贴板文字并即刻完成校审（Ctrl+Shift+V）"));
+    addAction(actPasteReview_);
+
+    actCopyRevised_ = new QAction(QString::fromUtf8("复制更正后全文 (Ctrl+Shift+C)"), this);
+    actCopyRevised_->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_C));
+    actCopyRevised_->setToolTip(QString::fromUtf8("将当前文稿（含已采纳的自动更正）作为干净纯文本复制到系统剪贴板（Ctrl+Shift+C）"));
+    addAction(actCopyRevised_);
+
+    if (auto* openBtn = qobject_cast<QToolButton*>(bar->widgetForAction(actOpen_))) {
+        openBtn->setPopupMode(QToolButton::MenuButtonPopup);
+        auto* openMenu = new QMenu(openBtn);
+        openMenu->addAction(actOpen_);
+        openMenu->addAction(actPasteReview_);
+        openBtn->setMenu(openMenu);
+    }
 
     auto* docTypeLbl = new QLabel(QString::fromUtf8(" 文种"));
     docTypeLbl->setStyleSheet(QStringLiteral("color: #64748B; font-size: 12px; padding-left: 2px;"));
@@ -267,7 +289,7 @@ void MainWindow::buildUi() {
     actQuick_ = bar->addAction(UiTheme::icon(UiIcon::QuickCheck, QColor(255, 255, 255)),
                                QString::fromUtf8("开始校审 (F5)"));
     actQuick_->setShortcut(QKeySequence(Qt::Key_F5));
-    actQuick_->setToolTip(QString::fromUtf8("执行本地 19 类公文规则、错字漏字、文号规范、专名与一致性检查（F5）"));
+    actQuick_->setToolTip(QString::fromUtf8("执行本地 21 类公文规则、金额表格勾稽、繁异规范、专名与一致性检查（F5）"));
     if (auto* qb = qobject_cast<QToolButton*>(bar->widgetForAction(actQuick_))) {
         qb->setObjectName(QStringLiteral("toolbarPrimaryBtn"));
     }
@@ -291,18 +313,19 @@ void MainWindow::buildUi() {
     actExportCopy_ = bar->addAction(UiTheme::icon(UiIcon::ExportDoc, QColor(5, 150, 105)),
                                     QString::fromUtf8("导出更正文档"));
     actExportCopy_->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_S));
-    actExportCopy_->setToolTip(QString::fromUtf8("将已接受的自动更正写入全新干净文档副本，绝不修改原文件（Ctrl+Shift+S）"));
+    actExportCopy_->setToolTip(QString::fromUtf8(
+        "导出全新副本（支持 Word 干净定稿 / 原生修订留痕 Track Changes / 修订+核阅批注 三种模式），绝不修改原文件（Ctrl+Shift+S）"));
 
     actExportReport_ = bar->addAction(UiTheme::icon(UiIcon::Report, QColor(51, 65, 85)),
                                       QString::fromUtf8("导出报告"));
     actExportReport_->setShortcut(QKeySequence::Save);
-    actExportReport_->setToolTip(QString::fromUtf8("导出离线 HTML 或 JSON 审阅报告（Ctrl+S）"));
+    actExportReport_->setToolTip(QString::fromUtf8("导出离线 HTML / JSON / SARIF 审阅报告（Ctrl+S）"));
 
     bar->addSeparator();
     actTermDict_ = new QAction(QString::fromUtf8("专名词典…"), this);
-    actTermDict_->setToolTip(QString::fromUtf8("管理自定义机构名、简称/历史旧称映射及保护词"));
+    actTermDict_->setToolTip(QString::fromUtf8("管理自定义机构名、简称映射、禁用慎用词、保护词及 CSV 批量导入导出"));
     actRuleSettings_ = new QAction(QString::fromUtf8("规则管理…"), this);
-    actRuleSettings_->setToolTip(QString::fromUtf8("查看 19 条内置规则、导入规则包、启停规则或调整严重度"));
+    actRuleSettings_->setToolTip(QString::fromUtf8("查看 21 条内置规则、导入规则包、启停规则或调整严重度"));
     actModelConfig_ = new QAction(UiTheme::icon(UiIcon::DeepModel, QColor(55, 48, 163)),
                                   QString::fromUtf8("轻量模型与精度策略…"), this);
     actModelConfig_->setToolTip(QString::fromUtf8("管理离线中文纠错（CSC + 上下文复核）模型包与精度档位"));
@@ -313,6 +336,8 @@ void MainWindow::buildUi() {
     actBatchReview_->setToolTip(QString::fromUtf8("扫描文件夹或多文档进行批量校审并导出汇总报告（Ctrl+B）"));
 
     connect(actOpen_, &QAction::triggered, this, &MainWindow::onOpen);
+    connect(actPasteReview_, &QAction::triggered, this, &MainWindow::onPasteAndReview);
+    connect(actCopyRevised_, &QAction::triggered, this, &MainWindow::onCopyRevisedText);
     connect(actQuick_, &QAction::triggered, this, &MainWindow::onQuickReview);
     connect(actFull_, &QAction::triggered, this, &MainWindow::onFullReview);
     connect(actCancel_, &QAction::triggered, this, &MainWindow::onCancel);
@@ -403,6 +428,14 @@ void MainWindow::buildUi() {
     zoomCombo_->setCurrentIndex(1);  // 100%
     zoomCombo_->setToolTip(QString::fromUtf8("调整 A4 纸张页面缩放比例（亦支持按住 Ctrl 滚动鼠标滚轮缩放）"));
     ptTop->addWidget(zoomCombo_);
+
+    copyRevisedBtn_ = new QPushButton(UiTheme::icon(UiIcon::CheckCircle, QColor(22, 101, 52), 13),
+                                      QString::fromUtf8("复制净稿"));
+    copyRevisedBtn_->setObjectName(QStringLiteral("subtleBtn"));
+    copyRevisedBtn_->setToolTip(QString::fromUtf8("一键复制更正后的干净定稿纯文本回系统剪贴板（Ctrl+Shift+C）"));
+    copyRevisedBtn_->setVisible(false);
+    ptTop->addWidget(copyRevisedBtn_);
+    connect(copyRevisedBtn_, &QPushButton::clicked, this, &MainWindow::onCopyRevisedText);
 
     openExternalBtn_ = new QPushButton(UiTheme::icon(UiIcon::ExternalOpen, QColor(71, 85, 105), 14),
                                        QString::fromUtf8("原件"));
@@ -869,9 +902,11 @@ void MainWindow::buildUi() {
 void MainWindow::buildMenus() {
     QMenu* fileMenu = menuBar()->addMenu(QString::fromUtf8("文件(&F)"));
     fileMenu->addAction(actOpen_);
+    fileMenu->addAction(actPasteReview_);
     fileMenu->addAction(actBatchReview_);
     fileMenu->addAction(QString::fromUtf8("用默认办公软件打开原件(&E)"), this, &MainWindow::onOpenExternal);
     fileMenu->addSeparator();
+    fileMenu->addAction(actCopyRevised_);
     fileMenu->addAction(actExportReport_);
     fileMenu->addAction(actExportCopy_);
     fileMenu->addSeparator();
@@ -952,14 +987,14 @@ void MainWindow::renderWelcomeGuide() {
         "<hr style='border: none; border-top: 1px solid #E2E8F0; margin: 14px 0 16px 0;'/>"
         "<h4 style='color: #0F172A; font-size: 14px; margin-bottom: 6px;'>三步完成高质量公文核稿</h4>"
         "<ol style='margin-top: 4px; padding-left: 20px; color: #334155; font-size: 13px;'>"
-        "<li style='margin-bottom: 6px;'><b>导入或拖入文稿</b>：点击左上角<b>“打开文档…”</b>（<code>Ctrl+O</code>）或将 <code>.docx</code> / <code>.txt</code> 直接拖入窗口，即刻还原多页 A4 版式、红头标题、原生表格与页眉页脚。</li>"
-        "<li style='margin-bottom: 6px;'><b>分级校审与人在环路确认</b>：按 <code>F5</code> 执行 19 类公文规则极速检查，按 <code>Shift+F5</code> 启动<b>规则 + 双阶段轻量 INT8 模型</b>深度协同校审。校审完成<b>零静默改写原稿</b>，您可点击纸面波浪线逐条核对（<code>Alt+A</code>），或点<b>“批量采纳…”</b>分级预览勾选。</li>"
-        "<li style='margin-bottom: 6px;'><b>双模留痕对照与净稿导出</b>：支持<b>柔和绿底留痕</b>与<b>“原词→新词”行内对照</b>一键切换，切至<b>定稿净览</b>确认无误后，点击<b>“导出更正文档”</b>生成干净修订副本。</li>"
+        "<li style='margin-bottom: 6px;'><b>导入、拖入或粘贴即审</b>：点击左上角<b>“打开文档…”</b>（<code>Ctrl+O</code>）、直接拖入 <code>.docx</code> / <code>.txt</code>，或按 <code>Ctrl+Shift+V</code> 一键<b>粘贴剪贴板文字即审</b>，即刻还原多页 A4 纸面、红头标题与原生表格。</li>"
+        "<li style='margin-bottom: 6px;'><b>分级校审与人在环路确认</b>：按 <code>F5</code> 执行 21 类公文规则极速检查，按 <code>Shift+F5</code> 启动<b>规则 + 双阶段轻量 INT8 模型</b>深度协同校审。校审完成<b>零静默改写原稿</b>，支持逐条确认（<code>Alt+A</code>）、一键加入保护词或<b>“批量采纳…”</b>分级预览。</li>"
+        "<li style='margin-bottom: 6px;'><b>Word 原生修订留痕 / 批注导出</b>：除导出干净定稿外，支持一键导出 <b>Word 原生修订留痕（Track Changes）</b>及<b>页边核阅批注副本</b>，在 Microsoft Word / WPS Office 中直接点“接受/拒绝修订”。</li>"
         "</ol>"
-        "<h4 style='color: #0F172A; font-size: 14px; margin-top: 16px; margin-bottom: 6px;'>精悍双擎内核（19 类本地公文规则 × 双阶段轻量神经网络）</h4>"
+        "<h4 style='color: #0F172A; font-size: 14px; margin-top: 16px; margin-bottom: 6px;'>精悍双擎内核（21 类本地公文规则 × 双阶段轻量神经网络）</h4>"
         "<ul style='margin-top: 4px; padding-left: 20px; color: #475569; font-size: 12.5px;'>"
+        "<li style='margin-bottom: 4px;'><b>硬核公文专属校验</b>：覆盖人民币大小写分位精确核对、表格行/列“合计/总计”自动算账、发文字号六角括号<code>〔〕</code>归一、OpenCC 级繁异字词规范与专名音形近模糊纠偏。</li>"
         "<li style='margin-bottom: 4px;'><b>双阶段模型级联复核</b>：Direct-CSC 逐字检错 + Context-MLM 上下文双向掩码似然复核，兼顾两字连词纠错、同音别字召回与干净公文低误报。</li>"
-        "<li style='margin-bottom: 4px;'><b>公文专精规则矩阵</b>：覆盖发文字号六角括号<code>〔〕</code>归一、核心专名/四字格漏字、双重否定与句式杂糅、动宾搭配、多级标题跳号、法定计量单位及全文一致性核查。</li>"
         "<li><b>离线安全红线</b>：零云端请求、零遥测外发、源文档严格只读不落盘改写。</li>"
         "</ul>"
         "<p style='margin-top: 22px; color: #94A3B8; font-size: 11.5px;'>%3</p>"
@@ -1022,11 +1057,14 @@ void MainWindow::requestOpenDocument(const QString& file, bool reviewAfter) {
 void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap) {
     QSignalBlocker searchReset(searchEdit_), severityReset(sevFilter_), stateReset(stateFilter_);
     searchEdit_->clear(); sevFilter_->setCurrentIndex(0); stateFilter_->setCurrentIndex(0);
-    filePath_ = QFileInfo(file).absoluteFilePath();
-    setWindowTitle(appWindowTitle(QFileInfo(file).fileName()));
+    isScratchpad_ = file.isEmpty();
+    loadedSnapshot_ = snap;
+    filePath_ = isScratchpad_ ? QString() : QFileInfo(file).absoluteFilePath();
+    const QString docDisplay = isScratchpad_ ? QString::fromUtf8("粘贴文稿") : QFileInfo(file).fileName();
+    setWindowTitle(appWindowTitle(docDisplay));
     hasResult_ = false;
     result_ = std::make_shared<ReviewResult>();
-    noticeLabel_->setText(QString::fromUtf8("文档已就绪，点击上方“开始校审 (F5)”或“深度协同校审”开始检查。"));
+    noticeLabel_->setText(QString::fromUtf8("文稿已就绪，点击上方“开始校审 (F5)”或“深度协同校审”开始检查。"));
     if (noticeBox_) noticeBox_->setVisible(true);
     if (inspectorDock_) inspectorDock_->setVisible(false);
     blocks_.clear();
@@ -1057,32 +1095,107 @@ void MainWindow::adoptDocument(const QString& file, const DocumentSnapshot& snap
         blocks_ = snap.blocks;
         previewStyles_ = snap.styles;
         populatePreview(blocks_, false);
-        statusMode_->setText(QString::fromUtf8("已加载：%1").arg(QFileInfo(file).fileName()));
-        statusBar()->showMessage(QString::fromUtf8("文档已预览，点击“开始校审”或按 F5 开始检查"), 4000);
+        statusMode_->setText(QString::fromUtf8("已加载：%1").arg(docDisplay));
+        statusBar()->showMessage(QString::fromUtf8("文稿已预览，点击“开始校审”或按 F5 开始检查"), 4000);
     }
     updateActions();
 }
 
+bool MainWindow::openPastedText(const QString& text, bool reviewAfter) {
+    if (busy_) return false;
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        statusBar()->showMessage(QString::fromUtf8("剪贴板中没有可校审的文本内容"), 3500);
+        return false;
+    }
+    const auto limits = AppConfig::resolve().securityLimits();
+    const QByteArray utf8 = text.toUtf8();
+    if (static_cast<uint64_t>(utf8.size()) > limits.maxInputBytes) {
+        statusBar()->showMessage(QString::fromUtf8("粘贴文本超出最大安全字节限制"), 5000);
+        return false;
+    }
+    const DocumentSnapshot snap = TxtReader::fromText(utf8.toStdString(), "");
+    if (snap.blocks.empty()) {
+        statusBar()->showMessage(QString::fromUtf8("粘贴文本中未解析出有效正文段落"), 3500);
+        return false;
+    }
+    adoptDocument(QString(), snap);
+    if (reviewAfter) onQuickReview();
+    return true;
+}
+
+void MainWindow::onPasteAndReview() {
+    if (busy_) return;
+    const QClipboard* cb = QApplication::clipboard();
+    const QString clipText = cb ? cb->text() : QString();
+    openPastedText(clipText, true);
+}
+
+QString MainWindow::revisedTextContent() const {
+    if (hasResult_ && result_->kind == "txt") {
+        return exportJob().renderRevisedText(nullptr);
+    }
+    QStringList parts;
+    parts.reserve(static_cast<int>(blocks_.size()));
+    for (const auto& b : blocks_) {
+        parts.append(QString::fromStdString(b.textUtf8));
+    }
+    return parts.join(QStringLiteral("\n\n"));
+}
+
+bool MainWindow::copyRevisedTextToClipboard() {
+    if (blocks_.empty() && !hasResult_) return false;
+    QClipboard* cb = QApplication::clipboard();
+    if (!cb) return false;
+    if (hasResult_ && result_->kind == "txt") {
+        int applied = 0;
+        const QString out = exportJob().renderRevisedText(&applied);
+        cb->setText(out);
+        statusBar()->showMessage(
+            applied > 0
+                ? QString::fromUtf8("已复制更正后净稿全文到剪贴板（已应用 %1 处修改）").arg(applied)
+                : QString::fromUtf8("已复制当前全文到剪贴板"),
+            4000);
+        return true;
+    }
+    const QString out = revisedTextContent();
+    cb->setText(out);
+    statusBar()->showMessage(QString::fromUtf8("已复制当前文稿纯文本到剪贴板"), 3500);
+    return true;
+}
+
+void MainWindow::onCopyRevisedText() {
+    copyRevisedTextToClipboard();
+}
+
 void MainWindow::onQuickReview() {
-    if (filePath_.isEmpty()) {
-        statusBar()->showMessage(QString::fromUtf8("请先打开文档"), 3000);
+    if (filePath_.isEmpty() && !isScratchpad_) {
+        statusBar()->showMessage(QString::fromUtf8("请先打开文档或粘贴文本（Ctrl+Shift+V）"), 3000);
         return;
     }
     lastFullMode_ = false;
     setBusy(true);
     const QString docType = docTypeCombo_ ? docTypeCombo_->currentData().toString() : QStringLiteral("all");
-    service_.startReview(filePath_, false, docType);
+    if (isScratchpad_) {
+        service_.startSnapshotReview(loadedSnapshot_, false, docType);
+    } else {
+        service_.startReview(filePath_, false, docType);
+    }
 }
 
 void MainWindow::onFullReview() {
-    if (filePath_.isEmpty()) {
-        statusBar()->showMessage(QString::fromUtf8("请先打开文档"), 3000);
+    if (filePath_.isEmpty() && !isScratchpad_) {
+        statusBar()->showMessage(QString::fromUtf8("请先打开文档或粘贴文本（Ctrl+Shift+V）"), 3000);
         return;
     }
     lastFullMode_ = true;
     setBusy(true);
     const QString docType = docTypeCombo_ ? docTypeCombo_->currentData().toString() : QStringLiteral("all");
-    service_.startReview(filePath_, true, docType);
+    if (isScratchpad_) {
+        service_.startSnapshotReview(loadedSnapshot_, true, docType);
+    } else {
+        service_.startReview(filePath_, true, docType);
+    }
 }
 
 void MainWindow::onCancel() {
@@ -1124,9 +1237,10 @@ bool MainWindow::exportReport(const QString& path, QString& error) const {
     return exportJob().saveReport(path, error);
 }
 
-exporter::WriteResult MainWindow::exportCopy(const QString& path) const {
+exporter::WriteResult MainWindow::exportCopy(const QString& path,
+                                             exporter::DocxExportMode docxMode) const {
     if (!hasResult_ || busy_) { exporter::WriteResult r; r.error = "请先完成校审"; return r; }
-    return exportJob().saveDocx(path);
+    return exportJob().saveDocx(path, docxMode);
 }
 
 bool MainWindow::exportTxtCopy(const QString& path, int* applied, QString* error) const {
@@ -1136,18 +1250,30 @@ bool MainWindow::exportTxtCopy(const QString& path, int* applied, QString* error
 
 void MainWindow::onExportReport() {
     QString filter = "HTML 报告 (*.html)";
-    QString path = QFileDialog::getSaveFileName(this, "导出审阅报告", filePath_ + ".report.html",
-        "HTML 报告 (*.html);;JSON 报告 (*.json)", &filter);
+    const QString defaultBase = isScratchpad_
+        ? QString::fromUtf8("粘贴文稿.report.html")
+        : (filePath_ + ".report.html");
+    QString path = QFileDialog::getSaveFileName(this, "导出审阅报告", defaultBase,
+        "HTML 报告 (*.html);;JSON 报告 (*.json);;SARIF 2.1.0 报告 (*.sarif);;Unified Diff 对照 (*.diff)",
+        &filter);
     if (path.isEmpty()) return;
-    if (QFileInfo(path).suffix().isEmpty()) path += filter.startsWith("JSON") ? ".json" : ".html";
+    if (QFileInfo(path).suffix().isEmpty()) {
+        if (filter.startsWith("SARIF")) path += ".sarif";
+        else if (filter.startsWith("Unified")) path += ".diff";
+        else if (filter.startsWith("JSON")) path += ".json";
+        else path += ".html";
+    }
     requestExport(path, true);
 }
 
 void MainWindow::onExportCopy() {
     if (result_->kind == "txt") {
+        const QString defaultTxt = isScratchpad_
+            ? QString::fromUtf8("粘贴文稿_校订.txt")
+            : (QFileInfo(filePath_).absolutePath() + "/" + QFileInfo(filePath_).completeBaseName() + "_校订.txt");
         QString path = QFileDialog::getSaveFileName(
             this, QString::fromUtf8("导出更正后文本副本"),
-            QFileInfo(filePath_).absolutePath() + "/" + QFileInfo(filePath_).completeBaseName() + "_校订.txt",
+            defaultTxt,
             QString::fromUtf8("文本文件 (*.txt)"), nullptr, QFileDialog::DontConfirmOverwrite);
         if (path.isEmpty()) return;
         if (!path.endsWith(".txt", Qt::CaseInsensitive)) path += ".txt";
@@ -1155,15 +1281,46 @@ void MainWindow::onExportCopy() {
         return;
     }
 
-    QString path = QFileDialog::getSaveFileName(this, "导出更正后 Word 副本",
-        QFileInfo(filePath_).absolutePath() + "/" + QFileInfo(filePath_).completeBaseName() + "_校订.docx",
-        "Word 文档 (*.docx)", nullptr, QFileDialog::DontConfirmOverwrite);
+    bool hasAcceptedApply = false;
+    for (const auto& i : issues_) {
+        const auto it = decisionMap_.find(i.id);
+        if (it != decisionMap_.end() && it->second == ReviewDecision::Action::Accepted && isIssueAutoApplicable(i)) {
+            hasAcceptedApply = true;
+            break;
+        }
+    }
+
+    const QString fClean = QString::fromUtf8("Word 干净定稿副本 (*.docx)");
+    const QString fTrack = QString::fromUtf8("Word 原生修订留痕副本 [Track Changes] (*.docx)");
+    const QString fComments = QString::fromUtf8("Word 修订留痕 + 核阅批注副本 [Track Changes + Comments] (*.docx)");
+    QString selectedFilter = hasAcceptedApply ? fClean : fComments;
+    const QString suffixTag = hasAcceptedApply ? QString::fromUtf8("_校订.docx")
+                                               : QString::fromUtf8("_核阅批注.docx");
+
+    QString path = QFileDialog::getSaveFileName(
+        this,
+        QString::fromUtf8("导出 Word 审阅/定稿副本（支持原生修订留痕与批注）"),
+        QFileInfo(filePath_).absolutePath() + "/" + QFileInfo(filePath_).completeBaseName() + suffixTag,
+        fClean + ";;" + fTrack + ";;" + fComments,
+        &selectedFilter,
+        QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return;
     if (!path.endsWith(".docx", Qt::CaseInsensitive)) path += ".docx";
-    requestExport(path, false);
+
+    exporter::DocxExportMode docxMode = exporter::DocxExportMode::CleanCopy;
+    if (selectedFilter == fComments) {
+        docxMode = exporter::DocxExportMode::TrackChangesWithComments;
+    } else if (selectedFilter == fTrack) {
+        docxMode = exporter::DocxExportMode::TrackChanges;
+    }
+    if (!hasAcceptedApply && docxMode != exporter::DocxExportMode::TrackChangesWithComments) {
+        docxMode = exporter::DocxExportMode::TrackChangesWithComments;
+    }
+    requestExport(path, false, docxMode);
 }
 
-void MainWindow::requestExport(const QString& path, bool report) {
+void MainWindow::requestExport(const QString& path, bool report,
+                               exporter::DocxExportMode docxMode) {
     if (!hasResult_ || busy_) return;
     auto job = std::make_shared<ReviewExportJob>(exportJob());
     exporting_ = true;
@@ -1181,10 +1338,21 @@ void MainWindow::requestExport(const QString& path, bool report) {
         onIssueSelectionChanged();
         if (!result.ok) { statusBar()->showMessage("保存失败：" + QString::fromStdString(result.error), 10000); return; }
         progressBar_->setValue(100);
-        statusBar()->showMessage(report ? ("审阅报告已保存：" + path) :
-            QString("修订副本已保存：应用 %1 处，跳过 %2 处 · %3").arg(result.applied).arg(result.skipped).arg(path), 10000);
+        if (report) {
+            statusBar()->showMessage("审阅报告已保存：" + path, 10000);
+        } else if (result.commented > 0) {
+            statusBar()->showMessage(
+                QString("Word 副本已保存：应用 %1 处修订，写入 %2 条批注 · %3")
+                    .arg(result.applied).arg(result.commented).arg(path),
+                10000);
+        } else {
+            statusBar()->showMessage(
+                QString("修订副本已保存：应用 %1 处，跳过 %2 处 · %3")
+                    .arg(result.applied).arg(result.skipped).arg(path),
+                10000);
+        }
     });
-    watcher->setFuture(QtConcurrent::run([job, path, report]() {
+    watcher->setFuture(QtConcurrent::run([job, path, report, docxMode]() {
         exporter::WriteResult result;
         if (report) {
             QString error;
@@ -1194,7 +1362,7 @@ void MainWindow::requestExport(const QString& path, bool report) {
             QString error;
             result.ok = job->saveTxt(path, &result.applied, &error);
             result.error = error.toStdString();
-        } else result = job->saveDocx(path);
+        } else result = job->saveDocx(path, docxMode);
         return result;
     }));
 }
@@ -1219,7 +1387,7 @@ void MainWindow::updateModelStatus() {
         watcher->deleteLater();
         if (generation != modelProbeGeneration_) return;
         modelAvailable_ = status.available;
-        statusModel_->setText(status.available ? ("引擎：规则 + " + QString::fromStdString(status.id)) : "引擎：19类本地增强规则");
+        statusModel_->setText(status.available ? ("引擎：规则 + " + QString::fromStdString(status.id)) : "引擎：21类本地增强规则");
         if (status.available) {
             QString ctxTip;
             if (status.hasContext) {
@@ -1252,25 +1420,45 @@ void MainWindow::updateModelStatus() {
 }
 
 void MainWindow::updateActions() {
+    const bool hasDoc = !filePath_.isEmpty() || isScratchpad_;
     actOpen_->setEnabled(!busy_);
+    if (actPasteReview_) actPasteReview_->setEnabled(!busy_);
+    if (actCopyRevised_) actCopyRevised_->setEnabled(!busy_ && (hasDoc || !blocks_.empty()));
+    if (copyRevisedBtn_) {
+        copyRevisedBtn_->setVisible(isScratchpad_);
+        copyRevisedBtn_->setEnabled(!busy_ && (hasDoc || !blocks_.empty()));
+    }
     if (docTypeCombo_) docTypeCombo_->setEnabled(!busy_);
     if (actTermDict_) actTermDict_->setEnabled(!busy_);
     if (actRuleSettings_) actRuleSettings_->setEnabled(!busy_);
     if (actModelConfig_) actModelConfig_->setEnabled(!busy_);
     if (actBatchReview_) actBatchReview_->setEnabled(!busy_);
-    if (openExternalBtn_) openExternalBtn_->setEnabled(!busy_ && !filePath_.isEmpty());
-    actQuick_->setEnabled(!busy_ && !filePath_.isEmpty());
-    actFull_->setEnabled(!busy_ && !filePath_.isEmpty() && modelAvailable_);
+    if (openExternalBtn_) {
+        openExternalBtn_->setVisible(!isScratchpad_);
+        openExternalBtn_->setEnabled(!busy_ && !filePath_.isEmpty());
+    }
+    actQuick_->setEnabled(!busy_ && hasDoc);
+    actFull_->setEnabled(!busy_ && hasDoc && modelAvailable_);
     actExportReport_->setEnabled(!busy_ && hasResult_);
 
     bool canCopy = false;
+    bool canCommentDocx = false;
     bool hasSafePending = false;
     bool hasCorrectablePending = false;
     bool hasPending = false;
     if (hasResult_) {
+        if (isScratchpad_ && result_->kind == "txt") {
+            canCopy = true;
+        }
         for (const auto& i : issues_) {
             const auto it = decisionMap_.find(i.id);
             const bool isPending = (it == decisionMap_.end());
+            const bool isActive = isPending ||
+                (it->second != ReviewDecision::Action::Ignored &&
+                 it->second != ReviewDecision::Action::AddedToDict);
+            if (result_->kind == "docx" && isActive && isIssueLocationEditable(i)) {
+                canCommentDocx = true;
+            }
             if (isPending) {
                 hasPending = true;
                 if (i.fixKind != FixKind::ReviewOnly && isIssueLocationEditable(i) &&
@@ -1286,7 +1474,7 @@ void MainWindow::updateActions() {
         }
     }
     const bool hasDecisions = hasResult_ && !decisions_.empty();
-    actExportCopy_->setEnabled(!busy_ && canCopy);
+    actExportCopy_->setEnabled(!busy_ && (canCopy || canCommentDocx));
     if (acceptAllBtn_) acceptAllBtn_->setEnabled(!busy_ && hasCorrectablePending);
     if (cardAcceptAllBtn_) cardAcceptAllBtn_->setEnabled(!busy_ && hasCorrectablePending);
     if (acceptAllSafeBtn_) acceptAllSafeBtn_->setEnabled(!busy_ && hasSafePending);
@@ -1342,7 +1530,7 @@ void MainWindow::populatePreview(const std::vector<TextBlock>& blocks, bool pres
     issueU16Spans_.clear();
     liveAppliedCount_ = 0;
 
-    if (blocks.empty() && filePath_.isEmpty()) {
+    if (blocks.empty() && filePath_.isEmpty() && !isScratchpad_) {
         renderWelcomeGuide();
         return;
     }
@@ -2234,9 +2422,25 @@ void MainWindow::showIssueCard(const Issue& iss) {
     ignoreBtn_->setEnabled(!busy_);
     if (resetIssueBtn_) resetIssueBtn_->setEnabled(!busy_ && hasDec);
     const bool isEnglishSpell = (iss.sourceId == "SPELL.ENGLISH");
-    addDictBtn_->setVisible(isEnglishSpell);
-    addDictBtn_->setEnabled(!busy_ && isEnglishSpell);
-    addDictBtn_->setToolTip(QString::fromUtf8("将当前英文词加入本地用户白名单，下次校审不再提示"));
+    const uint32_t origLenCp = unicode::countCodePoints(iss.original);
+    const bool canProtectTerm =
+        origLenCp >= 1 && origLenCp <= 16 &&
+        (isEnglishSpell ||
+         iss.sourceKind == "model" ||
+         iss.sourceId == "SPELL.CHINESE" ||
+         iss.sourceId == "OFFICIAL.WORDING" ||
+         iss.sourceId == "CHAR.TRADITIONAL_NORM" ||
+         iss.sourceId == "LANG.EXPRESSION" ||
+         (iss.sourceId == "TERM.PROPER_NAME" && iss.suppressAutoApply));
+    addDictBtn_->setText(isEnglishSpell ? QString::fromUtf8("加入英文白名单")
+                                        : QString::fromUtf8("加入保护词"));
+    addDictBtn_->setVisible(canProtectTerm);
+    addDictBtn_->setEnabled(!busy_ && canProtectTerm);
+    addDictBtn_->setToolTip(
+        isEnglishSpell
+            ? QString::fromUtf8("将当前英文词加入本地用户白名单，下次校审不再提示")
+            : QString::fromUtf8("将“%1”加入本地保护词典，后续规则与模型校审不再误报").arg(
+                  QString::fromStdString(iss.original)));
 }
 
 void MainWindow::clearCard() {
@@ -2483,6 +2687,7 @@ QString MainWindow::sessionFilePath() const {
 }
 
 void MainWindow::persistSession() {
+    if (isScratchpad_ || filePath_.isEmpty()) return;
     if (!saveSession()) {
         sessionNotice_ = "会话未保存：无法写入审阅记录。当前操作仍保留在窗口中，关闭前请导出报告。";
         updateNoticeSummary();
@@ -2584,6 +2789,7 @@ void MainWindow::dismissSavedSession() {
 }
 
 int MainWindow::inspectOrApplySession(bool applyChanges) {
+    if (isScratchpad_ || filePath_.isEmpty()) return 0;
     QString path = sessionFilePath();
     if (!QFileInfo::exists(path)) {
         const QFileInfo source(filePath_);
@@ -2727,7 +2933,7 @@ void MainWindow::onOpenModelConfig() {
         statusBar()->showMessage(
             modelAvailable_
                 ? QString::fromUtf8("模型包已配置就绪，可点击“深度模型校审”执行检查")
-                : QString::fromUtf8("模型配置已保存（当前使用 19 类本地增强规则引擎）"),
+                : QString::fromUtf8("模型配置已保存（当前使用 21 类本地增强规则引擎）"),
             4000);
     }
 }
@@ -3176,21 +3382,34 @@ void MainWindow::onResetIssue() {
 void MainWindow::onAddToDict() {
     const int idx = currentIndex();
     if (idx < 0) return;
-    const QString term = QString::fromStdString(issues_[idx].original).trimmed();
+    const Issue& targetIss = issues_[idx];
+    const QString term = QString::fromStdString(targetIss.original).trimmed();
     if (term.isEmpty()) {
-        statusBar()->showMessage(QString::fromUtf8("无可加入白名单的原文"), 3000);
+        statusBar()->showMessage(QString::fromUtf8("无可加入保护词典的原文"), 3000);
         return;
     }
+    const bool isEnglish = (targetIss.sourceId == "SPELL.ENGLISH");
     const bool ok = service_.addToUserDict(term);
-    if (ok) recordDecision(issues_[idx], ReviewDecision::Action::AddedToDict);
     if (ok) {
+        // 同步将当前文档内相同原文的同类待办标记为“已加入词典”，避免用户重复点击
+        const std::string targetOrig = targetIss.original;
+        for (const auto& iss : issues_) {
+            if (iss.id == targetIss.id ||
+                (iss.original == targetOrig && decisionMap_.find(iss.id) == decisionMap_.end() &&
+                 (iss.sourceId == targetIss.sourceId || iss.sourceKind == "model"))) {
+                recordDecision(iss, ReviewDecision::Action::AddedToDict, false);
+            }
+        }
+        persistSession();
         showIssueCard(issues_[idx]);
         statusBar()->showMessage(
-            QString::fromUtf8("已加入英文白名单：%1（%2）").arg(term,
-                service_.userDictPath()), 4000);
+            QString::fromUtf8("已加入%1：%2（后续校审自动保护不再误报）")
+                .arg(isEnglish ? QString::fromUtf8("英文白名单") : QString::fromUtf8("本地保护词"),
+                     term),
+            4000);
         advanceIfEnabled();
     } else {
-        statusBar()->showMessage(QString::fromUtf8("加入白名单失败"), 3000);
+        statusBar()->showMessage(QString::fromUtf8("加入保护词失败"), 3000);
     }
 }
 
@@ -3201,20 +3420,21 @@ void MainWindow::onShortcutHelp() {
         QString::fromUtf8(
             "<h3>商业化双轨校审逻辑</h3>"
             "<ul>"
-            "<li><b>自动更正项（替换 / 删除）</b>：错别字、漏字、标点、多余空格、发文字号、百分数区间、单位大小写、标题跳号、专名映射等，点击<b>接受更正</b>或<b>一键全部更正</b>后直接在正文中完成干净更正。</li>"
-            "<li><b>人工核阅项（安全提示）</b>：缺少公文要素（文号/落款/成文日期）、缺少附件清单、不存在的日期、前后数值矛盾等，系统仅提供核阅提示，<b>绝不把说明文字写入文档</b>。</li>"
+            "<li><b>自动更正项（替换 / 删除）</b>：错别字、漏字、标点、多余空格、发文字号、繁异字词、百分数区间、单位大小写、标题跳号、专名映射等，点击<b>接受更正</b>或<b>批量采纳…</b>后直接在正文中完成干净更正。</li>"
+            "<li><b>人工核阅项（安全提示）</b>：人民币大小写分位核对、表格行/列“合计”勾稽、缺少公文要素、不存在的日期、前后数值矛盾等，系统仅提供精准核阅提示或导出为 Word 页边批注，<b>绝不把提示说明文字误写入正文</b>。</li>"
             "</ul>"
             "<h3>常用快捷键</h3>"
             "<ul>"
             "<li><b>Ctrl + O</b>：打开 DOCX / TXT 文档（支持直接拖放文件）</li>"
-            "<li><b>F5</b>：开始校审（19 类内置规则引擎）</li>"
+            "<li><b>Ctrl + Shift + V</b>：粘贴文本即审（无需落盘临时文件，随手审 OA 片段）</li>"
+            "<li><b>Ctrl + Shift + C</b>：一键复制更正后的干净定稿纯文本</li>"
+            "<li><b>F5 / Shift + F5</b>：标准规则校审（21 类规则） / 深度协同校审（规则 + 双阶段轻量模型）</li>"
             "<li><b>Alt + A</b>：接受当前更正 / 标记已核阅（默认自动跳至下一条）</li>"
-            "<li><b>Ctrl + Shift + A</b>：一键全部自动更正</li>"
-            "<li><b>Alt + I</b>：忽略当前问题</li>"
-            "<li><b>Alt + Z</b>：撤销当前问题更正并恢复原文</li>"
+            "<li><b>Ctrl + Shift + A</b>：打开人在环路分级批量采纳预览</li>"
+            "<li><b>Alt + I / Alt + Z</b>：忽略当前问题 / 撤销当前更正并恢复原文</li>"
             "<li><b>Alt + ↓</b>：定位下一条待处理问题</li>"
-            "<li><b>Ctrl + S</b>：导出审阅报告（HTML / JSON）</li>"
-            "<li><b>Ctrl + Shift + S</b>：导出更正后的干净文档副本（DOCX / TXT）</li>"
+            "<li><b>Ctrl + S</b>：导出审阅报告（HTML / JSON / SARIF 2.1.0 / Unified Diff）</li>"
+            "<li><b>Ctrl + Shift + S</b>：导出文档副本（支持 Word 干净定稿 / 原生修订留痕 Track Changes / 修订+批注）</li>"
             "</ul>"));
 }
 
@@ -3227,11 +3447,11 @@ void MainWindow::onAbout() {
             "<p style='margin-top:0;color:#475569;'>版本：<b>v%2</b>（构建日期：%3 · 架构：%4）</p>"
             "<p>面向党政机关与政企办公场景的轻量级、商业化<b>纯离线公文智能校审工作台</b>。</p>"
             "<ul>"
-            "<li><b>19 类精悍内置规则引擎 + ONNX INT8 轻量中文纠错模型</b>：支持 hfl/rbt3（~36MB）与 albert-tiny-chinese（~5MB）本地离线推理，叠加同音/形近混淆集守卫，覆盖错别字、漏字、否定失当、句式杂糅、发文字号六角括号规范、百分数/概数/倍数规范、法定计量单位大小写及全文一致性检查，并预留 ELECTRA/KenLM/GGUF 扩展管理槽位。</li>"
-            "<li><b>定稿级自动更正工作流</b>：严格分离自动更正与人工核阅提示，接受即在窗口生成干净定稿并自动推进下一条。</li>"
+            "<li><b>21 类硬核内置规则引擎 + 双阶段 ONNX INT8 轻量模型</b>：覆盖人民币大小写与表格合计自动算账、OpenCC 级繁异字词规范、专名音形近模糊纠偏、发文字号六角括号规范、错字漏字、句式语病及全文一致性核查，叠加 Direct-CSC + Context-MLM 双阶段神经网络协同复核。</li>"
+            "<li><b>原生 Word 审阅生态流转</b>：支持导出干净定稿副本、Word 原生修订留痕（Track Changes）及页边核阅批注副本，并支持粘贴即审（Ctrl+Shift+V）、一键加入保护词、专名 CSV 批量导入导出及 CLI SARIF/Diff 流水线集成。</li>"
             "<li><b>安全红线承诺</b>：100% 本地离线运行，零网络外发；原文档严格只读，仅输出全新修订副本。</li>"
             "</ul>"
-            "<p style='color:#64748B;font-size:12px;'>开源组件致谢：Qt 5、libzip、Hunspell（详见 LICENSES.md）。<br/>"
+            "<p style='color:#64748B;font-size:12px;'>开源组件致谢：Qt 5、libzip、Hunspell、ONNX Runtime（详见 LICENSES.md）。<br/>"
             "<b>%5</b></p>")
             .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
                  QString::fromUtf8(PROOFREADER_VERSION),

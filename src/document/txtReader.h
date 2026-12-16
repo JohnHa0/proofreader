@@ -10,6 +10,8 @@ class TxtReader {
 public:
     static bool read(const std::string& path, const SecurityLimits& lim,
                      DocumentSnapshot& out, ReaderError& err);
+    static DocumentSnapshot fromText(const std::string& utf8Text,
+                                     const std::string& sourcePath = "");
 };
 
 }  // namespace proofreader

@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -26,6 +27,7 @@ namespace proofreader {
 namespace {
 QString statusToText(const std::string& st) {
     if (st == "historical") return QString::fromUtf8("历史旧称");
+    if (st == "forbidden") return QString::fromUtf8("禁用/慎用");
     if (st == "current") return QString::fromUtf8("现行名称");
     return QString::fromUtf8("简称/别名");
 }
@@ -34,6 +36,7 @@ QComboBox* makeStatusCombo(const std::string& status) {
     auto* cb = new QComboBox;
     cb->addItem(QString::fromUtf8("简称/别名 (abbreviation)"), QStringLiteral("abbreviation"));
     cb->addItem(QString::fromUtf8("历史旧称 (historical)"), QStringLiteral("historical"));
+    cb->addItem(QString::fromUtf8("禁用/慎用词 (forbidden)"), QStringLiteral("forbidden"));
     cb->addItem(QString::fromUtf8("现行名称 (current)"), QStringLiteral("current"));
     int idx = cb->findData(QString::fromStdString(status));
     if (idx < 0) idx = 0;
@@ -53,8 +56,8 @@ TermDictDialog::TermDictDialog(const QString& userTermDictPath, QWidget* parent)
     mainLayout->setSpacing(10);
 
     auto* tipLabel = new QLabel(QString::fromUtf8(
-        "在此维护自定义规范机构全称、简称/历史旧称映射与保护词；"
-        "保存后将与内置词典自动合并，在下次校审时生效。"));
+        "在此维护自定义规范机构全称、简称/历史旧称、禁用慎用表述及保护词（规范全称自动启用近音/形近模糊防错）；"
+        "支持 Excel / CSV 批量导入导出，保存后与内置词典自动合并。"));
     tipLabel->setWordWrap(true);
     tipLabel->setStyleSheet(QString::fromUtf8("color: #475569; font-size: 12px;"));
     mainLayout->addWidget(tipLabel);
@@ -133,6 +136,15 @@ TermDictDialog::TermDictDialog(const QString& userTermDictPath, QWidget* parent)
 
     // 底部栏
     auto* bottomLay = new QHBoxLayout;
+    auto* importCsvBtn = new QPushButton(QString::fromUtf8("导入 CSV…"));
+    importCsvBtn->setObjectName(QStringLiteral("subtleBtn"));
+    importCsvBtn->setToolTip(QString::fromUtf8("从 CSV / TSV 表格批量合并词条（列格式：规范全称,变体或禁用词,类型,备注）"));
+    auto* exportCsvBtn = new QPushButton(QString::fromUtf8("导出 CSV…"));
+    exportCsvBtn->setObjectName(QStringLiteral("subtleBtn"));
+    exportCsvBtn->setToolTip(QString::fromUtf8("将当前自定义词库导出为 UTF-8 CSV 表格文件"));
+    bottomLay->addWidget(importCsvBtn);
+    bottomLay->addWidget(exportCsvBtn);
+
     pathLabel_ = new QLabel(QString::fromUtf8("存储位置：") + dictPath_);
     pathLabel_->setStyleSheet(QString::fromUtf8("color: #64748B; font-size: 11px;"));
     pathLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -144,6 +156,9 @@ TermDictDialog::TermDictDialog(const QString& userTermDictPath, QWidget* parent)
     bottomLay->addWidget(saveBtn_);
     bottomLay->addWidget(cancelBtn_);
     mainLayout->addLayout(bottomLay);
+
+    connect(importCsvBtn, &QPushButton::clicked, this, &TermDictDialog::onImportCsv);
+    connect(exportCsvBtn, &QPushButton::clicked, this, &TermDictDialog::onExportCsv);
 
     connect(searchEdit_, &QLineEdit::textChanged, this, &TermDictDialog::onSearchChanged);
     connect(entryList_, &QListWidget::currentRowChanged, this, &TermDictDialog::onEntrySelected);
@@ -372,6 +387,65 @@ void TermDictDialog::onAddVariant() {
 void TermDictDialog::onRemoveVariant() {
     const int r = variantTable_->currentRow();
     if (r >= 0) variantTable_->removeRow(r);
+}
+
+int TermDictDialog::importCsvFromFile(const QString& csvPath, QString* errorOut) {
+    flushEditorToEntry(currentEntryIndex_);
+    QFile f(csvPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errorOut) *errorOut = QString::fromUtf8("无法读取 CSV 文件：%1").arg(f.errorString());
+        return -1;
+    }
+    const auto imported = rules::TermDictionary::parseCsv(f.readAll().toStdString());
+    if (imported.empty()) {
+        if (errorOut) *errorOut = QString::fromUtf8("CSV 文件中未解析到有效词条（格式：规范全称,变体或禁用词,类型,备注）");
+        return 0;
+    }
+    auto merged = rules::TermDictionary::load(rules::TermDictionary::toJson(entries_));
+    const auto inc = rules::TermDictionary::load(rules::TermDictionary::toJson(imported));
+    merged.merge(inc);
+    entries_ = merged.entries();
+    refreshEntryList(entries_.empty() ? -1 : static_cast<int>(entries_.size()) - 1);
+    return static_cast<int>(imported.size());
+}
+
+bool TermDictDialog::exportCsvToFile(const QString& csvPath, QString* errorOut) {
+    flushEditorToEntry(currentEntryIndex_);
+    const std::string csv = rules::TermDictionary::toCsv(entries_);
+    QSaveFile f(csvPath);
+    if (!f.open(QIODevice::WriteOnly) ||
+        f.write(csv.data(), static_cast<qint64>(csv.size())) != static_cast<qint64>(csv.size()) ||
+        !f.commit()) {
+        if (errorOut) *errorOut = f.errorString();
+        return false;
+    }
+    return true;
+}
+
+void TermDictDialog::onImportCsv() {
+    const QString p = QFileDialog::getOpenFileName(
+        this, QString::fromUtf8("导入专名与禁用词 CSV / TSV"), QString(),
+        QString::fromUtf8("表格文件 (*.csv *.tsv *.txt);;所有文件 (*)"));
+    if (p.isEmpty()) return;
+    QString err;
+    const int n = importCsvFromFile(p, &err);
+    if (n <= 0) {
+        QMessageBox::warning(this, QString::fromUtf8("导入提示"), err);
+        return;
+    }
+    QMessageBox::information(this, QString::fromUtf8("导入成功"),
+        QString::fromUtf8("已合并导入 %1 条规范词组，点击“保存并生效”即可写入本地词典。").arg(n));
+}
+
+void TermDictDialog::onExportCsv() {
+    const QString p = QFileDialog::getSaveFileName(
+        this, QString::fromUtf8("导出专名与禁用词 CSV"), QStringLiteral("custom-terminology.csv"),
+        QString::fromUtf8("CSV 文件 (*.csv)"));
+    if (p.isEmpty()) return;
+    QString err;
+    if (!exportCsvToFile(p, &err)) {
+        QMessageBox::warning(this, QString::fromUtf8("导出失败"), err);
+    }
 }
 
 bool TermDictDialog::saveToFile(QString* errorOut) {

@@ -20,10 +20,29 @@ inline rules::TermDictionary modelProtectionDictionary(const rules::TermDictiona
     for (auto& entry : entries) {
         auto& variants = entry.variants;
         variants.erase(std::remove_if(variants.begin(), variants.end(), [](const auto& variant) {
-            return variant.status == "historical";
+            return variant.status == "historical" || variant.status == "forbidden";
         }), variants.end());
         if (std::none_of(variants.begin(), variants.end(), [&](const auto& variant) { return variant.name == entry.canonical; }))
             variants.push_back({entry.canonical, "protected", {}, {}});
+    }
+    for (const auto& word : words) {
+        if (!word.empty()) entries.push_back({"user-word", word, {}, {{word, "protected", {}, {}}}});
+    }
+    return rules::TermDictionary::load(rules::TermDictionary::toJson(entries));
+}
+
+// 用户显式保护词与词典 protected 项：屏蔽中文字词规则（R13/R17/R19/R21）与专名模糊检错的同类误报
+inline rules::TermDictionary explicitUserProtectionDictionary(const rules::TermDictionary& terms,
+                                                              const std::vector<std::string>& words) {
+    std::vector<rules::TermEntry> entries;
+    for (const auto& entry : terms.entries()) {
+        std::vector<rules::TermVariant> pvars;
+        for (const auto& v : entry.variants) {
+            if (v.status == "protected" && !v.name.empty()) pvars.push_back(v);
+        }
+        if (!pvars.empty()) {
+            entries.push_back({entry.id, entry.canonical, {}, std::move(pvars)});
+        }
     }
     for (const auto& word : words) {
         if (!word.empty()) entries.push_back({"user-word", word, {}, {{word, "protected", {}, {}}}});
@@ -38,16 +57,46 @@ inline bool overlapsProtectedTerm(const Issue& issue, const std::vector<rules::T
 }
 
 inline void protectExpressionIssues(const std::vector<TextBlock>& blocks, std::vector<Issue>& issues,
-                                    const rules::TermDictionary& protection) {
+                                    const rules::TermDictionary& protection,
+                                    const rules::TermDictionary* explicitUserProtection = nullptr) {
     std::map<std::string, std::vector<rules::TermDictionary::Match>> matches;
-    std::set<std::string> relevant;
-    for (const auto& issue : issues)
-        if (issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly) relevant.insert(issue.anchor.blockId);
-    for (const auto& block : blocks)
-        if (relevant.count(block.id)) matches[block.id] = protection.match(block.textUtf8, false);
+    std::map<std::string, std::vector<rules::TermDictionary::Match>> explicitMatches;
+    std::set<std::string> relevantExpr;
+    std::set<std::string> relevantExplicit;
+
+    auto isUserSuppressibleRule = [](const Issue& iss) {
+        if (iss.fixKind == FixKind::ReviewOnly) return false;
+        return iss.sourceId == "SPELL.CHINESE" ||
+               iss.sourceId == "OFFICIAL.WORDING" ||
+               iss.sourceId == "CHAR.TRADITIONAL_NORM" ||
+               iss.sourceId == "LANG.EXPRESSION" ||
+               (iss.sourceId == "TERM.PROPER_NAME" && iss.suppressAutoApply);
+    };
+
+    for (const auto& issue : issues) {
+        if (issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly) {
+            relevantExpr.insert(issue.anchor.blockId);
+        }
+        if (explicitUserProtection && isUserSuppressibleRule(issue)) {
+            relevantExplicit.insert(issue.anchor.blockId);
+        }
+    }
+    for (const auto& block : blocks) {
+        if (relevantExpr.count(block.id)) matches[block.id] = protection.match(block.textUtf8, false);
+        if (explicitUserProtection && relevantExplicit.count(block.id)) {
+            explicitMatches[block.id] = explicitUserProtection->match(block.textUtf8, false);
+        }
+    }
     issues.erase(std::remove_if(issues.begin(), issues.end(), [&](const auto& issue) {
-        return issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly &&
-            overlapsProtectedTerm(issue, matches[issue.anchor.blockId]);
+        if (issue.sourceId == "LANG.EXPRESSION" && issue.fixKind != FixKind::ReviewOnly &&
+            overlapsProtectedTerm(issue, matches[issue.anchor.blockId])) {
+            return true;
+        }
+        if (explicitUserProtection && isUserSuppressibleRule(issue) &&
+            overlapsProtectedTerm(issue, explicitMatches[issue.anchor.blockId])) {
+            return true;
+        }
+        return false;
     }), issues.end());
 }
 

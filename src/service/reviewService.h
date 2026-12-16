@@ -14,6 +14,7 @@
 #include <QThread>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -70,7 +71,8 @@ public:
                  const QString& modelPackDir = QString(),
                  const QString& userModelConfigPath = QString(),
                  std::shared_ptr<rules::BlockCheckCache> cache = {},
-                 std::shared_ptr<ModelSession> modelSession = {})
+                 std::shared_ptr<ModelSession> modelSession = {},
+                 std::optional<DocumentSnapshot> inMemorySnapshot = std::nullopt)
         : QObject(parent), path_(path), fullMode_(fullMode),
           userDictPath_(userDictPath), userTermDictPath_(userTermDictPath),
           docTypeOverride_(docTypeOverride),
@@ -78,7 +80,9 @@ public:
           userRulesPackPath_(userRulesPackPath),
           modelPackDir_(modelPackDir),
           userModelConfigPath_(userModelConfigPath),
-          cancelFlag_(cancelFlag), cache_(std::move(cache)), modelSession_(std::move(modelSession)) {}
+          cancelFlag_(cancelFlag), cache_(std::move(cache)),
+          modelSession_(std::move(modelSession)),
+          inMemorySnapshot_(std::move(inMemorySnapshot)) {}
 
 public slots:
     void run();
@@ -103,6 +107,7 @@ private:
     std::atomic<bool>* cancelFlag_ = nullptr;
     std::shared_ptr<rules::BlockCheckCache> cache_;
     std::shared_ptr<ModelSession> modelSession_;
+    std::optional<DocumentSnapshot> inMemorySnapshot_;
 };
 
 class ReviewService : public QObject {
@@ -114,6 +119,9 @@ public:
     // 启动一次校审（快速=规则；全面=规则+模型，无模型时模型部分降级为说明）。
     void startReview(const QString& path, bool fullMode,
                      const QString& docTypeOverride = QString());
+    // 启动内存文本草稿校审（剪贴板“粘贴即审”，零临时磁盘文件落盘）。
+    void startSnapshotReview(const DocumentSnapshot& snapshot, bool fullMode,
+                             const QString& docTypeOverride = QString());
     // 请求取消当前校审（尽快生效，结果标记 cancelled）。
     void cancel();
     bool isRunning() const { return running_; }

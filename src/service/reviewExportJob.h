@@ -10,7 +10,9 @@ struct ReviewExportJob {
     std::unordered_map<std::string, ReviewDecision::Action> decisionMap_;
     exporter::ReportMeta metadata;
     bool saveReport(const QString& path, QString& error) const;
-    exporter::WriteResult saveDocx(const QString& path) const;
+    exporter::WriteResult saveDocx(const QString& path,
+                                   exporter::DocxExportMode mode = exporter::DocxExportMode::CleanCopy) const;
     bool saveTxt(const QString& path, int* appliedOut = nullptr, QString* errorOut = nullptr) const;
+    QString renderRevisedText(int* appliedOut = nullptr) const;
 };
 }

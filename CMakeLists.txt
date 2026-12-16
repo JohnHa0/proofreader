@@ -124,6 +124,8 @@ add_library(proofreader-core STATIC
   src/rules/r13ChineseTypo.cpp
   src/rules/r14OfficialCompactRules.cpp
   src/rules/r19Expression.cpp
+  src/rules/r20NumericArithmetic.cpp
+  src/rules/r21TraditionalRedline.cpp
   src/consistency/consistency.cpp
   src/rules/termDictionary.cpp
   src/rules/r09Terminology.cpp
@@ -132,6 +134,7 @@ add_library(proofreader-core STATIC
   src/export/reportHtml.cpp
   src/export/exportCommon.cpp
   src/export/reportJson.cpp
+  src/export/reportSarif.cpp
   src/export/docxCopyWriter.cpp
   src/service/reviewService.cpp
   src/service/reviewExportJob.cpp

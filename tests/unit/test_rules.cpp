@@ -198,8 +198,8 @@ private slots:
     }
     void rulePackLoadsBuiltIn() {
         const auto pack = loadRulePack(builtInRulesJson());
-        // v1.5.0 内置规则包共 19 条（R01–R19）
-        QCOMPARE(pack.rules.size(), static_cast<size_t>(19));
+        // v1.6.0 内置规则包共 21 条（R01–R21）
+        QCOMPARE(pack.rules.size(), static_cast<size_t>(21));
         QCOMPARE(pack.warnings.size(), static_cast<size_t>(0));
         int safeCount = 0;
         for (const auto& r : pack.rules) {
@@ -530,7 +530,7 @@ private slots:
             QJsonDocument::fromJson(builtInRulesJson()).object();
         QVERIFY(root.contains("package_version"));
         const auto rules = root["rules"].toArray();
-        QCOMPARE(rules.size(), 19);
+        QCOMPARE(rules.size(), 21);
         static const char* kRequired[] = {"rule_id", "version", "category",
                                           "severity", "document_types", "scope",
                                           "detector", "source_type", "enabled"};
@@ -899,6 +899,161 @@ private slots:
             QCOMPARE(runRule({makeBlock("n5", "全长20km，功率50kW，耗电100kWh，推进5G网络与IPv6部署，GDP稳步增长。")}, "UNIT.SYMBOL_NORM").size(),
                      static_cast<size_t>(0));
         }
+    }
+
+    // ---------- R20 金额大小写与表格/正文合计勾稽 + R21 繁异字词规范 + R09 专名模糊/禁用/CSV ----------
+    void r20NumericArithmeticUpperTableAndProse() {
+        // 1) 人民币大写与阿拉伯金额分位精确核对：不一致报错并附标准大写，一致零误报
+        {
+            const auto bad = runRule({makeBlock("p1", "核定经费人民币壹拾贰万伍仟元整（¥123,000.00元）。")}, "NUMERIC.ARITHMETIC");
+            QCOMPARE(bad.size(), static_cast<size_t>(1));
+            QCOMPARE(bad[0].fixKind, FixKind::ReviewOnly);
+            QCOMPARE(bad[0].safeToOfferApply, false);
+            QVERIFY2(bad[0].advisoryHint.find("壹拾贰万叁仟元整") != std::string::npos,
+                     bad[0].advisoryHint.c_str());
+
+            QCOMPARE(runRule({makeBlock("n1", "核定经费人民币壹拾贰万叁仟元整（¥123,000.00元）。")}, "NUMERIC.ARITHMETIC").size(),
+                     static_cast<size_t>(0));
+        }
+
+        // 2) 二维表格行/列“合计/总计”自动算账：列合计错报 1 处，正确表零误报，含“小计”列自动跳过防重复累加
+        {
+            auto cell = [](const char* id, const char* txt, int tid, int r, int c) {
+                TextBlock b = makeBlock(id, txt, "table");
+                b.tableId = tid;
+                b.tableRow = r;
+                b.tableCol = c;
+                b.gridSpan = 1;
+                return b;
+            };
+            const std::vector<TextBlock> badTbl = {
+                cell("c00", "部门", 1, 0, 0), cell("c01", "预算（万元）", 1, 0, 1),
+                cell("c10", "综合处", 1, 1, 0), cell("c11", "120", 1, 1, 1),
+                cell("c20", "业务处", 1, 2, 0), cell("c21", "80", 1, 2, 1),
+                cell("c30", "合计", 1, 3, 0), cell("c31", "210", 1, 3, 1),
+            };
+            const auto tblIssues = runRule(badTbl, "NUMERIC.ARITHMETIC");
+            QCOMPARE(tblIssues.size(), static_cast<size_t>(1));
+            QCOMPARE(tblIssues[0].anchor.blockId, std::string("c31"));
+            QCOMPARE(tblIssues[0].fixKind, FixKind::ReviewOnly);
+
+            const std::vector<TextBlock> goodTblWithSub = {
+                cell("g00", "项目", 2, 0, 0), cell("g01", "金额", 2, 0, 1),
+                cell("g10", "设备A", 2, 1, 0), cell("g11", "60", 2, 1, 1),
+                cell("g20", "设备B", 2, 2, 0), cell("g21", "40", 2, 2, 1),
+                cell("g30", "小计", 2, 3, 0), cell("g31", "100", 2, 3, 1),
+                cell("g40", "服务费", 2, 4, 0), cell("g41", "50", 2, 4, 1),
+                cell("g50", "合计", 2, 5, 0), cell("g51", "150", 2, 5, 1),
+            };
+            QCOMPARE(runRule(goodTblWithSub, "NUMERIC.ARITHMETIC").size(), static_cast<size_t>(0));
+        }
+
+        // 3) 正文单句闭合分项“总投资…其中”与“…，合计”加总核对（带“等”开放列举或重叠人员统计不误报）
+        {
+            const auto badProse = runRule({makeBlock("p2", "项目总投资100万元，其中中央财政60万元，地方配套30万元。")},
+                                          "NUMERIC.ARITHMETIC");
+            QCOMPARE(badProse.size(), static_cast<size_t>(1));
+            QCOMPARE(badProse[0].fixKind, FixKind::ReviewOnly);
+
+            const auto badPost = runRule({makeBlock("p3", "采购电脑12台、打印机5台，合计18台。")},
+                                         "NUMERIC.ARITHMETIC");
+            QCOMPARE(badPost.size(), static_cast<size_t>(1));
+
+            QCOMPARE(runRule({makeBlock("n2", "项目总投资100万元，其中中央财政60万元，地方配套30万元等。")},
+                             "NUMERIC.ARITHMETIC").size(), static_cast<size_t>(0));
+            QCOMPARE(runRule({makeBlock("n3", "参会共100人，其中党员60人，硕士55人。")},
+                             "NUMERIC.ARITHMETIC").size(), static_cast<size_t>(0));
+        }
+    }
+
+    void r21TraditionalVariantAndLegalRedline() {
+        // 1) 繁体复合词与异形词自动合并输出建议，safeToOfferApply=false 保持人在环路；法人代表输出 ReviewOnly 提醒
+        {
+            const auto issues = runRule(
+                {makeBlock("p1", "推進惟一檔案系統建設，請法人代表簽字。")},
+                "CHAR.TRADITIONAL_NORM");
+            bool sawTuijin = false, sawWeiyi = false, sawDangan = false, sawFaren = false;
+            for (const auto& is : issues) {
+                if (is.original.find("進") != std::string::npos && is.suggestion.find("进") != std::string::npos) {
+                    sawTuijin = true;
+                    QCOMPARE(is.safeToOfferApply, false);
+                }
+                if (is.original == "惟一" && is.suggestion == "唯一") sawWeiyi = true;
+                if (is.original == "法人代表") {
+                    sawFaren = true;
+                    QCOMPARE(is.fixKind, FixKind::ReviewOnly);
+                }
+                if (is.original.find("檔") != std::string::npos) sawDangan = true;
+            }
+            QVERIFY(sawTuijin);
+            QVERIFY(sawWeiyi);
+            QVERIFY(sawDangan);
+            QVERIFY(sawFaren);
+        }
+
+        // 2) 财务大写金额汉字与整篇港澳台繁体引文自动豁免，零误报刷屏
+        {
+            QCOMPARE(runRule({makeBlock("n1", "核定人民币壹拾贰万叁仟肆佰伍拾陆元柒角捌分整，法定代表人已签字。")},
+                             "CHAR.TRADITIONAL_NORM").size(), static_cast<size_t>(0));
+
+            const auto fullTrad = runRule(
+                {makeBlock("t1", "關於進一步加強檔案資訊系統建設與經濟發展規劃的實施意見，各級機關應當認真貫徹執行相關規定。")},
+                "CHAR.TRADITIONAL_NORM");
+            for (const auto& is : fullTrad) {
+                // 全篇高密度繁体文本不应被逐字刷屏提示繁转简
+                QVERIFY2(is.explanation.find("繁体用字") == std::string::npos, is.original.c_str());
+            }
+        }
+    }
+
+    void r09FuzzyProperNameForbiddenAndCsvRoundTrip() {
+        // 1) CSV 批量解析与导出往返 + forbidden 禁用词红线 + 5字以上机构专名音近错字/邻字颠倒模糊检出
+        const std::string csvInput =
+            "规范全称,变体或禁用词,类型,备注说明\n"
+            "国家发展和改革委员会,国家发改委,abbreviation,首次出现宜用规范全称\n"
+            "原则上同意,绝对同意,forbidden,公文禁用绝对化表述\n"
+            "新质生产力,,protected,政策热词保护\n";
+        std::vector<std::string> warns;
+        const auto entries = TermDictionary::parseCsv(csvInput, &warns);
+        QVERIFY2(warns.empty(), warns.empty() ? "" : warns.front().c_str());
+        QCOMPARE(entries.size(), static_cast<size_t>(3));
+
+        const std::string csvOut = TermDictionary::toCsv(entries);
+        std::vector<std::string> warns2;
+        const auto roundTrip = TermDictionary::parseCsv(csvOut, &warns2);
+        QVERIFY(warns2.empty());
+        QCOMPARE(roundTrip.size(), static_cast<size_t>(3));
+
+        const std::string json = TermDictionary::toJson(entries, "test-terms", "1.2.0");
+        const auto dict = TermDictionary::load(json);
+
+        // 禁用词红线检出（error）+ 机构全称音近错字模糊检出（“国家发展和改革委圆会” -> “国家发展和改革委员会”，suppressAutoApply=true）
+        RulePack pack = loadRulePack(builtInRulesJson());
+        RuleEngine engine;
+        for (auto& d : makeBuiltInDetectors()) engine.registerDetector(std::move(d));
+        engine.registerDetector(makeTermDetector(dict));
+        engine.loadRules(pack);
+
+        const auto out = engine.check(
+            {makeBlock("p1", "经国家发展和改革委圆会研究，现批复绝对同意该方案，大力发展新质生产力。")},
+            "docx");
+
+        bool foundFuzzy = false;
+        bool foundForbidden = false;
+        for (const auto& is : out) {
+            if (is.sourceId == "TERM.PROPER_NAME" && is.original == "国家发展和改革委圆会") {
+                foundFuzzy = true;
+                QCOMPARE(is.suggestion, std::string("国家发展和改革委员会"));
+                QCOMPARE(is.safeToOfferApply, false);
+            }
+            if (is.sourceId == "TERM.PROPER_NAME" && is.original == "绝对同意") {
+                foundForbidden = true;
+                QCOMPARE(is.severity, std::string("error"));
+                QCOMPARE(is.suggestion, std::string("原则上同意"));
+            }
+        }
+        QVERIFY(foundFuzzy);
+        QVERIFY(foundForbidden);
     }
 
     // ---------- 商业化门禁：任何自动替换建议绝不混入提示说明词 ----------

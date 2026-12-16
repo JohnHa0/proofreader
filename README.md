@@ -3,7 +3,7 @@
 轻量级、**离线** 的公文（DOCX/TXT）校对辅助系统。C++17 + Qt 5 Widgets，
 双架构目标：飞腾腾锐 D2000（aarch64，主）与 x86_64 Linux。
 
-当前版本 **0.8.0**。接入真实 ONNX CPU 轻量模型校审、RBT3 / ALBERT Tiny 纠错与通用语言模型复核；新增用词搭配、关联词、句式与输入异常检查，共 19 类规则，支持模型切换、扩展槽位预配置管理、专名保护和后台加载。客户端保持 100% 离线，训练工具与依赖不随客户端分发。详见 **[项目全景总结](project_summary.md)**、[升级与实测](docs/UPGRADE_0.8.0.md)、[模型接入与使用](docs/MODEL_INTEGRATION.md)、[模型评估报告](docs/MODEL_EVALUATION.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
+当前版本 **0.8.0**。集成原生 ONNX CPU 双阶段轻量模型校审（`albert-tiny` / `rbt3` INT8 纠错 + 上下文掩码语言模型复核）与 **21 类硬核本地公文规则**（`v1.6.0`，涵盖人民币大小写分位核对、表格行/列“合计”自动算账、OpenCC 级繁异字词规范、专名音形近模糊纠偏、发文字号六角括号规范、用词句式搭配及全文一致性）；支持 **Word 原生修订留痕（Track Changes）与页边批注导出**、**粘贴文本即审（`Ctrl+Shift+V`）**、**一键加入保护词**、专名词库 CSV 批量导入导出及 CLI `SARIF 2.1.0 / Unified Diff` 流水线接入。客户端保持 100% 离线，源文档绝对只读。详见 **[项目全景总结](project_summary.md)**、[升级与实测](docs/UPGRADE_0.8.0.md)、[模型接入与使用](docs/MODEL_INTEGRATION.md)、[模型评估报告](docs/MODEL_EVALUATION.md)、[使用手册](docs/USER_GUIDE.md) 与 [质量评测说明](docs/QUALITY_EVALUATION.md)。
 
 完整需求与实施计划见 [`implement.md`](implement.md)（任务书 V2.0）与
 [`实施方案.md`](实施方案.md)（任务分解 T0–T11）。
@@ -12,10 +12,14 @@
 
 最新升级详情见 [project_summary.md](project_summary.md) 与 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md)，操作说明见 [使用手册](docs/USER_GUIDE.md)。
 
-### v0.8.0 轻量模型集成、表达复核与扩展架构升级亮点
-- **原生 ONNX INT8 轻量中文纠错双模型落地**：内置纯 C++ ONNX Runtime CPU 推理、WordPiece 分词与音形混淆集解码器，随模型版提供经过两阶段蒸馏与适配的 `albert-tiny-csc-int8`（11.17 MiB，默认高查准）与 `rbt3-csc-int8`（52.49 MiB，高召回备选），支持 GUI/CLI 一键切换与跨轮次会话缓存复用。
-- **R19 用词句式表达规则 + 配套通用语言模型复核**：新增 R19 `LANG.EXPRESSION`（29 组可扩展数据化模板，覆盖动宾搭配、关联词关系、句式杂糅、语义重复、主语残缺及夹入异常字符），配合 `albert-tiny-context-int8`（11.17 MiB）对等长替换、变长改写和删除候选提供上下文对数似然倾向说明；内置规则包升至 `v1.5.0`（共 19 类规则）。
-- **专名保护与多槽位扩展管理中心**：专名词典与用户白名单自动保护对应文本不被模型或表达模板误改；模型配置中心支持主引擎后台异步校验，并为 `onnx_electra`、`kenlm_ngram`、`gguf_llm` 三类进阶模型提供预留接口、清单 SHA-256 预检与配置持久化；批量校审队列与 CLI `check/bench/apply/doctor` 全链路打通可选模型模式。
+### v0.8.0 轻量模型协同、硬核公文算账与 Word 原生修订留痕升级亮点
+- **Word 原生修订留痕（Track Changes）与核阅批注（Comments）三模态导出**：无需改动顶栏按钮密度，点击“导出更正文档”即可选择导出 **干净定稿副本**、**Word 原生修订留痕副本（`<w:del>` + `<w:ins>`，无损保留红头颜色与原字号字体 `<w:rPr>`）** 或 **修订留痕 + 页边核阅批注副本（自动生成 `word/comments.xml` 承载人工核阅项与待确认建议）**，在 Microsoft Word / WPS Office 中可直接点击“接受/拒绝修订”流转审签。
+- **新增 R20 公文金额/表格自动算账与 R21 繁异字词规范（内置规则升至 `v1.6.0` 共 21 类）**：
+  - **R20 `NUMERIC.ARITHMETIC`**：支持人民币财务大写与阿拉伯金额**分位级精确比对**（不一致时自动给出人民银行标准大写参考）、DOCX 原生二维表格横向/纵向 **“合计 / 总计”自动求和校验**（自动识别 `gridSpan` 与“小计”防重算）以及正文单句“总投资…其中…”/“…，合计”闭合分项加总核对（全部采用 `ReviewOnly` 安全提醒，绝不静默篡改业务数据）；
+  - **R21 `CHAR.TRADITIONAL_NORM`**：内置 OpenCC 级公文无歧义繁转简字词表（相邻繁体字自动合并为词级建议，自动豁免财务大写与整篇港澳台繁体引文）、《第一批异形词整理表》规范（如 `惟一→唯一`、`笔划→笔画`）及“法人代表/法定代表人”法务审慎提示。
+- **领域自适应专名模糊纠错、一键保护词与 CSV 批量词库**：R09 专名引擎新增基于二元切分索引 + 3500 字音形混淆集的**机构专名错字/邻字颠倒模糊检出**与 **禁用/慎用词（`forbidden`）** 红线检查，专名管理器支持 **CSV/TSV 批量导入导出**；问题检视坞对中文词组、模型建议与英文词统一支持一键 **“加入保护词”**，即刻消除本单位专有词汇重复误报。
+- **粘贴文本即审（`Ctrl+Shift+V`）与 CLI `SARIF / Diff` 生态集成**：支持零临时文件一键粘贴剪贴板 OA/公文片段即刻校审并 **“复制净稿”（`Ctrl+Shift+C`）**；`proofreader-cli` 新增 `check --format sarif|diff`（标准 OASIS SARIF v2.1.0 与段落级 Unified Diff）及 `apply --docx-mode clean|track-changes|comments`。
+- **原生 ONNX INT8 双阶段轻量中文纠错模型落地**：内置纯 C++ ONNX Runtime CPU 推理、WordPiece 分词与分级音形混淆集解码器，提供 `albert-tiny-csc-int8`（11.17 MiB）与逐通道保真量化校准版 `rbt3-csc-int8`（52.69 MiB），配合 `albert-tiny-context-int8`（11.17 MiB）实现 **Direct-CSC + Context-MLM 双阶段似然复核** 及 R19 `LANG.EXPRESSION`（29 组搭配/关联词/句式模板）语境评分，并预留 `onnx_electra`、`kenlm_ngram`、`gguf_llm` 三类扩展槽位管理。
 
 ### v0.7.0 全流程性能与质量体系升级亮点
 - **精确区间质量评测与缓存加速**：建立 `evaluate_quality.py` 精确码点评测门禁，引入段落级 `BlockCheckCache` 局部规则缓存、异步文档加载与后台副本导出任务（`ReviewExportJob`），以及按规则类别分组审阅与一键整组处置。
@@ -48,7 +52,7 @@
 |---|---|
 | P0 | 环境探测、CMake 工程骨架、核心 API、`proofreader-cli doctor` |
 | P1 | DOCX/TXT 解析、码点偏移映射（codepoint SourceMap） |
-| P2 | 规则引擎 R01–R19（19 类精悍公文与表达规则、错字漏字、文号与单位规范）、专名词典、Hunspell 英文拼写 |
+| P2 | 规则引擎 R01–R21（21 类精悍公文与表达规则、错字漏字、文号与单位规范）、专名词典、Hunspell 英文拼写 |
 | P3 | Qt GUI 五区商业化工作台、批量校审队列、JSON/HTML 报告、**安全** DOCX/TXT 副本导出（不改动原文） |
 | P4/P5 | ONNX Runtime CPU 轻量模型推理（`albert-tiny` / `rbt3` INT8 纠错 + 上下文复核）与 3 类扩展槽位预留 |
 | P6/P7 | 离线便携包与 DEB 打包、C++ 实模推理评测与质量回归门禁（飞腾 D2000 真机待验收） |
@@ -80,12 +84,16 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build/onnx --output-on-failure
 ./build/onnx/proofreader-cli doctor                                         # 环境、模型与扩展槽位自检
 # 查看文档结构/块（P1）
 ./build/onnx/proofreader-cli inspect path.docx --json
-# 规则模式或规则+轻量模型联合校审（--mode rules|full），输出 JSON / HTML 报告
+# 规则模式或规则+轻量模型联合校审（--mode rules|full），输出 JSON / HTML / SARIF 2.1.0 / Unified Diff
 ./build/onnx/proofreader-cli check path.docx --mode rules --format json
+./build/onnx/proofreader-cli check path.docx --mode rules --format sarif --output report.sarif
+./build/onnx/proofreader-cli check path.docx --mode rules --format diff
 ./build/onnx/proofreader-cli check path.docx --mode full --model-pack models/albert-tiny-csc-int8 --format html --output report.html
-# 副本写回：仅产新副本（绝不改动原文件；未带 --id 时仅自动应用高确定性规则，模型建议须通过 --id 显式指定）
-./build/onnx/proofreader-cli apply path.docx --output out.docx --id PUNCT.DUPLICATE#p1#2
-./build/onnx/proofreader-gui                                                # Qt 桌面审阅工作台（F5 规则 / Shift+F5 模型联合校审）
+# 副本写回：支持干净定稿 (clean) / Word 原生修订留痕 (track-changes) / 修订+页边批注 (comments)，绝不改动原文件
+./build/onnx/proofreader-cli apply path.docx --output out_clean.docx --id PUNCT.DUPLICATE#p1#2
+./build/onnx/proofreader-cli apply path.docx --output out_track.docx --docx-mode track-changes
+./build/onnx/proofreader-cli apply path.docx --output out_review.docx --docx-mode comments
+./build/onnx/proofreader-gui                                                # Qt 桌面审阅工作台（Ctrl+Shift+V 粘贴即审 / F5 规则 / Shift+F5 深度协同）
 ```
 
 ```bash
@@ -93,8 +101,8 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build/onnx --output-on-failure
 ./build/onnx/proofreader-cli bench path.docx --mode full --model-pack models/albert-tiny-csc-int8 --iterations 5 --output bench.json
 ```
 
-GUI 支持 HTML/JSON 报告（含审阅状态）、已接受建议的 DOCX/TXT 干净副本导出、问题搜索与分组/状态筛选。
-`Ctrl+O` 打开文档，`F5` 规则校审，`Shift+F5` 规则+轻量模型深度校审；规则与模型覆盖正文/标题/表格文本，页眉、页脚、脚注可只读预览。
+GUI 支持多页类 Word A4 纸张与温润宣纸护眼预览（`#FCFBF7`）、**粘贴文本即审（`Ctrl+Shift+V`）与一键复制净稿（`Ctrl+Shift+C`）**、一键加入本地保护词、HTML/JSON/SARIF/Diff 审阅报告导出，以及 DOCX 三模态副本导出（干净定稿 / Word 原生修订留痕 / 修订+核阅批注）。
+`Ctrl+O` 打开文档，`F5` 执行 21 类规则校审，`Shift+F5` 执行规则 + 双阶段轻量模型深度协同校审；规则与模型覆盖正文/标题/表格文本，页眉、页脚、脚注可只读预览。
 
 性能对比与模型评测复现见 [UPGRADE_0.8.0.md](docs/UPGRADE_0.8.0.md)、[MODEL_EVALUATION.md](docs/MODEL_EVALUATION.md) 与 [BENCHMARK.md](docs/BENCHMARK.md)。
 

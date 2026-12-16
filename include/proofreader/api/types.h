@@ -27,6 +27,10 @@ struct TextBlock {
     bool readOnly = false;               // 修订/域代码/脚注等受保护区域
     bool unsupportedForPatch = false;    // 第一版禁止回写
     std::vector<std::string> notes;      // 结构备注（图形/域代码/合并单元格等，不丢失信息）
+    int tableId = 0;                     // >0 表示所属顶层表格序号（1..N）
+    int tableRow = 0;                    // 0-based 表格行号
+    int tableCol = 0;                    // 0-based 表格起始列号
+    int gridSpan = 1;                    // 单元格横向跨列数
 };
 
 enum class FixKind : uint8_t {
@@ -50,6 +54,7 @@ struct Issue {
     std::string evidence;
     FixKind fixKind = FixKind::Replace;
     bool safeToOfferApply = false;
+    bool suppressAutoApply = false;  // 单条建议显式要求人工确认（如模糊专名匹配），不随规则默认进入高置信自动批改
 };
 
 enum class ReviewMode { Rules, CscModel, CscSuspectFragment };

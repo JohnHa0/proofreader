@@ -70,9 +70,20 @@ bool TxtReader::read(const std::string& path, const SecurityLimits& lim,
         text = QString::fromUtf8(raw);
     }
 
+    const std::string enc = out.textEncoding;
+    const bool bom = out.textHasBom;
+    out = fromText(text.toUtf8().toStdString(), path);
+    out.textEncoding = enc;
+    out.textHasBom = bom;
+    return true;
+}
+
+DocumentSnapshot TxtReader::fromText(const std::string& utf8Text,
+                                     const std::string& sourcePath) {
+    DocumentSnapshot out;
     out.kind = "txt";
-    out.sourcePath = path;
-    // 按空行分段，与 DOCX 段落走同一逻辑校审路径（P1 门禁）
+    out.sourcePath = sourcePath;
+    const QString text = QString::fromUtf8(utf8Text.data(), static_cast<int>(utf8Text.size()));
     out.textUtf8 = text.toUtf8().toStdString();
     int idx = 0;
     auto addParagraph = [&](int start, int end) {
@@ -95,7 +106,7 @@ bool TxtReader::read(const std::string& path, const SecurityLimits& lim,
         start = match.capturedEnd();
     }
     addParagraph(start, text.size());
-    return true;
+    return out;
 }
 
 }  // namespace proofreader

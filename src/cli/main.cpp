@@ -25,6 +25,7 @@
 #include "export/exportCommon.h"
 #include "export/reportHtml.h"
 #include "export/reportJson.h"
+#include "export/reportSarif.h"
 #include "rules/detectors.h"
 #include "rules/hunspellEngine.h"
 #include "rules/ruleEngine.h"
@@ -333,6 +334,7 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
         effectiveUserDict = QString::fromStdString(cfg.userDictionaryPath);
     const std::vector<std::string> userWords = loadUserDict(effectiveUserDict, resWarns);
     run.modelProtection = std::make_shared<rules::TermDictionary>(inference::modelProtectionDictionary(termDict, userWords));
+    const auto explicitUserProtection = inference::explicitUserProtectionDictionary(termDict, userWords);
 
     HunspellEngine hunspell;
     QString affPath, dicPath;
@@ -369,7 +371,7 @@ static RulesRun runRules(const QString& file, const QString& rulesPath,
                                     ? cfg.docType
                                     : snap.kind;
     run.issues = engine.check(snap.blocks, docType, partHint);
-    inference::protectExpressionIssues(snap.blocks, run.issues, *run.modelProtection);
+    inference::protectExpressionIssues(snap.blocks, run.issues, *run.modelProtection, &explicitUserProtection);
     run.ok = true;
     return run;
 }
@@ -492,7 +494,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     if (file.isEmpty()) {
         std::fprintf(stderr,
                      "usage: proofreader-cli check <file> [--mode rules|full] "
-                     "[--format json|html] [--output <path>] [--rules <path>] "
+                     "[--format json|html|sarif|diff] [--output <path>] [--rules <path>] "
                      "[--terminology <path>] [--dict-dir <path>] [--user-dict <path>] "
                      "[--config <path>] [--model-config <path>] [--model-pack <dir>]\n");
         return 2;
@@ -501,8 +503,8 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
         std::fprintf(stderr, "check: --mode 仅支持 rules 或 full（规则+轻量模型）\n");
         return 2;
     }
-    if (format != "json" && format != "html") {
-        std::fprintf(stderr, "check: --format 仅支持 json 或 html\n");
+    if (format != "json" && format != "html" && format != "sarif" && format != "diff") {
+        std::fprintf(stderr, "check: --format 仅支持 json / html / sarif / diff\n");
         return 2;
     }
 
@@ -542,6 +544,10 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
     if (format == "html") {
         // HTML 报告：文本全转义（防注入），无脚本、无外部资源（T3/T6）。
         report = exporter::renderHtmlReport(meta, snap, run.issues);
+    } else if (format == "sarif") {
+        report = exporter::renderSarifReport(meta, snap, run.issues);
+    } else if (format == "diff") {
+        report = exporter::renderUnifiedDiffReport(meta, snap, run.issues);
     } else {
         report = exporter::renderJsonReport(meta, snap, run.issues);
     }
@@ -571,7 +577,7 @@ static int cmdCheck(const QStringList& rest, const QString& mode,
 //        [--rules <path>] [--terminology <path>] [--dict-dir <path>] [--user-dict <path>]
 // 默认：未指定 --id 时接受全部 safeToOfferApply 的 issue；指定则仅接受匹配的。
 static int cmdApply(const QStringList& rest, const QString& mode, const QString& output,
-                    const QStringList& ids, const QString& rulesPath,
+                    const QStringList& ids, const QString& docxModeStr, const QString& rulesPath,
                     const QString& termsPath, const QString& dictDir,
                     const QString& userDict, const QString& configPath,
                     const QString& modelConfig, const QString& modelPack) {
@@ -589,12 +595,24 @@ static int cmdApply(const QStringList& rest, const QString& mode, const QString&
     if (file.isEmpty() || output.isEmpty()) {
         std::fprintf(stderr,
                      "usage: proofreader-cli apply <file> --output <new.docx> "
-                     "[--mode rules|full] [--id <issue_id>]... [--config <path>] "
+                     "[--mode rules|full] [--docx-mode clean|track-changes|comments] "
+                     "[--id <issue_id>]... [--config <path>] "
                      "[--model-config <path>] [--model-pack <dir>]\n");
         return 2;
     }
     if (mode != "rules" && mode != "full" && mode != "model") {
         std::fprintf(stderr, "apply: --mode 仅支持 rules 或 full\n");
+        return 2;
+    }
+    exporter::DocxExportMode exportMode = exporter::DocxExportMode::CleanCopy;
+    if (docxModeStr == "clean" || docxModeStr.isEmpty()) {
+        exportMode = exporter::DocxExportMode::CleanCopy;
+    } else if (docxModeStr == "track-changes") {
+        exportMode = exporter::DocxExportMode::TrackChanges;
+    } else if (docxModeStr == "comments") {
+        exportMode = exporter::DocxExportMode::TrackChangesWithComments;
+    } else {
+        std::fprintf(stderr, "apply: --docx-mode 仅支持 clean / track-changes / comments\n");
         return 2;
     }
     if (!output.isEmpty() && QFileInfo(output).canonicalFilePath() == QFileInfo(file).canonicalFilePath()) {
@@ -632,15 +650,29 @@ static int cmdApply(const QStringList& rest, const QString& mode, const QString&
     }
 
     const AppConfig cfg = AppConfig::resolve(configPath.toStdString());
+    exporter::DocxExportOptions docxOpts;
+    docxOpts.mode = exportMode;
+    docxOpts.author = "公文智能校审系统";
+    docxOpts.timestampIso = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+    if (exportMode == exporter::DocxExportMode::TrackChangesWithComments) {
+        for (const auto& d : decisions) {
+            if (!d.accepted || !d.issue.safeToOfferApply || d.issue.fixKind == FixKind::ReviewOnly) {
+                docxOpts.commentIssues.push_back(d.issue);
+            }
+        }
+    }
     const exporter::WriteResult r =
         exporter::DocxCopyWriter::writeCopy(file.toStdString(), output.toStdString(),
-                                            decisions, snap, cfg.securityLimits());
+                                            decisions, snap, cfg.securityLimits(), docxOpts);
     if (!r.ok) {
         std::fprintf(stderr, "apply 失败: %s\n", r.error.c_str());
         return 1;
     }
     std::printf("apply 完成: %s\n", output.toUtf8().constData());
     std::printf("  已回写 : %d\n", r.applied);
+    if (exportMode == exporter::DocxExportMode::TrackChangesWithComments) {
+        std::printf("  已批注 : %d\n", r.commented);
+    }
     std::printf("  跳过   : %d\n", r.skipped);
     std::printf("  源SHA256(前): %s\n", r.sourceSha256Before.c_str());
     std::printf("  源SHA256(后): %s\n", r.sourceSha256After.c_str());
@@ -727,16 +759,17 @@ int main(int argc, char** argv) {
     QCoreApplication::setApplicationName("proofreader");
     QCoreApplication::setApplicationVersion(PROOFREADER_VERSION);
     QCommandLineParser parser;
-    parser.setApplicationDescription("轻量级离线公文智能校审系统（19 类规则 + ONNX INT8 轻量模型）");
+    parser.setApplicationDescription("轻量级离线公文智能校审系统（21 类规则 + ONNX INT8 轻量模型）");
     parser.addHelpOption();
     QCommandLineOption versionOpt({"V", "version"}, "打印版本");
     parser.addOption(versionOpt);
     QCommandLineOption jsonOpt("json", "inspect 以 JSON 输出");
     parser.addOption(jsonOpt);
     // 子命令（如 check）的选项在此声明以避免顶层解析报错；实际语义由各 handler 解释
-    QCommandLineOption modeOpt("mode", "check: 校审模式", "rules", "rules");
-    QCommandLineOption formatOpt("format", "check: 输出格式", "json", "json");
-    QCommandLineOption outputOpt("output", "check: 结果输出路径", "path");
+    QCommandLineOption modeOpt("mode", "check/apply: 校审模式", "rules", "rules");
+    QCommandLineOption formatOpt("format", "check: 输出格式（json|html|sarif|diff）", "json", "json");
+    QCommandLineOption docxModeOpt("docx-mode", "apply: Word 导出模式（clean|track-changes|comments）", "mode", "clean");
+    QCommandLineOption outputOpt("output", "check/apply: 结果输出路径", "path");
     QCommandLineOption rulesOpt("rules", "check: 规则包路径", "path");
     QCommandLineOption termsOpt("terminology", "check: 专名词典 JSON 路径", "path");
     QCommandLineOption dictDirOpt("dict-dir", "check: Hunspell 词典目录", "path");
@@ -749,6 +782,7 @@ int main(int argc, char** argv) {
     parser.addOption(modelPackOpt);
     parser.addOption(modeOpt);
     parser.addOption(formatOpt);
+    parser.addOption(docxModeOpt);
     parser.addOption(outputOpt);
     parser.addOption(rulesOpt);
     parser.addOption(termsOpt);
@@ -778,7 +812,7 @@ int main(int argc, char** argv) {
                         parser.value(modelConfigOpt), parser.value(modelPackOpt));
     if (cmd == "apply")
         return cmdApply(args.mid(1), parser.value(modeOpt), parser.value(outputOpt),
-                        parser.values(idOpt), parser.value(rulesOpt),
+                        parser.values(idOpt), parser.value(docxModeOpt), parser.value(rulesOpt),
                         parser.value(termsOpt), parser.value(dictDirOpt),
                         parser.value(userDictOpt), parser.value(configOpt),
                         parser.value(modelConfigOpt), parser.value(modelPackOpt));

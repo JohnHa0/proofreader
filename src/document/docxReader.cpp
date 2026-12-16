@@ -564,6 +564,10 @@ PartResult walkPart(const QByteArray& xml, const std::string& partPath,
                 bs.tableRow = std::max(0, curTopRow);
                 bs.tableCol = std::max(0, curCellCol);
                 bs.gridSpan = std::max(1, curCellGridSpan);
+                blk.tableId = bs.tableId;
+                blk.tableRow = bs.tableRow;
+                blk.tableCol = bs.tableCol;
+                blk.gridSpan = bs.gridSpan;
             }
             res.styles[blk.id] = std::move(bs);
 

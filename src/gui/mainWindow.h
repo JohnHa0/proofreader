@@ -45,10 +45,16 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     bool openDocument(const QString& path);
     void requestOpenDocument(const QString& path, bool reviewAfter = false);
+    bool openPastedText(const QString& text, bool reviewAfter = true);
+    QString revisedTextContent() const;
+    bool copyRevisedTextToClipboard();
+    bool isScratchpadDocument() const { return isScratchpad_; }
     bool isBusy() const { return busy_; }
-    void requestExport(const QString& path, bool report);
+    void requestExport(const QString& path, bool report,
+                       exporter::DocxExportMode docxMode = exporter::DocxExportMode::CleanCopy);
     bool exportReport(const QString& path, QString& error) const;
-    exporter::WriteResult exportCopy(const QString& path) const;
+    exporter::WriteResult exportCopy(const QString& path,
+                                     exporter::DocxExportMode docxMode = exporter::DocxExportMode::CleanCopy) const;
     bool exportTxtCopy(const QString& path, int* appliedOut = nullptr, QString* errorOut = nullptr) const;
     QString sessionFilePath() const;
     ReviewService& service() { return service_; }
@@ -77,6 +83,8 @@ public:
 
 private slots:
     void onOpen();
+    void onPasteAndReview();
+    void onCopyRevisedText();
     void onQuickReview();
     void onFullReview();
     void onCancel();
@@ -166,6 +174,8 @@ private:
     ReviewService service_;
 
     QAction* actOpen_ = nullptr;
+    QAction* actPasteReview_ = nullptr;
+    QAction* actCopyRevised_ = nullptr;
     QAction* actQuick_ = nullptr;
     QAction* actFull_ = nullptr;
     QAction* actCancel_ = nullptr;
@@ -198,6 +208,7 @@ private:
     QPushButton* nextPageBtn_ = nullptr;
     QLabel* pageInfoLabel_ = nullptr;
     QLabel* previewAppliedBadge_ = nullptr;
+    QPushButton* copyRevisedBtn_ = nullptr;
     QPushButton* openExternalBtn_ = nullptr;
 
     QWidget* sessionBanner_ = nullptr;
@@ -259,6 +270,8 @@ private:
     bool syncingViewControls_ = false;
     unsigned modelProbeGeneration_ = 0;
     QString filePath_;
+    bool isScratchpad_ = false;
+    DocumentSnapshot loadedSnapshot_;
     bool lastFullMode_ = false;
     std::vector<TextBlock> blocks_;
     std::map<std::string, BlockStyle> previewStyles_;

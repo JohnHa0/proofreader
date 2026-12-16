@@ -14,6 +14,21 @@
 
 namespace proofreader::exporter {
 
+// DOCX 导出模式（借鉴 LanguageTool / OOXML 政企流转工作流）：
+enum class DocxExportMode : uint8_t {
+    CleanCopy = 0,               // 干净定稿副本（直接覆写普通 w:t 文本，默认）
+    TrackChanges = 1,            // Word 原生修订留痕副本（<w:del> + <w:ins>，完整继承原 <w:rPr> 字体样式）
+    TrackChangesWithComments = 2 // Word 修订留痕 + 待核/核阅提示页边批注副本（含 word/comments.xml）
+};
+
+struct DocxExportOptions {
+    DocxExportMode mode = DocxExportMode::CleanCopy;
+    std::string author = "公文智能校审";
+    std::string initials = "校";
+    std::string timestampIso;           // 为空时自动取当前 UTC ISO-8601
+    std::vector<Issue> commentIssues;   // 在 TrackChangesWithComments 模式下写为 Word 页边批注气泡的条目
+};
+
 // 单个 issue 的回写决定（默认拒绝，须显式接受）。
 struct ApplyDecision {
     Issue issue;
@@ -23,7 +38,8 @@ struct ApplyDecision {
 struct WriteResult {
     bool ok = false;
     std::string error;   // ok=false 时的原因
-    int applied = 0;     // 实际回写成功的 issue 数
+    int applied = 0;     // 实际回写成功的修订/更正 issue 数
+    int commented = 0;   // 实际注入成功的 Word 页边批注数
     int skipped = 0;     // 因不满足白名单被跳过的 issue 数
     std::string outputPath;
     std::string sourceSha256Before;  // 源文件 SHA256（写前）
@@ -42,6 +58,13 @@ public:
                                  const std::vector<ApplyDecision>& decisions,
                                  const DocumentSnapshot& snap,
                                  const SecurityLimits& lim);
+
+    static WriteResult writeCopy(const std::string& srcPath,
+                                 const std::string& outPath,
+                                 const std::vector<ApplyDecision>& decisions,
+                                 const DocumentSnapshot& snap,
+                                 const SecurityLimits& lim,
+                                 const DocxExportOptions& options);
 };
 
 }  // namespace proofreader::exporter

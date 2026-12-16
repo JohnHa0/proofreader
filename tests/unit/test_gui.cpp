@@ -581,8 +581,8 @@ private slots:
         QVERIFY(QFile::exists(packPath));
 
         QVERIFY(dlg.resetToBuiltInPack());
-        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.5.0"));
-        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(19));
+        QCOMPARE(dlg.activeRulePack().packageVersion, std::string("1.6.0"));
+        QCOMPARE(dlg.activeRulePack().rules.size(), static_cast<size_t>(21));
     }
 
     void commercialDocxAutoCorrectWithoutAdvisoryPollution() {
@@ -1131,6 +1131,80 @@ private slots:
 
         ModelConfigDialog mdlg2(mcfgPath);
         QCOMPARE(mdlg2.runtimeConfig().accuracyProfile, std::string("precision_guard"));
+    }
+
+    void pasteToReviewOneClickChineseProtectAndTermCsvDialog() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+
+        MainWindow w;
+        w.resize(1280, 800);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        w.service().setUserDictPath(tmp.path() + "/user-dict.txt");
+        w.service().setUserTermDictPath(tmp.path() + "/user-terms.json");
+        w.service().setUserRulesOverridePath(tmp.path() + "/user-ov.json");
+        w.service().setUserRulesPackPath(tmp.path() + "/user-pack.json");
+        w.service().setUserModelConfigPath(tmp.path() + "/user-model.json");
+
+        // 1) 粘贴文本即审（零落盘临时文件）：自动检出“研究，，决定”与“布署”，并可一键复制更正后净稿
+        QVERIFY(w.openPastedText(QString::fromUtf8("经研究，，决定抓好工作布署。"), true));
+        QVERIFY(w.isScratchpadDocument());
+        auto* tree = w.findChild<QTreeWidget*>();
+        QVERIFY(tree);
+        QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() >= 2, 10000);
+
+        // 选中中文词“布署”，点击“加入保护词” -> 写入用户保护词典，再次粘贴校审时“布署”不再报错
+        int bushuRow = -1;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            if (tree->topLevelItem(i)->text(2) == QString::fromUtf8("布署")) {
+                bushuRow = i;
+                break;
+            }
+        }
+        QVERIFY(bushuRow >= 0);
+        tree->setCurrentItem(tree->topLevelItem(bushuRow));
+        const auto shotDir = qEnvironmentVariable("PROOF_SCREENSHOT_DIR");
+        if (!shotDir.isEmpty()) {
+            QDir().mkpath(shotDir);
+            w.resize(1360, 860);
+            QTest::qWait(40);
+            w.grab().save(shotDir + "/paste-protect-studio.png");
+        }
+        QVERIFY(QMetaObject::invokeMethod(&w, "onAddToDict", Qt::DirectConnection));
+        QCOMPARE(tree->topLevelItem(bushuRow)->text(4), QString::fromUtf8("已加入词典"));
+
+        // 采纳剩余高置信修改并复制净稿全文
+        QCOMPARE(w.acceptAllSafe(), 1);
+        QCOMPARE(w.revisedTextContent(), QString::fromUtf8("经研究，决定抓好工作布署。"));
+        QVERIFY(w.copyRevisedTextToClipboard());
+
+        // 重新触发粘贴校审：已被保护的“布署”应零误报，仅剩重复标点 1 项
+        QVERIFY(w.openPastedText(QString::fromUtf8("经研究，，决定抓好工作布署。"), true));
+        QTRY_VERIFY_WITH_TIMEOUT(!w.isBusy() && tree->topLevelItemCount() == 1, 10000);
+        QCOMPARE(tree->topLevelItem(0)->text(2), QString::fromUtf8("，，"));
+
+        // 2) TermDictDialog CSV 批量导入与导出闭环测试
+        const QString csvIn = tmp.path() + "/dept_terms.csv";
+        {
+            QFile cf(csvIn);
+            QVERIFY(cf.open(QIODevice::WriteOnly));
+            cf.write("规范全称,变体或禁用词,类型,备注说明\n"
+                     "数字化转型办公室,数转办,abbreviation,内部简称\n"
+                     "依规办理,特事特办,forbidden,慎用表述\n");
+        }
+        TermDictDialog tdlg(tmp.path() + "/user-terms.json");
+        QString err;
+        const int imported = tdlg.importCsvFromFile(csvIn, &err);
+        QVERIFY2(imported == 2, qPrintable(err));
+
+        const QString csvOut = tmp.path() + "/dept_terms_out.csv";
+        QVERIFY2(tdlg.exportCsvToFile(csvOut, &err), qPrintable(err));
+        QFile outCheck(csvOut);
+        QVERIFY(outCheck.open(QIODevice::ReadOnly));
+        const QString exportedCsv = QString::fromUtf8(outCheck.readAll());
+        QVERIFY(exportedCsv.contains(QString::fromUtf8("数字化转型办公室")));
+        QVERIFY(exportedCsv.contains(QString::fromUtf8("forbidden")));
     }
 };
 QTEST_MAIN(TestGui)

@@ -1,6 +1,6 @@
 {
   "package": "builtin",
-  "package_version": "1.5.0",
+  "package_version": "1.6.0",
   "rules": [
     {
       "rule_id": "PUNCT.DUPLICATE",
@@ -410,6 +410,50 @@
       "source_title": "用词搭配、关联词、句式杂糅、语义重复与主语结构检查",
       "source_clause": "",
       "effective_from": "2026-12-01",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "NUMERIC.ARITHMETIC",
+      "version": "1.0.0",
+      "category": "consistency",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "numeric-arithmetic",
+      "source_type": "product-rule",
+      "source_title": "数理加总与人民币大写金额核验（表格横纵合计、句内总分闭合、大小写金额互校；仅提示不自动改数）",
+      "source_clause": "",
+      "effective_from": "2026-12-11",
+      "effective_to": null,
+      "autofix_safe": false,
+      "enabled": true
+    },
+    {
+      "rule_id": "CHAR.TRADITIONAL_NORM",
+      "version": "1.0.0",
+      "category": "typo",
+      "severity": "warning",
+      "document_types": [
+        "all"
+      ],
+      "scope": [
+        "body",
+        "title",
+        "table"
+      ],
+      "detector": "traditional-norm",
+      "source_type": "product-rule",
+      "source_title": "繁简异体混用与规范词形检查（参考《通用规范汉字表》与异形词整理表方向，支持全文繁体稿自动豁免）",
+      "source_clause": "",
+      "effective_from": "2026-12-11",
       "effective_to": null,
       "autofix_safe": false,
       "enabled": true

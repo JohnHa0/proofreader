@@ -90,14 +90,22 @@ void ReviewWorker::run() {
         return;
     }
 
-    const auto sourceHash = exporter::fileSha256Hex(path_.toStdString());
     const AppConfig cfg = AppConfig::resolve();
-    DocumentReader reader(cfg.securityLimits());
-    if (!reader.load(path_.toStdString())) {
-        emit failed(QString::fromStdString(reader.lastError()));
-        return;
+    DocumentSnapshot loadedSnap;
+    std::string sourceHash;
+    if (inMemorySnapshot_.has_value()) {
+        loadedSnap = *inMemorySnapshot_;
+        sourceHash = exporter::sha256Hex(loadedSnap.textUtf8);
+    } else {
+        sourceHash = exporter::fileSha256Hex(path_.toStdString());
+        DocumentReader reader(cfg.securityLimits());
+        if (!reader.load(path_.toStdString())) {
+            emit failed(QString::fromStdString(reader.lastError()));
+            return;
+        }
+        loadedSnap = reader.snapshot();
     }
-    const DocumentSnapshot& snap = reader.snapshot();
+    const DocumentSnapshot& snap = loadedSnap;
 
     emit progress(12, "准备规则引擎");
     if (cancelled_()) {
@@ -107,7 +115,8 @@ void ReviewWorker::run() {
 
     ReviewResult result;
     result.sourceSha256 = sourceHash;
-    if (sourceHash.empty() || sourceHash != exporter::fileSha256Hex(path_.toStdString())) {
+    if (!inMemorySnapshot_.has_value() &&
+        (sourceHash.empty() || sourceHash != exporter::fileSha256Hex(path_.toStdString()))) {
         emit failed("文档在读取期间发生变化，请重新校审");
         return;
     }
@@ -233,7 +242,8 @@ void ReviewWorker::run() {
     const auto issues = engine.check(snap.blocks, docType, result.partHint, obs);
     result.issues = issues;
     const auto protection = inference::modelProtectionDictionary(termDict, userWords);
-    inference::protectExpressionIssues(snap.blocks, result.issues, protection);
+    const auto explicitUserProt = inference::explicitUserProtectionDictionary(termDict, userWords);
+    inference::protectExpressionIssues(snap.blocks, result.issues, protection, &explicitUserProt);
 
     if (cancelled_()) {
         result.cancelled = true;
@@ -545,6 +555,50 @@ void ReviewService::startReview(const QString& path, bool fullMode,
                      this, &ReviewService::progress);
     // Deliver the public terminal signal only after thread cleanup. A caller can
     // immediately start the next review from its finished/failed/cancelled slot.
+    auto result = std::make_shared<ReviewResult>();
+    auto error = std::make_shared<QString>();
+    auto wasCancelled = std::make_shared<bool>(false);
+    QThread* t = thread_;
+    QObject::connect(worker_, &ReviewWorker::finished, worker_,
+        [result, t](ReviewResult r) { *result = std::move(r); t->quit(); });
+    QObject::connect(worker_, &ReviewWorker::failed, worker_,
+        [error, t](const QString& e) { *error = e; t->quit(); });
+    QObject::connect(worker_, &ReviewWorker::cancelled, worker_,
+        [wasCancelled, t]() { *wasCancelled = true; t->quit(); });
+    QObject::connect(t, &QThread::finished, worker_, &QObject::deleteLater);
+    QObject::connect(t, &QThread::finished, this,
+        [this, t, result, error, wasCancelled]() {
+            t->wait();
+            running_ = false;
+            worker_ = nullptr;
+            thread_ = nullptr;
+            t->deleteLater();
+            if (*wasCancelled) emit reviewCancelled();
+            else if (!error->isEmpty()) emit reviewFailed(*error);
+            else emit reviewFinished(std::move(*result));
+        });
+
+    running_ = true;
+    thread_->start();
+}
+
+void ReviewService::startSnapshotReview(const DocumentSnapshot& snapshot, bool fullMode,
+                                        const QString& docTypeOverride) {
+    if (running_) return;
+    cancelFlag_.store(false);
+
+    thread_ = new QThread(this);
+    const QString dictPath =
+        userDictPath_.isEmpty() ? defaultUserDictPath() : userDictPath_;
+    worker_ = new ReviewWorker(QString(), fullMode, dictPath, &cancelFlag_, nullptr,
+                               userTermDictPath(), docTypeOverride, userRulesOverridePath(),
+                               userRulesPackPath(), activeModelPackDir(), userModelConfigPath(),
+                               cache_, modelSession_, snapshot);
+    worker_->moveToThread(thread_);
+
+    QObject::connect(thread_, &QThread::started, worker_, &ReviewWorker::run);
+    QObject::connect(worker_, &ReviewWorker::progress,
+                     this, &ReviewService::progress);
     auto result = std::make_shared<ReviewResult>();
     auto error = std::make_shared<QString>();
     auto wasCancelled = std::make_shared<bool>(false);

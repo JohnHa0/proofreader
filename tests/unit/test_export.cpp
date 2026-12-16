@@ -23,6 +23,7 @@
 #include "export/docxCopyWriter.h"
 #include "export/exportCommon.h"
 #include "export/reportJson.h"
+#include "export/reportSarif.h"
 #include "proofreader/api/types.h"
 #include "rules/detectors.h"
 #include "rules/ruleEngine.h"
@@ -102,6 +103,126 @@ private slots:
         QVERIFY(loadSnap(out, corrected));
         QCOMPARE(corrected.blocks.front().textUtf8, std::string("甲，乙，丙，"));
         QCOMPARE(result.sourceSha256Before, result.sourceSha256After);
+    }
+
+    void trackChangesAndCommentsAndSarifDiffExport() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const auto src = (tmp.path() + "/track_src.docx").toStdString();
+        const std::string contentTypesXml =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+            "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+            "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+            "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+            "</Types>";
+        const std::string relsXml =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "</Relationships>";
+        const std::string docXml =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+            "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+            "<w:body>"
+            "<w:p><w:r><w:rPr><w:b/><w:color w:val=\"CC0000\"/></w:rPr><w:t>国办发[2026]03号</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>核定经费人民币壹拾贰万伍仟元整（¥123,000.00元），研究，，决定部署。</w:t></w:r></w:p>"
+            "</w:body></w:document>";
+
+        {
+            int err = 0;
+            auto* zip = zip_open(src.c_str(), ZIP_CREATE | ZIP_EXCL, &err);
+            QVERIFY(zip);
+            auto addPart = [&](const char* name, const std::string& body) {
+                auto* s = zip_source_buffer(zip, body.data(), body.size(), 0);
+                QVERIFY(zip_file_add(zip, name, s, 0) >= 0);
+            };
+            addPart("[Content_Types].xml", contentTypesXml);
+            addPart("word/_rels/document.xml.rels", relsXml);
+            addPart("word/document.xml", docXml);
+            QCOMPARE(zip_close(zip), 0);
+        }
+        const std::string origSha = fileSha256Hex(src);
+
+        DocumentSnapshot snap;
+        QVERIFY(loadSnap(src, snap));
+        rules::RuleEngine engine;
+        for (auto& d : rules::makeBuiltInDetectors()) engine.registerDetector(std::move(d));
+        engine.loadRules(rules::loadRulePack(rules::builtInRulesJson()));
+        const auto issues = engine.check(snap.blocks, "docx", "word/document.xml");
+
+        std::vector<ApplyDecision> decisions;
+        DocxExportOptions opts;
+        opts.mode = DocxExportMode::TrackChangesWithComments;
+        opts.author = "测试核稿人";
+        opts.timestampIso = "2026-12-12T10:00:00Z";
+        for (const auto& iss : issues) {
+            if (iss.safeToOfferApply && isApplySupported(snap, iss)) {
+                decisions.push_back({iss, true});
+            } else if (isPatchLocationSafe(snap, iss)) {
+                opts.commentIssues.push_back(iss);
+            }
+        }
+        QVERIFY(decisions.size() >= 2);
+        QVERIFY(!opts.commentIssues.empty());
+
+        const auto out = (tmp.path() + "/track_comments.docx").toStdString();
+        const auto res = DocxCopyWriter::writeCopy(src, out, decisions, snap, {}, opts);
+        QVERIFY2(res.ok, res.error.c_str());
+        QVERIFY(res.applied >= 2);
+        QVERIFY(res.commented >= 1);
+        QCOMPARE(fileSha256Hex(src), origSha);
+
+        // 读取生成的 ZIP 包校验 OOXML Track Changes 与 comments.xml 结构完整性
+        auto readZipPart = [](const std::string& zipPath, const char* entryName) -> std::string {
+            int zerr = 0;
+            zip_t* z = zip_open(zipPath.c_str(), ZIP_RDONLY, &zerr);
+            if (!z) return {};
+            zip_stat_t st;
+            zip_stat_init(&st);
+            if (zip_stat(z, entryName, 0, &st) != 0) { zip_close(z); return {}; }
+            zip_file_t* zf = zip_fopen(z, entryName, 0);
+            if (!zf) { zip_close(z); return {}; }
+            std::string buf(st.size, '\0');
+            zip_fread(zf, buf.data(), st.size);
+            zip_fclose(zf);
+            zip_close(z);
+            return buf;
+        };
+
+        const std::string outDocXml = readZipPart(out, "word/document.xml");
+        const std::string outCommentsXml = readZipPart(out, "word/comments.xml");
+        const std::string outRelsXml = readZipPart(out, "word/_rels/document.xml.rels");
+        const std::string outTypesXml = readZipPart(out, "[Content_Types].xml");
+
+        QVERIFY2(outDocXml.find("<w:del ") != std::string::npos &&
+                 outDocXml.find("<w:delText") != std::string::npos, outDocXml.c_str());
+        QVERIFY2(outDocXml.find("<w:ins ") != std::string::npos, outDocXml.c_str());
+        // 原 <w:rPr> 红色加粗样式在修订节点中必须无损保留
+        QVERIFY2(outDocXml.find("<w:color w:val=\"CC0000\"/>") != std::string::npos, outDocXml.c_str());
+        QVERIFY2(outDocXml.find("w:commentRangeStart") != std::string::npos &&
+                 outDocXml.find("w:commentReference") != std::string::npos, outDocXml.c_str());
+        QVERIFY2(outCommentsXml.find("<w:comments") != std::string::npos &&
+                 outCommentsXml.find("壹拾贰万叁仟元整") != std::string::npos, outCommentsXml.c_str());
+        QVERIFY2(outRelsXml.find("relationships/comments") != std::string::npos, outRelsXml.c_str());
+        QVERIFY2(outTypesXml.find("/word/comments.xml") != std::string::npos, outTypesXml.c_str());
+
+        // 同时验证 SARIF 2.1.0 与 Unified Diff 渲染合法性
+        ReportMeta meta;
+        meta.sourcePath = src;
+        meta.kind = "docx";
+        meta.runMode = "rules";
+        meta.softwareVersion = "0.8.0";
+        meta.rulesPackVersion = "1.6.0";
+        const std::string sarif = renderSarifReport(meta, snap, issues);
+        const auto sarifDoc = QJsonDocument::fromJson(QByteArray::fromStdString(sarif));
+        QVERIFY(sarifDoc.isObject());
+        QCOMPARE(sarifDoc.object().value("version").toString(), QStringLiteral("2.1.0"));
+        QVERIFY(!sarifDoc.object().value("runs").toArray().isEmpty());
+
+        const std::string udiff = renderUnifiedDiffReport(meta, snap, issues);
+        QVERIFY2(udiff.find("--- a/") != std::string::npos &&
+                 udiff.find("+国办发〔2026〕3号") != std::string::npos &&
+                 udiff.find("NUMERIC.ARITHMETIC") != std::string::npos, udiff.c_str());
     }
 
 private:
@@ -423,7 +544,7 @@ void TestExport::ruleToApplyE2E() {
 
     // 真实规则包：PUNCT.DUPLICATE 已开启 autofix_safe（package 1.4.0）。
     const rules::RulePack pack = rules::loadRulePack(rulesJson);
-    QCOMPARE(pack.packageVersion, std::string("1.5.0"));
+    QCOMPARE(pack.packageVersion, std::string("1.6.0"));
     bool dupRuleSafe = false;
     for (const auto& r : pack.rules)
         if (r.ruleId == "PUNCT.DUPLICATE") dupRuleSafe = r.autofixSafe;

@@ -51,6 +51,19 @@ private slots:
         const auto fullBench = QJsonDocument::fromJson(fullBenchRaw).object();
         QCOMPARE(fullBench["iterations"].toInt(), 2);
         QCOMPARE(fullBench["run_mode"].toString(), QStringLiteral("rules"));
+
+        // 验证 check --format sarif / diff 与 apply --docx-mode comments
+        const QByteArray sarifRaw = run({"check", source, "--format", "sarif"}, 0);
+        const auto sarifObj = QJsonDocument::fromJson(sarifRaw).object();
+        QCOMPARE(sarifObj["version"].toString(), QStringLiteral("2.1.0"));
+
+        const QByteArray diffRaw = run({"check", source, "--format", "diff"}, 0);
+        QVERIFY2(diffRaw.contains("--- a/") && diffRaw.contains("+++ b/"), diffRaw.constData());
+
+        const QString commentDocx = tmp.path() + "/cli_comments.docx";
+        const QByteArray applyCommentsOut = run({"apply", source, "--output", commentDocx, "--docx-mode", "comments"}, 0);
+        QVERIFY2(applyCommentsOut.contains("已批注"), applyCommentsOut.constData());
+        QVERIFY(QFile::exists(commentDocx));
     }
 };
 QTEST_GUILESS_MAIN(TestCli)

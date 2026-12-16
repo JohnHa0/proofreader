@@ -6,6 +6,8 @@
 #include <zip.h>
 
 #include <QByteArray>
+#include <QDateTime>
+#include <QRegularExpression>
 #include <QString>
 #include <QXmlStreamReader>
 
@@ -13,6 +15,7 @@
 #include <cctype>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <tuple>
 #include <string>
 #include <unistd.h>
@@ -112,6 +115,22 @@ std::string xmlEscape(const std::string& s) {
             case '&': o += "&amp;"; break;
             case '<': o += "&lt;"; break;
             case '>': o += "&gt;"; break;
+            default: o += static_cast<char>(c); break;
+        }
+    }
+    return o;
+}
+
+std::string xmlAttrEscape(const std::string& s) {
+    std::string o;
+    o.reserve(s.size());
+    for (const unsigned char c : s) {
+        switch (c) {
+            case '&': o += "&amp;"; break;
+            case '<': o += "&lt;"; break;
+            case '>': o += "&gt;"; break;
+            case '"': o += "&quot;"; break;
+            case '\'': o += "&apos;"; break;
             default: o += static_cast<char>(c); break;
         }
     }
@@ -326,6 +345,275 @@ void removeFile(const std::string& p) {
     if (!p.empty()) std::remove(p.c_str());
 }
 
+bool isXmlWs(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+struct RunEnvelope {
+    bool ok = false;
+    size_t runStart = 0;
+    size_t runEnd = 0;
+    std::string ns = "w:";
+    std::string rPrXml;
+    std::string leadingSiblingsXml;
+};
+
+// 解析包裹单个 <w:t>...</w:t> 的外层 <w:r>...</w:r> 边界与 <w:rPr> 样式片段。
+// 若该 <w:t> 之后在同一 <w:r> 内还跟有其他子节点，则返回 ok=false 保守跳过，绝不破坏结构。
+RunEnvelope locateRunEnvelope(const std::string& base, const TargetLoc& loc) {
+    RunEnvelope env;
+    if (!loc.found || loc.isDel || loc.selfClosing) return env;
+    if (loc.contentStart == 0 || loc.contentEnd >= base.size()) return env;
+
+    // 1) 回溯找到 <w:t ...> 的 '<'，前向找到 </w:t> 的 '>'
+    size_t wtOpen = loc.contentStart - 1;
+    while (wtOpen > 0 && base[wtOpen] != '<') --wtOpen;
+    if (base[wtOpen] != '<') return env;
+
+    if (base.compare(wtOpen, 4, "<w:t") == 0) {
+        env.ns = "w:";
+    } else if (base.compare(wtOpen, 2, "<t") == 0 &&
+               (base[wtOpen + 2] == '>' || isXmlWs(base[wtOpen + 2]))) {
+        env.ns = "";
+    } else {
+        return env;
+    }
+
+    size_t wtCloseEnd = loc.contentEnd;
+    while (wtCloseEnd < base.size() && base[wtCloseEnd] != '>') ++wtCloseEnd;
+    if (wtCloseEnd >= base.size()) return env;
+    ++wtCloseEnd;  // 指向 </w:t> 之后
+
+    // 2) <w:t> 之后紧跟的（忽略空白）必须是 </w:r>
+    size_t afterWt = wtCloseEnd;
+    while (afterWt < base.size() && isXmlWs(base[afterWt])) ++afterWt;
+    const std::string rCloseTag = "</" + env.ns + "r>";
+    if (base.compare(afterWt, rCloseTag.size(), rCloseTag) != 0) return env;
+    env.runEnd = afterWt + rCloseTag.size();
+
+    // 3) 从 wtOpen 向前查找最近的 <w:r> 或 <w:r ...>（中间不得跨过 </w:r>）
+    const std::string rOpenPrefix = "<" + env.ns + "r";
+    size_t scan = wtOpen;
+    size_t rOpen = std::string::npos;
+    while (scan > 0) {
+        --scan;
+        if (base[scan] != '<') continue;
+        if (base.compare(scan, rCloseTag.size(), rCloseTag) == 0) return env;
+        if (base.compare(scan, rOpenPrefix.size(), rOpenPrefix) == 0) {
+            const size_t nextIdx = scan + rOpenPrefix.size();
+            if (nextIdx < base.size() && (base[nextIdx] == '>' || isXmlWs(base[nextIdx]))) {
+                rOpen = scan;
+                break;
+            }
+        }
+    }
+    if (rOpen == std::string::npos) return env;
+    size_t rOpenEnd = rOpen + rOpenPrefix.size();
+    while (rOpenEnd < wtOpen && base[rOpenEnd] != '>') ++rOpenEnd;
+    if (rOpenEnd >= wtOpen) return env;
+    ++rOpenEnd;  // 指向 <w:r...> 之后
+
+    // 4) 检查 [rOpenEnd, wtOpen) 之间的内容：提取可选 <w:rPr>...</w:rPr>，拒绝含另一个 <w:t>
+    size_t innerPos = rOpenEnd;
+    while (innerPos < wtOpen && isXmlWs(base[innerPos])) ++innerPos;
+    const std::string rPrOpenPrefix = "<" + env.ns + "rPr";
+    const std::string rPrCloseTag = "</" + env.ns + "rPr>";
+    if (innerPos < wtOpen && base.compare(innerPos, rPrOpenPrefix.size(), rPrOpenPrefix) == 0) {
+        const size_t afterName = innerPos + rPrOpenPrefix.size();
+        if (afterName < wtOpen &&
+            (base[afterName] == '>' || base[afterName] == '/' || isXmlWs(base[afterName]))) {
+            size_t tagClose = afterName;
+            while (tagClose < wtOpen && base[tagClose] != '>') ++tagClose;
+            if (tagClose >= wtOpen) return env;
+            if (base[tagClose - 1] == '/') {
+                env.rPrXml = base.substr(innerPos, tagClose + 1 - innerPos);
+                innerPos = tagClose + 1;
+            } else {
+                const size_t closePos = base.find(rPrCloseTag, tagClose + 1);
+                if (closePos == std::string::npos || closePos + rPrCloseTag.size() > wtOpen) return env;
+                env.rPrXml = base.substr(innerPos, closePos + rPrCloseTag.size() - innerPos);
+                innerPos = closePos + rPrCloseTag.size();
+            }
+        }
+    }
+    while (innerPos < wtOpen && isXmlWs(base[innerPos])) ++innerPos;
+    if (innerPos < wtOpen) {
+        const std::string rem = base.substr(innerPos, wtOpen - innerPos);
+        // 若前置兄弟含其他 <w:t> / <w:delText> / <w:fldChar> 则放弃切分
+        if (rem.find("<" + env.ns + "t") != std::string::npos ||
+            rem.find("<" + env.ns + "delText") != std::string::npos ||
+            rem.find("fldChar") != std::string::npos) {
+            return env;
+        }
+        env.leadingSiblingsXml = rem;
+    }
+
+    env.runStart = rOpen;
+    env.ok = true;
+    return env;
+}
+
+int scanMaxXmlId(const std::vector<Member>& members) {
+    static const QRegularExpression kIdRe(QStringLiteral("(?:w:id|\\bid)=\"(\\d+)\""));
+    int maxId = 0;
+    for (const auto& m : members) {
+        if (m.name.rfind("word/", 0) != 0 || m.name.size() < 4 ||
+            m.name.substr(m.name.size() - 4) != ".xml") {
+            continue;
+        }
+        const QString q = QString::fromUtf8(m.data.data(), static_cast<int>(m.data.size()));
+        auto it = kIdRe.globalMatch(q);
+        while (it.hasNext()) {
+            const int v = it.next().captured(1).toInt();
+            if (v > maxId) maxId = v;
+        }
+    }
+    return maxId;
+}
+
+std::string severityCn(const std::string& sev) {
+    if (sev == "error") return "错误";
+    if (sev == "warning") return "警告";
+    return "建议";
+}
+
+std::vector<std::string> buildCommentLines(const Issue& iss) {
+    std::vector<std::string> lines;
+    std::string head = "【" + severityCn(iss.severity);
+    if (!iss.sourceId.empty()) head += " · " + iss.sourceId;
+    head += "】";
+    if (iss.fixKind == FixKind::Delete && iss.suggestion.empty()) {
+        head += "建议删除“" + iss.original + "”";
+    } else if (iss.fixKind == FixKind::Replace && !iss.suggestion.empty()) {
+        head += "建议将“" + iss.original + "”改为“" + iss.suggestion + "”";
+    } else if (!iss.advisoryHint.empty()) {
+        head += iss.advisoryHint;
+    } else {
+        head += "请人工核实此处表述";
+    }
+    lines.push_back(std::move(head));
+    if (!iss.explanation.empty() && iss.explanation != iss.advisoryHint) {
+        lines.push_back("说明：" + iss.explanation);
+    }
+    return lines;
+}
+
+std::string renderCommentEntryXml(int commentId,
+                                  const std::string& authorAttr,
+                                  const std::string& initialsAttr,
+                                  const std::string& dateAttr,
+                                  const std::vector<std::string>& lines) {
+    std::string xml = "<w:comment w:id=\"" + std::to_string(commentId) +
+                      "\" w:author=\"" + authorAttr +
+                      "\" w:date=\"" + dateAttr +
+                      "\" w:initials=\"" + initialsAttr + "\">";
+    for (const auto& ln : lines) {
+        xml += "<w:p><w:r><w:t xml:space=\"preserve\">" + xmlEscape(ln) + "</w:t></w:r></w:p>";
+    }
+    xml += "</w:comment>";
+    return xml;
+}
+
+void injectOrUpdateCommentsParts(std::vector<Member>& outMembers,
+                                 std::set<std::string>& modifiedParts,
+                                 const std::string& newCommentEntriesXml) {
+    if (newCommentEntriesXml.empty()) return;
+
+    // 1) word/comments.xml（若已有则无损追加，否则新建）
+    bool foundComments = false;
+    for (auto& m : outMembers) {
+        if (m.name == "word/comments.xml") {
+            foundComments = true;
+            size_t closePos = m.data.rfind("</w:comments>");
+            if (closePos == std::string::npos) closePos = m.data.rfind("</comments>");
+            if (closePos != std::string::npos) {
+                m.data.insert(closePos, newCommentEntriesXml);
+            } else {
+                m.data = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                         "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+                         newCommentEntriesXml + "</w:comments>";
+            }
+            modifiedParts.insert(m.name);
+            break;
+        }
+    }
+    if (!foundComments) {
+        Member cm;
+        cm.name = "word/comments.xml";
+        cm.data = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                  "<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+                  newCommentEntriesXml + "</w:comments>";
+        outMembers.push_back(std::move(cm));
+        modifiedParts.insert("word/comments.xml");
+    }
+
+    // 2) word/_rels/document.xml.rels
+    const std::string kRelType =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+    bool foundDocRels = false;
+    bool addedDocRelsFile = false;
+    for (auto& m : outMembers) {
+        if (m.name == "word/_rels/document.xml.rels") {
+            foundDocRels = true;
+            if (m.data.find(kRelType) == std::string::npos) {
+                static const QRegularExpression kRidRe(QStringLiteral("Id=\"rId(\\d+)\""));
+                int maxRid = 0;
+                auto it = kRidRe.globalMatch(QString::fromUtf8(m.data.data(), static_cast<int>(m.data.size())));
+                while (it.hasNext()) {
+                    const int v = it.next().captured(1).toInt();
+                    if (v > maxRid) maxRid = v;
+                }
+                const std::string relEntry =
+                    "<Relationship Id=\"rId" + std::to_string(maxRid + 1) +
+                    "\" Type=\"" + kRelType + "\" Target=\"comments.xml\"/>";
+                const size_t closePos = m.data.rfind("</Relationships>");
+                if (closePos != std::string::npos) {
+                    m.data.insert(closePos, relEntry);
+                    modifiedParts.insert(m.name);
+                }
+            }
+            break;
+        }
+    }
+    if (!foundDocRels) {
+        Member rm;
+        rm.name = "word/_rels/document.xml.rels";
+        rm.data = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                  "<Relationship Id=\"rId1\" Type=\"" + kRelType + "\" Target=\"comments.xml\"/>"
+                  "</Relationships>";
+        outMembers.push_back(std::move(rm));
+        modifiedParts.insert("word/_rels/document.xml.rels");
+        addedDocRelsFile = true;
+    }
+
+    // 3) [Content_Types].xml
+    for (auto& m : outMembers) {
+        if (m.name == "[Content_Types].xml") {
+            bool touched = false;
+            if (addedDocRelsFile && m.data.find("Extension=\"rels\"") == std::string::npos) {
+                const size_t gt = m.data.find('>', m.data.find("<Types"));
+                if (gt != std::string::npos) {
+                    m.data.insert(gt + 1,
+                        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>");
+                    touched = true;
+                }
+            }
+            if (m.data.find("/word/comments.xml") == std::string::npos) {
+                const size_t closePos = m.data.rfind("</Types>");
+                if (closePos != std::string::npos) {
+                    m.data.insert(closePos,
+                        "<Override PartName=\"/word/comments.xml\" "
+                        "ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>");
+                    touched = true;
+                }
+            }
+            if (touched) modifiedParts.insert(m.name);
+            break;
+        }
+    }
+}
+
 }  // namespace
 
 WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
@@ -333,6 +621,15 @@ WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
                                       const std::vector<ApplyDecision>& decisions,
                                       const DocumentSnapshot& snap,
                                       const SecurityLimits& lim) {
+    return writeCopy(srcPath, outPath, decisions, snap, lim, DocxExportOptions{});
+}
+
+WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
+                                      const std::string& outPath,
+                                      const std::vector<ApplyDecision>& decisions,
+                                      const DocumentSnapshot& snap,
+                                      const SecurityLimits& lim,
+                                      const DocxExportOptions& options) {
     WriteResult r;
     // 1) 目标不得已存在（绝不覆盖）。
     if (outPath.empty() || access(outPath.c_str(), F_OK) == 0) {
@@ -362,68 +659,262 @@ WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
     // 5) 记录写前各部件解压内容哈希。
     for (const auto& m : members)
         r.partHashesBefore.push_back({m.name, sha256Hex(m.data)});
-    // 6) 应用 accepted 的 issue（逐条保守校验，失败则跳过）。
+    // 6) 应用 accepted 的 issue 与可选 Word 原生修订/批注（逐条保守校验，失败则跳过）。
     std::map<std::string, std::string> newParts;
-    int applied = 0, skipped = 0;
-    auto ordered = decisions;
-    std::stable_sort(ordered.begin(), ordered.end(), [](const ApplyDecision& a, const ApplyDecision& b) {
-        return std::make_tuple(a.issue.anchor.part, a.issue.anchor.blockId, a.issue.anchor.span.startCp)
-             > std::make_tuple(b.issue.anchor.part, b.issue.anchor.blockId, b.issue.anchor.span.startCp);
-    });
-    for (const auto& d : ordered) {
-        if (!d.accepted) continue;
-        const Issue& iss = d.issue;
-        if (!isApplySupported(snap, iss)) { ++skipped; continue; }
-        const std::string& part = iss.anchor.part;
-        const Member* mem = nullptr;
-        for (const auto& m : members)
-            if (m.name == part) { mem = &m; break; }
-        if (!mem) { ++skipped; continue; }
-        const SourceMap* map = snap.mapFor(iss.anchor.blockId);
-        if (!map) { ++skipped; continue; }
-        const WtPosition p0 = map->at(iss.anchor.span.startCp);
-        const uint32_t spanLen =
-            iss.anchor.span.endCp - iss.anchor.span.startCp;
-        const std::string base =
-            (newParts.count(part) ? newParts[part] : mem->data);
-        TargetLoc loc;
-        std::string lerr;
-        if (!locateTarget(base, p0.wtIndex, loc, lerr)) { ++skipped; continue; }
-        if (loc.isDel || loc.selfClosing) { ++skipped; continue; }  // 修订/空 → 拒绝
-        if (loc.contentStart == 0 ||
-            base[static_cast<size_t>(loc.contentStart - 1)] != '>') {
-            ++skipped; continue;
+    std::set<std::string> modifiedParts;
+    std::string newCommentEntriesXml;
+    int applied = 0, commented = 0, skipped = 0;
+
+    if (options.mode == DocxExportMode::CleanCopy) {
+        auto ordered = decisions;
+        std::stable_sort(ordered.begin(), ordered.end(), [](const ApplyDecision& a, const ApplyDecision& b) {
+            return std::make_tuple(a.issue.anchor.part, a.issue.anchor.blockId, a.issue.anchor.span.startCp)
+                 > std::make_tuple(b.issue.anchor.part, b.issue.anchor.blockId, b.issue.anchor.span.startCp);
+        });
+        for (const auto& d : ordered) {
+            if (!d.accepted) continue;
+            const Issue& iss = d.issue;
+            if (!isApplySupported(snap, iss)) { ++skipped; continue; }
+            const std::string& part = iss.anchor.part;
+            const Member* mem = nullptr;
+            for (const auto& m : members)
+                if (m.name == part) { mem = &m; break; }
+            if (!mem) { ++skipped; continue; }
+            const SourceMap* map = snap.mapFor(iss.anchor.blockId);
+            if (!map) { ++skipped; continue; }
+            const WtPosition p0 = map->at(iss.anchor.span.startCp);
+            const uint32_t spanLen =
+                iss.anchor.span.endCp - iss.anchor.span.startCp;
+            const std::string base =
+                (newParts.count(part) ? newParts[part] : mem->data);
+            TargetLoc loc;
+            std::string lerr;
+            if (!locateTarget(base, p0.wtIndex, loc, lerr)) { ++skipped; continue; }
+            if (loc.isDel || loc.selfClosing) { ++skipped; continue; }  // 修订/空 → 拒绝
+            if (loc.contentStart == 0 ||
+                base[static_cast<size_t>(loc.contentStart - 1)] != '>') {
+                ++skipped; continue;
+            }
+            if (loc.contentEnd >= base.size() ||
+                base[static_cast<size_t>(loc.contentEnd)] != '<') {
+                ++skipped; continue;
+            }
+            const std::string rawContent =
+                base.substr(loc.contentStart, loc.contentEnd - loc.contentStart);
+            if (xmlUnescape(rawContent) != loc.decoded) { ++skipped; continue; }
+            const size_t a = p0.cpOffset;
+            const size_t b = a + spanLen;
+            if (b > cpCount(loc.decoded)) { ++skipped; continue; }
+            const size_t ba = cpByteOffset(loc.decoded, a);
+            const size_t bb = cpByteOffset(loc.decoded, b);
+            if (loc.decoded.substr(ba, bb - ba) != iss.original) {
+                ++skipped; continue;  // 逻辑位置原文不符 → 保守跳过
+            }
+            const std::string newDecoded =
+                loc.decoded.substr(0, ba) + iss.suggestion +
+                loc.decoded.substr(bb);
+            const std::string newContent = xmlEscape(newDecoded);
+            newParts[part] =
+                base.substr(0, loc.contentStart) + newContent + base.substr(loc.contentEnd);
+            modifiedParts.insert(part);
+            ++applied;
         }
-        if (loc.contentEnd >= base.size() ||
-            base[static_cast<size_t>(loc.contentEnd)] != '<') {
-            ++skipped; continue;
+    } else {
+        // TrackChanges 或 TrackChangesWithComments：按 (part, wtIndex) 分组，逆序切分 <w:r>
+        struct WtOp {
+            size_t startCp = 0;
+            size_t endCp = 0;
+            bool isRevision = true;
+            Issue issue;
+        };
+        std::map<std::string, std::map<uint32_t, std::vector<WtOp>, std::greater<uint32_t>>> opsByPart;
+
+        auto hasMember = [&](const std::string& name) -> const Member* {
+            for (const auto& m : members) if (m.name == name) return &m;
+            return nullptr;
+        };
+        auto overlapsExisting = [](const std::vector<WtOp>& vec, size_t s, size_t e) {
+            for (const auto& op : vec) {
+                if (s < op.endCp && op.startCp < e) return true;
+            }
+            return false;
+        };
+
+        for (const auto& d : decisions) {
+            if (!d.accepted) continue;
+            const Issue& iss = d.issue;
+            if (!isApplySupported(snap, iss)) { ++skipped; continue; }
+            const SourceMap* map = snap.mapFor(iss.anchor.blockId);
+            if (!map) { ++skipped; continue; }
+            const WtPosition p0 = map->at(iss.anchor.span.startCp);
+            const std::string part = iss.anchor.part.empty() ? p0.part : iss.anchor.part;
+            if (!hasMember(part)) { ++skipped; continue; }
+            const size_t s = p0.cpOffset;
+            const size_t e = s + (iss.anchor.span.endCp - iss.anchor.span.startCp);
+            auto& bucket = opsByPart[part][p0.wtIndex];
+            if (overlapsExisting(bucket, s, e)) { ++skipped; continue; }
+            bucket.push_back(WtOp{s, e, true, iss});
         }
-        const std::string rawContent =
-            base.substr(loc.contentStart, loc.contentEnd - loc.contentStart);
-        if (xmlUnescape(rawContent) != loc.decoded) { ++skipped; continue; }
-        const size_t a = p0.cpOffset;
-        const size_t b = a + spanLen;
-        if (b > cpCount(loc.decoded)) { ++skipped; continue; }
-        const size_t ba = cpByteOffset(loc.decoded, a);
-        const size_t bb = cpByteOffset(loc.decoded, b);
-        if (loc.decoded.substr(ba, bb - ba) != iss.original) {
-            ++skipped; continue;  // 逻辑位置原文不符 → 保守跳过
+
+        if (options.mode == DocxExportMode::TrackChangesWithComments) {
+            for (const auto& cIss : options.commentIssues) {
+                if (!isPatchLocationSafe(snap, cIss)) { ++skipped; continue; }
+                const SourceMap* map = snap.mapFor(cIss.anchor.blockId);
+                if (!map) { ++skipped; continue; }
+                const WtPosition p0 = map->at(cIss.anchor.span.startCp);
+                const std::string part = cIss.anchor.part.empty() ? p0.part : cIss.anchor.part;
+                // OOXML 规范要求批注锚点位于正文 word/document.xml，页眉页脚不支持 commentRangeStart
+                if (part != "word/document.xml" || !hasMember(part)) { ++skipped; continue; }
+                const size_t s = p0.cpOffset;
+                const size_t e = s + (cIss.anchor.span.endCp - cIss.anchor.span.startCp);
+                auto& bucket = opsByPart[part][p0.wtIndex];
+                if (overlapsExisting(bucket, s, e)) continue;
+                bucket.push_back(WtOp{s, e, false, cIss});
+            }
         }
-        const std::string newDecoded =
-            loc.decoded.substr(0, ba) + iss.suggestion +
-            loc.decoded.substr(bb);
-        const std::string newContent = xmlEscape(newDecoded);
-        newParts[part] =
-            base.substr(0, loc.contentStart) + newContent + base.substr(loc.contentEnd);
-        ++applied;
+
+        const std::string authorAttr = xmlAttrEscape(options.author.empty() ? "公文智能校审" : options.author);
+        const std::string initialsAttr = xmlAttrEscape(options.initials.empty() ? "校" : options.initials);
+        const std::string dateAttr = xmlAttrEscape(
+            options.timestampIso.empty()
+                ? QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString()
+                : options.timestampIso);
+        int nextXmlId = scanMaxXmlId(members) + 1;
+
+        for (auto& partKv : opsByPart) {
+            const std::string& part = partKv.first;
+            const Member* mem = hasMember(part);
+            if (!mem) continue;
+            std::string base = mem->data;
+            bool partChanged = false;
+
+            // wtIndex 已按 std::greater 降序排列：从 XML 尾部向头部替换，绝不影响前序 wtIndex 计数！
+            for (auto& wtKv : partKv.second) {
+                const uint32_t wtIdx = wtKv.first;
+                auto& ops = wtKv.second;
+                std::stable_sort(ops.begin(), ops.end(), [](const WtOp& x, const WtOp& y) {
+                    return x.startCp < y.startCp;
+                });
+
+                TargetLoc loc;
+                std::string lerr;
+                if (!locateTarget(base, wtIdx, loc, lerr) || loc.isDel || loc.selfClosing ||
+                    loc.contentStart == 0 || base[loc.contentStart - 1] != '>' ||
+                    loc.contentEnd >= base.size() || base[loc.contentEnd] != '<') {
+                    skipped += static_cast<int>(ops.size());
+                    continue;
+                }
+                const std::string rawContent =
+                    base.substr(loc.contentStart, loc.contentEnd - loc.contentStart);
+                if (xmlUnescape(rawContent) != loc.decoded) {
+                    skipped += static_cast<int>(ops.size());
+                    continue;
+                }
+                const RunEnvelope env = locateRunEnvelope(base, loc);
+                if (!env.ok) {
+                    skipped += static_cast<int>(ops.size());
+                    continue;
+                }
+
+                const size_t totalCp = cpCount(loc.decoded);
+                std::vector<WtOp> validOps;
+                validOps.reserve(ops.size());
+                for (const auto& op : ops) {
+                    if (op.endCp > totalCp || op.endCp <= op.startCp) {
+                        ++skipped;
+                        continue;
+                    }
+                    const size_t ba = cpByteOffset(loc.decoded, op.startCp);
+                    const size_t bb = cpByteOffset(loc.decoded, op.endCp);
+                    if (loc.decoded.substr(ba, bb - ba) != op.issue.original) {
+                        ++skipped;
+                        continue;
+                    }
+                    validOps.push_back(op);
+                }
+                if (validOps.empty()) continue;
+
+                const std::string& ns = env.ns;
+                auto emitPlainRun = [&](const std::string& utf8Slice) -> std::string {
+                    if (utf8Slice.empty()) return {};
+                    return "<" + ns + "r>" + env.rPrXml +
+                           "<" + ns + "t xml:space=\"preserve\">" + xmlEscape(utf8Slice) +
+                           "</" + ns + "t></" + ns + "r>";
+                };
+
+                std::string replacementXml;
+                if (!env.leadingSiblingsXml.empty()) {
+                    replacementXml += "<" + ns + "r>" + env.rPrXml + env.leadingSiblingsXml + "</" + ns + "r>";
+                }
+
+                size_t curCp = 0;
+                for (const auto& op : validOps) {
+                    if (curCp < op.startCp) {
+                        const size_t uStart = cpByteOffset(loc.decoded, curCp);
+                        const size_t uEnd = cpByteOffset(loc.decoded, op.startCp);
+                        replacementXml += emitPlainRun(loc.decoded.substr(uStart, uEnd - uStart));
+                    }
+                    const size_t ba = cpByteOffset(loc.decoded, op.startCp);
+                    const size_t bb = cpByteOffset(loc.decoded, op.endCp);
+                    const std::string origSlice = loc.decoded.substr(ba, bb - ba);
+
+                    if (op.isRevision) {
+                        const int delId = nextXmlId++;
+                        replacementXml += "<" + ns + "del w:id=\"" + std::to_string(delId) +
+                                          "\" w:author=\"" + authorAttr +
+                                          "\" w:date=\"" + dateAttr + "\">" +
+                                          "<" + ns + "r>" + env.rPrXml +
+                                          "<" + ns + "delText xml:space=\"preserve\">" + xmlEscape(origSlice) +
+                                          "</" + ns + "delText></" + ns + "r></" + ns + "del>";
+                        if (!op.issue.suggestion.empty()) {
+                            const int insId = nextXmlId++;
+                            replacementXml += "<" + ns + "ins w:id=\"" + std::to_string(insId) +
+                                              "\" w:author=\"" + authorAttr +
+                                              "\" w:date=\"" + dateAttr + "\">" +
+                                              "<" + ns + "r>" + env.rPrXml +
+                                              "<" + ns + "t xml:space=\"preserve\">" + xmlEscape(op.issue.suggestion) +
+                                              "</" + ns + "t></" + ns + "r></" + ns + "ins>";
+                        }
+                        ++applied;
+                    } else {
+                        const int cid = nextXmlId++;
+                        replacementXml += "<" + ns + "commentRangeStart w:id=\"" + std::to_string(cid) + "\"/>" +
+                                          emitPlainRun(origSlice) +
+                                          "<" + ns + "commentRangeEnd w:id=\"" + std::to_string(cid) + "\"/>" +
+                                          "<" + ns + "r><" + ns + "commentReference w:id=\"" + std::to_string(cid) + "\"/></" + ns + "r>";
+                        newCommentEntriesXml += renderCommentEntryXml(
+                            cid, authorAttr, initialsAttr, dateAttr, buildCommentLines(op.issue));
+                        ++commented;
+                    }
+                    curCp = op.endCp;
+                }
+                if (curCp < totalCp) {
+                    const size_t tailStart = cpByteOffset(loc.decoded, curCp);
+                    replacementXml += emitPlainRun(loc.decoded.substr(tailStart));
+                }
+
+                base = base.substr(0, env.runStart) + replacementXml + base.substr(env.runEnd);
+                partChanged = true;
+            }
+
+            if (partChanged) {
+                newParts[part] = std::move(base);
+                modifiedParts.insert(part);
+            }
+        }
     }
+
     r.applied = applied;
+    r.commented = commented;
     r.skipped = skipped;
     // 7) 组装输出成员（未修改部件逐字节保留）。
     std::vector<Member> outMembers = members;
     for (auto& om : outMembers) {
         auto it = newParts.find(om.name);
         if (it != newParts.end()) om.data = it->second;
+    }
+    if (!newCommentEntriesXml.empty()) {
+        injectOrUpdateCommentsParts(outMembers, modifiedParts, newCommentEntriesXml);
     }
     // 8) 写临时 ZIP（独占创建）。
     const std::string tmp = outPath + ".proofreader.tmp";
@@ -467,7 +958,7 @@ WriteResult DocxCopyWriter::writeCopy(const std::string& srcPath,
     std::map<std::string, std::string> recheckHash;
     for (const auto& m : recheck) recheckHash[m.name] = sha256Hex(m.data);
     for (const auto& bh : r.partHashesBefore) {
-        if (newParts.count(bh.first)) continue;  // 被修改部件允许不同
+        if (modifiedParts.count(bh.first)) continue;  // 被修改部件允许不同
         auto it = recheckHash.find(bh.first);
         if (it == recheckHash.end() || it->second != bh.second) {
             removeFile(tmp);

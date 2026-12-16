@@ -216,7 +216,25 @@ public:
                              const std::vector<TextBlock>& doc) const override;
 };
 
-// 构造全部内置检测器（R01–R08、R11–R18，无外部依赖）。
+// R20 数理逻辑与人民币大写金额核验（表格横纵合计、句内总分闭合、大小写金额互校）
+class R20NumericArithmetic : public IRuleChecker {
+public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
+    std::string ruleId() const override { return "numeric-arithmetic"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// R21 繁简异体混用与公文规范字词检查（《通用规范汉字表》零歧义繁转简、异形词、法律慎用词）
+class R21TraditionalRedline : public IRuleChecker {
+public:
+    std::optional<std::vector<Issue>> checkDocument(const std::vector<TextBlock>& doc) const override;
+    std::string ruleId() const override { return "traditional-norm"; }
+    std::vector<Issue> check(const TextBlock& block,
+                             const std::vector<TextBlock>& doc) const override;
+};
+
+// 构造全部内置检测器（R01–R08、R11–R21，无外部依赖）。
 std::vector<std::unique_ptr<IRuleChecker>> makeBuiltInDetectors();
 
 // R09/R10 需要外部资源（词典/Hunspell），由调用方构造后单独注册。

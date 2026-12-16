@@ -24,6 +24,8 @@ public:
     const std::vector<rules::TermEntry>& entries() const { return entries_; }
     void setEntries(std::vector<rules::TermEntry> entries);
     bool saveToFile(QString* errorOut = nullptr);
+    int importCsvFromFile(const QString& csvPath, QString* errorOut = nullptr);
+    bool exportCsvToFile(const QString& csvPath, QString* errorOut = nullptr);
 
 private slots:
     void onSearchChanged(const QString& text);
@@ -32,6 +34,8 @@ private slots:
     void onRemoveEntry();
     void onAddVariant();
     void onRemoveVariant();
+    void onImportCsv();
+    void onExportCsv();
     void onSaveClicked();
     void onFieldEdited();
 
