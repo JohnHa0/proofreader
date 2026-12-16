@@ -315,7 +315,7 @@ void MainWindow::buildUi() {
                                     QString::fromUtf8("导出更正文档"));
     actExportCopy_->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_S));
     actExportCopy_->setToolTip(QString::fromUtf8(
-        "导出全新副本（支持 Word 干净定稿 / 原生修订留痕 Track Changes / 修订+核阅批注 三种模式），绝不修改原文件（Ctrl+Shift+S）"));
+        "导出新文档副本（支持 Word 干净定稿 / 原生修订留痕 Track Changes / 修订+核阅批注 三种模式），保留原文件不变（Ctrl+Shift+S）"));
 
     actExportReport_ = bar->addAction(UiTheme::icon(UiIcon::Report, QColor(51, 65, 85)),
                                       QString::fromUtf8("导出报告"));
@@ -777,7 +777,7 @@ void MainWindow::buildUi() {
 
     resetAllBtn_ = new QPushButton(UiTheme::icon(UiIcon::Undo, QColor(71, 85, 105), 13),
                                    QString::fromUtf8("全部撤销"));
-    resetAllBtn_->setToolTip(QString::fromUtf8("撤销当前文档全部更正与审阅状态，100% 恢复原始文稿"));
+    resetAllBtn_->setToolTip(QString::fromUtf8("撤销当前文档全部更正与审阅状态，恢复原始文稿"));
     resetAllBtn_->setEnabled(false);
 
     batchLay->addWidget(acceptAllBtn_);
@@ -882,11 +882,11 @@ void MainWindow::buildUi() {
     statusMode_ = new QLabel(QString::fromUtf8("待命"));
     statusModel_ = new QLabel;
     statusElapsed_ = new QLabel;
-    statusVersion_ = new QLabel(QString::fromUtf8("v%1 · 离线安全 · © %2")
+    statusVersion_ = new QLabel(QString::fromUtf8("v%1 · 离线版 · © %2")
         .arg(QString::fromUtf8(PROOFREADER_VERSION),
              QString::fromUtf8(PROOFREADER_DEVELOPER)));
     statusVersion_->setStyleSheet(QStringLiteral("color: #64748B; font-size: 11px; padding: 0 4px;"));
-    statusVersion_->setToolTip(QString::fromUtf8("%1 v%2（构建日期 %3）\n开发与版权：%4\n%5\n100% 本地离线运行 · 绝不改动源文档")
+    statusVersion_->setToolTip(QString::fromUtf8("%1 v%2（构建日期 %3）\n开发与版权：%4\n%5\n支持 ARM64 与 x86_64 平台 · 本地离线运行")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION),
              QString::fromUtf8(PROOFREADER_BUILD_DATE),
@@ -983,11 +983,11 @@ void MainWindow::renderWelcomeGuide() {
     previewEdit_->setHtml(QString::fromUtf8(
         "<div style='margin: 26px 18px 18px 18px; color: #1E293B; line-height: 1.78;'>"
         "<p style='color: #2563EB; font-size: 11px; font-weight: 700; letter-spacing: 1px; margin-bottom: 4px;'>"
-        "OFFLINE OFFICIAL DOCUMENT STUDIO · 纯离线精品公文校审工作台</p>"
+        "OFFLINE OFFICIAL DOCUMENT STUDIO · 本地离线公文校审工作台（ARM64 / x86_64）</p>"
         "<h2 style='color: #0F172A; font-size: 21px; margin-top: 0; margin-bottom: 6px;'>%1 "
         "<span style='font-size: 12px; color: #1D4ED8; background: #EFF6FF; padding: 2px 8px;'>v%2</span></h2>"
         "<p style='color: #64748B; font-size: 13px; margin-top: 0; margin-bottom: 14px;'>"
-        "人在环路分级审阅 · 类 Word 多页 A4 纸面（支持温润宣纸护眼） · 双阶段轻量模型协同 · 原件 100% 零改动</p>"
+        "交互式分级审阅 · 类 Word 多页 A4 纸面（支持宣纸护眼） · 规则与轻量模型协同 · 导出副本保留原件</p>"
         "<hr style='border: none; border-top: 1px solid #E2E8F0; margin: 14px 0 16px 0;'/>"
         "<h4 style='color: #0F172A; font-size: 14px; margin-bottom: 6px;'>三步完成高质量公文核稿</h4>"
         "<ol style='margin-top: 4px; padding-left: 20px; color: #334155; font-size: 13px;'>"
@@ -999,7 +999,7 @@ void MainWindow::renderWelcomeGuide() {
         "<ul style='margin-top: 4px; padding-left: 20px; color: #475569; font-size: 12.5px;'>"
         "<li style='margin-bottom: 4px;'><b>硬核公文专属校验</b>：覆盖人民币大小写分位精确核对、表格行/列“合计/总计”自动算账、发文字号六角括号<code>〔〕</code>归一、OpenCC 级繁异字词规范与专名音形近模糊纠偏。</li>"
         "<li style='margin-bottom: 4px;'><b>双阶段模型级联复核</b>：Direct-CSC 逐字检错 + Context-MLM 上下文双向掩码似然复核，兼顾两字连词纠错、同音别字召回与干净公文低误报。</li>"
-        "<li><b>离线安全红线</b>：零云端请求、零遥测外发、源文档严格只读不落盘改写。</li>"
+        "<li><b>本地离线运行</b>：无需联网，支持 ARM64 与 x86_64 平台，校审结果仅导出为新文件副本。</li>"
         "</ul>"
         "<p style='margin-top: 22px; color: #94A3B8; font-size: 11.5px;'>开发与版权：%3 · %4</p>"
         "</div>")
@@ -3431,7 +3431,7 @@ void MainWindow::onShortcutHelp() {
             "<h3>商业化双轨校审逻辑</h3>"
             "<ul>"
             "<li><b>自动更正项（替换 / 删除）</b>：错别字、漏字、标点、多余空格、发文字号、繁异字词、百分数区间、单位大小写、标题跳号、专名映射等，点击<b>接受更正</b>或<b>批量采纳…</b>后直接在正文中完成干净更正。</li>"
-            "<li><b>人工核阅项（安全提示）</b>：人民币大小写分位核对、表格行/列“合计”勾稽、缺少公文要素、不存在的日期、前后数值矛盾等，系统仅提供精准核阅提示或导出为 Word 页边批注，<b>绝不把提示说明文字误写入正文</b>。</li>"
+            "<li><b>人工核阅项</b>：人民币大小写分位核对、表格行/列“合计”勾稽、缺少公文要素、不存在的日期、前后数值矛盾等，系统仅提供核阅提示或导出为 Word 页边批注，不直接改写正文。</li>"
             "</ul>"
             "<h3>常用快捷键</h3>"
             "<ul>"
@@ -3455,11 +3455,11 @@ void MainWindow::onAbout() {
         QString::fromUtf8(
             "<h3 style='margin-bottom:4px;'>%1</h3>"
             "<p style='margin-top:0;color:#475569;'>版本：<b>v%2</b>（构建日期：%3 · 架构：%4）</p>"
-            "<p>面向办公场景的轻量级、商业化<b>纯离线公文智能校审工作台</b>。</p>"
+            "<p>面向 ARM64 与 x86_64 平台的轻量级<b>离线公文智能校审工具</b>。</p>"
             "<ul>"
-            "<li><b>21 类硬核内置规则引擎 + 双阶段 ONNX INT8 轻量模型</b>：覆盖人民币大小写与表格合计自动算账、OpenCC 级繁异字词规范、专名音形近模糊纠偏、发文字号六角括号规范、错字漏字、句式语病及全文一致性核查，叠加 Direct-CSC + Context-MLM 双阶段神经网络协同复核。</li>"
-            "<li><b>原生 Word 审阅生态流转</b>：支持导出干净定稿副本、Word 原生修订留痕（Track Changes）及页边核阅批注副本，并支持粘贴即审（Ctrl+Shift+V）、一键加入保护词、专名 CSV 批量导入导出及 CLI SARIF/Diff 流水线集成。</li>"
-            "<li><b>安全红线承诺</b>：100% 本地离线运行，零网络外发；原文档严格只读，仅输出全新修订副本。</li>"
+            "<li><b>21 类内置规则引擎 + 双阶段 ONNX INT8 轻量模型</b>：覆盖人民币大小写与表格合计自动算账、繁异字词规范、专名模糊纠偏、发文字号规范、错字漏字、句式语病及全文一致性核查，并支持本地轻量模型协同复核。</li>"
+            "<li><b>原生 Word 审阅生态流转</b>：支持导出干净定稿副本、Word 原生修订留痕（Track Changes）及页边核阅批注副本，并支持粘贴即审（Ctrl+Shift+V）、一键加入保护词、专名 CSV 批量导入导出及 CLI SARIF/Diff 集成。</li>"
+            "<li><b>本地离线与原件保护</b>：无需联网即可运行，导出的修订结果保存为新文件副本，不覆盖原文档。</li>"
             "</ul>"
             "<p style='color:#64748B;font-size:12px;'>开源组件致谢：Qt 5、libzip、Hunspell、ONNX Runtime（详见 LICENSES.md）。</p>"
             "<hr style='border:none;border-top:1px solid #E2E8F0;margin:8px 0;'/>"

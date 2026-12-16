@@ -54,7 +54,7 @@ HelpManualDialog::HelpManualDialog(QWidget* parent) : QDialog(parent) {
     root->setSpacing(10);
 
     auto* header = new QLabel(QString::fromUtf8(
-        "<b>%1 v%2</b> · 100% 纯离线公文智能校审工作台（源文档绝对只读 · 零网络外发）")
+        "<b>%1 v%2</b> · 本地离线公文智能校审工具（支持 ARM64 / x86_64 平台 · 导出副本保留原件）")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION)));
     header->setStyleSheet(QStringLiteral("color: #334155; font-size: 13px;"));
@@ -72,9 +72,9 @@ HelpManualDialog::HelpManualDialog(QWidget* parent) : QDialog(parent) {
         "</ol>"
         "<h3>2. 人在环路（HITL）双轨处置与多视图</h3>"
         "<ul>"
-        "<li><b>零静默改写原则</b>：校审完成时正文 100% 保持原稿不变，所有更正均须审稿人确认。</li>"
+        "<li><b>交互式确认原则</b>：校审完成后正文保持原样，所有修改均由审稿人确认后生效。</li>"
         "<li><b>自动更正项（替换 / 删除）</b>：点击纸面波浪线或右侧列表定位问题，可在检视坞微调建议词后按 <code>Alt+A</code> 接受（或 <code>Alt+I</code> 忽略、<code>Alt+Z</code> 撤销）。点击<b>“批量采纳…”</b>（<code>Ctrl+Shift+A</code>）可分级预览勾选；<b>“高置信采纳”</b>仅处理高确定性规则。</li>"
-        "<li><b>人工核阅项（<code>ReviewOnly</code>）</b>：人民币大小写分位核对、表格合计算账偏差、缺文号/附件提示、无效日期等均标为 <code>[人工核阅]</code>，批量采纳绝不篡改业务数字，也绝不把提示说明语写入正文。</li>"
+        "<li><b>人工核阅项（<code>ReviewOnly</code>）</b>：人民币大小写分位核对、表格合计算账偏差、缺文号/附件提示、无效日期等均标为 <code>[人工核阅]</code>，批量采纳不会改写此类业务数字，也不会将提示语写入正文。</li>"
         "<li><b>一键加入保护词</b>：针对本单位专有词、人名或规则/模型误报（中英文均支持），点击检视坞<b>“加入保护词”</b>即可写入本地保护词典并同步消解当前文档同名待办，后续校审自动保护不再误报。</li>"
         "<li><b>多视图与温润宣纸护眼</b>：预览栏支持切换<b>审阅留痕视图</b>（可选勾选<b>原词对照</b>行内对比）/ <b>定稿净览</b> / <b>原稿视图</b>；点击<b>“宣纸护眼”</b>可在纯白公文纸（<code>#FFFFFF</code>）与温润宣纸底色（<code>#F6F0E1</code>）间一键切换，支持 <code>85%～150%</code> 缩放及翻页。</li>"
         "</ul>"
@@ -120,7 +120,7 @@ HelpManualDialog::HelpManualDialog(QWidget* parent) : QDialog(parent) {
     // Tab 3: Word 修订导出与 CLI
     tabs->addTab(makeDocBrowser(QString::fromUtf8(
         "<h3>1. Word 原生修订留痕 / 批注三模态导出（<code>Ctrl+Shift+S</code>）</h3>"
-        "<p>点击工具栏<b>“导出更正文档”</b>，在保存框“文件类型”中选择对应模式，所有模式均严格只读源文档、仅产出全新副本：</p>"
+        "<p>点击工具栏<b>“导出更正文档”</b>，在保存框“文件类型”中选择对应模式，所有模式均保留原文件不变、输出新副本：</p>"
         "<ul>"
         "<li><b>Word 干净定稿副本（<code>*.docx</code>）</b>：直接应用已采纳修改，产出无痕迹洁净终稿。</li>"
         "<li><b>Word 原生修订留痕副本 [Track Changes]（<code>*.docx</code>）</b>：生成标准 OOXML <code>&lt;w:del&gt;</code> 与 <code>&lt;w:ins&gt;</code> 修订节点，<b>完整继承原段落红头颜色、加粗与字体字号</b>，在 Microsoft Word / WPS Office 中可直接点击“接受/拒绝修订”。</li>"
@@ -137,7 +137,7 @@ HelpManualDialog::HelpManualDialog(QWidget* parent) : QDialog(parent) {
         "# 校审并输出 SARIF 2.1.0（适配 GitLab/GitHub/VS Code）或段落 Diff\n"
         "proofreader-cli check draft.docx --mode full --format sarif --output draft.sarif\n"
         "proofreader-cli check draft.docx --mode rules --format diff\n\n"
-        "# 导出 Word 原生修订留痕或修订+批注副本（绝不改动原文件）\n"
+        "# 导出 Word 原生修订留痕或修订+批注副本（保留原文件不变）\n"
         "proofreader-cli apply draft.docx --output draft_track.docx --docx-mode track-changes\n"
         "proofreader-cli apply draft.docx --output draft_comments.docx --docx-mode comments"
         "</pre>")), QString::fromUtf8("修订导出与 CLI"));
@@ -149,9 +149,9 @@ HelpManualDialog::HelpManualDialog(QWidget* parent) : QDialog(parent) {
         "<li><b>第一阶段 Direct-CSC 逐字检错 + 第二阶段 Context-MLM 上下文复核</b>：默认内置 <code>albert-tiny-csc-int8</code>（11.17 MiB，高查准轻量首选）与逐通道保真量化校准版 <code>rbt3-csc-int8</code>（52.69 MiB，高召回备选），搭配 <code>albert-tiny-context-int8</code>（11.17 MiB）过滤不通顺误报并增强 R19 表达复核。</li>"
         "<li><b>三档严谨度策略</b>：可在“设置与模型 → 轻量模型与精度策略”中切换<b>均衡协同（默认）/ 公文高准守门 / 深度探索模式</b>，并支持预登记 <code>onnx_electra</code>、<code>kenlm_ngram</code>、<code>gguf_llm</code> 扩展槽位。</li>"
         "</ul>"
-        "<h3>2. 已知能力边界与安全红线</h3>"
+        "<h3>2. 已知能力边界与使用说明</h3>"
         "<ul>"
-        "<li><b>100% 离线与源文档只读</b>：客户端零网络请求、零遥测外发；含宏（<code>vbaProject.bin</code>）、数字签名或加密的 DOCX 一律拒绝写回。</li>"
+        "<li><b>离线运行与平台支持</b>：面向 ARM64 与 x86_64 平台，本地离线运行无需联网；含宏（<code>vbaProject.bin</code>）、数字签名或加密的 DOCX 不支持自动写回。</li>"
         "<li><b>DOCX 自动回写边界</b>：要求目标片段位于单一普通 <code>w:t</code> 节点且非域代码/超链接/既有修订区；跨节点复杂位置与 R20 算账提示均仅作报告或批注交接。</li>"
         "<li><b>模型与规则边界</b>：轻量模型主要覆盖等长错别字替换，R20 覆盖人民币大小写、单层表格行/列合计与单句闭合分项加总，不替代开放域深度语义审稿与跨表复杂财务审计。</li>"
         "</ul>"
