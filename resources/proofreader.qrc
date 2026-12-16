@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file alias="proofreader-64.png">icons/proofreader-64.png</file>
+    <file alias="proofreader-128.png">icons/proofreader-128.png</file>
+  </qresource>
+</RCC>

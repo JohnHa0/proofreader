@@ -1,0 +1,290 @@
+name: Ubuntu Multi-Arch Slim Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: '可选：手动指定版本号（如 0.8.1，留空则根据 Tag 或 Git 提交自动生成）'
+        required: false
+        type: string
+      publish_release:
+        description: '非 Tag 手动触发时是否也创建 GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  ORT_VERSION: '1.19.2'
+
+jobs:
+  version:
+    name: Resolve Package Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      base_version: ${{ steps.ver.outputs.base_version }}
+      is_release: ${{ steps.ver.outputs.is_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute automatic version
+        id: ver
+        run: |
+          chmod +x scripts/resolve_version.sh
+          bash scripts/resolve_version.sh \
+            --override "${{ inputs.version_override }}" \
+            --github-output | tee -a "$GITHUB_OUTPUT"
+
+  build-packages:
+    name: Package (${{ matrix.distro_tag }} / ${{ matrix.arch }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 20.04 LTS 基线（glibc 2.31 + Qt 5.12.8）：原生兼容 Ubuntu 20.04 与银河麒麟桌面版 V10 / V10 SP1
+          - distro_tag: ubuntu20.04
+            image: ubuntu:20.04
+            arch: amd64
+            ort_arch: x64
+            runner: ubuntu-24.04
+            emit_portable: true
+          - distro_tag: ubuntu20.04
+            image: ubuntu:20.04
+            arch: arm64
+            ort_arch: aarch64
+            runner: ubuntu-24.04-arm
+            emit_portable: true
+
+          # Ubuntu 22.04 LTS 基线（glibc 2.35 + Qt 5.15.3）：兼容 Ubuntu 22.04 与 openKylin
+          - distro_tag: ubuntu22.04
+            image: ubuntu:22.04
+            arch: amd64
+            ort_arch: x64
+            runner: ubuntu-24.04
+            emit_portable: false
+          - distro_tag: ubuntu22.04
+            image: ubuntu:22.04
+            arch: arm64
+            ort_arch: aarch64
+            runner: ubuntu-24.04-arm
+            emit_portable: false
+
+          # Ubuntu 24.04 LTS 基线（glibc 2.39 + Qt 5.15.13 t64）
+          - distro_tag: ubuntu24.04
+            image: ubuntu:24.04
+            arch: amd64
+            ort_arch: x64
+            runner: ubuntu-24.04
+            emit_portable: false
+          - distro_tag: ubuntu24.04
+            image: ubuntu:24.04
+            arch: arm64
+            ort_arch: aarch64
+            runner: ubuntu-24.04-arm
+            emit_portable: false
+
+    steps:
+      - name: Install Ubuntu build & packaging dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            cmake \
+            curl \
+            dpkg-dev \
+            file \
+            git \
+            hunspell-en-us \
+            libhunspell-dev \
+            libzip-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            qtbase5-dev \
+            xz-utils
+          rm -rf /var/lib/apt/lists/*
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch and strip ONNX Runtime CPU (${{ env.ORT_VERSION }} / ${{ matrix.ort_arch }})
+        run: |
+          ORT_NAME="onnxruntime-linux-${{ matrix.ort_arch }}-${ORT_VERSION}"
+          curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ORT_NAME}.tgz" \
+            -o /tmp/ort.tgz
+          mkdir -p /opt/onnxruntime
+          tar -xzf /tmp/ort.tgz -C /opt/onnxruntime --strip-components=1
+          rm -f /tmp/ort.tgz
+          find /opt/onnxruntime/lib -type f -name "libonnxruntime.so*" -exec strip --strip-unneeded {} +
+
+      - name: Build, run 13 CTest suites & package Standard (ONNX) edition
+        env:
+          PKG_VER: ${{ needs.version.outputs.version }}
+        run: |
+          cmake -S . -B build/standard -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_PREFIX_PATH=/opt/onnxruntime \
+            -DPROOF_BUILD_TESTS=ON \
+            -DPROOF_WITH_ONNX=ON \
+            -DPROOF_BUNDLE_ONNX_RUNTIME=ON \
+            -DPROOF_PACKAGE_VARIANT=standard \
+            -DPROOF_VERSION_STRING="${PKG_VER}" \
+            -DPROOF_PACKAGE_VERSION="${PKG_VER}" \
+            -DPROOF_UBUNTU_TAG="${{ matrix.distro_tag }}" \
+            -DPROOF_SLIM_INSTALL=ON \
+            -DPROOF_SIZE_OPTIMIZE=ON \
+            -DPROOF_ENABLE_LTO=ON
+
+          cmake --build build/standard --parallel
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build/standard --output-on-failure
+
+          mkdir -p dist
+          GEN_LIST="DEB"
+          if [ "${{ matrix.emit_portable }}" = "true" ]; then
+            GEN_LIST="TXZ;DEB"
+          fi
+          cpack --config build/standard/CPackConfig.cmake -G "${GEN_LIST}" -B dist
+          rm -rf dist/_CPack_Packages
+
+      - name: Build & package Ultra-Slim Lite (<1 MB pure rules) edition
+        env:
+          PKG_VER: ${{ needs.version.outputs.version }}
+        run: |
+          cmake -S . -B build/lite -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DPROOF_BUILD_TESTS=OFF \
+            -DPROOF_WITH_ONNX=OFF \
+            -DPROOF_BUNDLE_ONNX_RUNTIME=OFF \
+            -DPROOF_PACKAGE_VARIANT=lite \
+            -DPROOF_VERSION_STRING="${PKG_VER}" \
+            -DPROOF_PACKAGE_VERSION="${PKG_VER}" \
+            -DPROOF_UBUNTU_TAG="${{ matrix.distro_tag }}" \
+            -DPROOF_SLIM_INSTALL=ON \
+            -DPROOF_SIZE_OPTIMIZE=ON \
+            -DPROOF_ENABLE_LTO=ON
+
+          cmake --build build/lite --parallel
+
+          GEN_LIST="DEB"
+          if [ "${{ matrix.emit_portable }}" = "true" ]; then
+            GEN_LIST="TXZ;DEB"
+          fi
+          cpack --config build/lite/CPackConfig.cmake -G "${GEN_LIST}" -B dist
+          rm -rf dist/_CPack_Packages
+
+      - name: Clean-system apt install & version smoke test
+        env:
+          PKG_VER: ${{ needs.version.outputs.version }}
+        run: |
+          echo "=== Inspecting Debian package control metadata ==="
+          for deb in dist/*.deb; do
+            echo "--- $deb ---"
+            dpkg-deb -I "$deb"
+          done
+
+          echo "=== Testing proofreader-lite .deb installation ==="
+          apt-get install -y ./dist/proofreader-lite_*.deb
+          proofreader-cli --version | grep -F "${PKG_VER}"
+          proofreader-cli doctor
+          test -f /usr/share/applications/proofreader.desktop
+          test -f /usr/share/icons/hicolor/128x128/apps/proofreader.png
+
+          echo "=== Testing seamless replacement upgrade to standard .deb ==="
+          apt-get install -y ./dist/"proofreader_${PKG_VER}"-*.deb
+          proofreader-cli --version | grep -F "${PKG_VER}"
+          proofreader-cli doctor
+
+          echo "### ${{ matrix.distro_tag }} (${{ matrix.arch }}) 产物大小" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist/*.deb dist/*.tar.* 2>/dev/null >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload matrix packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.distro_tag }}-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.tar.xz
+          if-no-files-found: error
+
+  publish:
+    name: Assemble SHA256SUMS & Release
+    needs: [version, build-packages]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all multi-arch packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pkg-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt & size report
+        env:
+          PKG_VER: ${{ needs.version.outputs.version }}
+        run: |
+          cd release-assets
+          sha256sum *.deb *.tar.xz | sort -k2 > SHA256SUMS.txt
+
+          {
+            echo "## 公文智能校审系统 v${PKG_VER} 安装包清单"
+            echo ""
+            echo "| 文件名 | 大小 | 说明 |"
+            echo "|---|---:|---|"
+            for f in *.deb *.tar.xz; do
+              sz="$(du -h "$f" | cut -f1)"
+              case "$f" in
+                proofreader-lite_*ubuntu20.04*) desc="极简规则版 (.deb) · 适配 Ubuntu 20.04 / 银河麒麟 V10" ;;
+                proofreader_*ubuntu20.04*.deb)  desc="双擎标准版 (.deb, 含 ONNX 引擎) · 适配 Ubuntu 20.04 / 银河麒麟 V10" ;;
+                proofreader-lite_*ubuntu22.04*) desc="极简规则版 (.deb) · 适配 Ubuntu 22.04 / openKylin" ;;
+                proofreader_*ubuntu22.04*.deb)  desc="双擎标准版 (.deb, 含 ONNX 引擎) · 适配 Ubuntu 22.04 / openKylin" ;;
+                proofreader-lite_*ubuntu24.04*) desc="极简规则版 (.deb) · 适配 Ubuntu 24.04 LTS" ;;
+                proofreader_*ubuntu24.04*.deb)  desc="双擎标准版 (.deb, 含 ONNX 引擎) · 适配 Ubuntu 24.04 LTS" ;;
+                *.tar.xz)                       desc="跨版本通用免安装便携包 (glibc ≥ 2.31)" ;;
+                *)                              desc="离线安装包" ;;
+              esac
+              echo "| \`$f\` | **${sz}** | ${desc} |"
+            done
+            echo ""
+            echo "### 快速安装命令"
+            echo '```bash'
+            echo "# Ubuntu / 银河麒麟 V10 安装（自动解析系统 Qt5/libzip/hunspell 依赖）："
+            echo "sudo apt install ./proofreader-lite_${PKG_VER}-ubuntu20.04_arm64.deb"
+            echo '```'
+          } | tee ../RELEASE_NOTES.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload combined workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofreader-${{ needs.version.outputs.version }}-ubuntu-all-arch
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: needs.version.outputs.is_release == 'true' || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.version.outputs.version) }}
+          name: 公文智能校审系统 v${{ needs.version.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          files: release-assets/*
+          generate_release_notes: true

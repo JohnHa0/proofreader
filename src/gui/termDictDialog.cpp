@@ -306,7 +306,12 @@ bool TermDictDialog::flushEditorToEntry(int index) {
     QString protRaw = protectedEdit_->text();
     protRaw.replace(QString::fromUtf8("，"), QStringLiteral(","));
     protRaw.replace(QString::fromUtf8("、"), QStringLiteral(","));
-    for (const QString& p : protRaw.split(',', Qt::SkipEmptyParts)) {
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+    const auto splitParts = protRaw.split(',', Qt::SkipEmptyParts);
+#else
+    const auto splitParts = protRaw.split(',', QString::SkipEmptyParts);
+#endif
+    for (const QString& p : splitParts) {
         const QString trimmed = p.trimmed();
         if (!trimmed.isEmpty()) {
             rules::TermVariant pv;

@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Proofreader
+Name[zh_CN]=公文智能校审系统
+GenericName=Official Document Proofreader
+GenericName[zh_CN]=离线公文智能校审工具
+Comment=Offline DOCX/TXT official document proofreading tool for ARM64 and x86_64
+Comment[zh_CN]=面向 ARM64 与 x86_64 平台的本地离线公文校审工具
+Exec=proofreader-gui %f
+Icon=proofreader
+Terminal=false
+Categories=Office;WordProcessor;Utility;
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;text/plain;
+StartupWMClass=proofreader-gui
+Keywords=proofreader;docx;公文;校对;校审;

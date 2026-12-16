@@ -4,7 +4,8 @@ project(proofreader VERSION 0.8.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-# 保守构建：禁止 -march=native / AVX2 / DotProd / I8MM（implement.md §P0.2）
+set(CMAKE_AUTORCC ON)
+# 保守构建：禁止 -march=native / AVX2 / DotProd / I8MM（implement.md §P0.2），保障飞腾 ARM64 与全系 x86 通用
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -16,11 +17,45 @@ option(PROOF_BUILD_TESTS "Build CTest unit tests" ON)
 option(PROOF_BUNDLE_QT "Bundle Qt libraries (not supported yet)" OFF)
 set(PROOF_MODEL_PACK_DIR "" CACHE STRING "Optional local ONNX model directories (semicolon separated) to install")
 option(PROOF_BUNDLE_ONNX_RUNTIME "Include the linked Linux ONNX Runtime shared library and license" ON)
+set(PROOF_VERSION_STRING "" CACHE STRING "Optional full version string override (e.g. 0.8.1 or 0.8.0+git20261216)")
+set(PROOF_PACKAGE_VERSION "" CACHE STRING "Optional Debian/archive package version override")
+set(PROOF_PACKAGE_VARIANT "standard" CACHE STRING "Package variant: standard or lite")
+set(PROOF_UBUNTU_TAG "" CACHE STRING "Optional Ubuntu/Kylin distro tag for package filenames (e.g. ubuntu20.04)")
+option(PROOF_SLIM_INSTALL "Slim runtime install (omit historical eval JSONs and doc screenshots)" ON)
+option(PROOF_SIZE_OPTIMIZE "Enable function/data section GC and hidden symbol visibility in Release builds" ON)
+option(PROOF_ENABLE_LTO "Enable Link-Time Optimization (IPO) in Release packaging builds" OFF)
+
+if(PROOF_VERSION_STRING)
+  set(PROOF_EFFECTIVE_VERSION "${PROOF_VERSION_STRING}")
+else()
+  set(PROOF_EFFECTIVE_VERSION "${PROJECT_VERSION}")
+endif()
+if(PROOF_PACKAGE_VERSION)
+  set(_EFFECTIVE_PKG_VER "${PROOF_PACKAGE_VERSION}")
+else()
+  set(_EFFECTIVE_PKG_VER "${PROOF_EFFECTIVE_VERSION}")
+endif()
+
+if(PROOF_SIZE_OPTIMIZE AND CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-ffunction-sections -fdata-sections -fvisibility=hidden -fvisibility-inlines-hidden)
+  add_link_options(-Wl,--gc-sections -Wl,--as-needed)
+endif()
+if(PROOF_ENABLE_LTO AND CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+  include(CheckIPOSupported)
+  check_ipo_supported(RESULT _PROOF_IPO_OK OUTPUT _PROOF_IPO_ERR)
+  if(_PROOF_IPO_OK)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+  else()
+    message(STATUS "LTO/IPO skipped: ${_PROOF_IPO_ERR}")
+  endif()
+endif()
+
 if(PROOF_BUNDLE_QT)
   message(FATAL_ERROR "PROOF_BUNDLE_QT=OFF only in v0.1; reusing system/conda Qt is required")
 endif()
 
-find_package(Qt5 5.15 REQUIRED COMPONENTS Core Xml)
+# 兼容 Ubuntu 20.04 LTS / 银河麒麟 V10（Qt 5.12.8）至 Ubuntu 22.04 / 24.04（Qt 5.15.x）
+find_package(Qt5 5.12 REQUIRED COMPONENTS Core Xml)
 if(PROOF_BUILD_GUI)
   find_package(Qt5 REQUIRED COMPONENTS Widgets Concurrent)
 endif()
@@ -189,6 +224,7 @@ add_custom_command(TARGET proofreader-cli POST_BUILD
 
 if(PROOF_BUILD_GUI)
   add_executable(proofreader-gui
+    resources/proofreader.qrc
     src/gui/main.cpp
     src/gui/uiTheme.cpp
     src/gui/mainWindow.cpp
@@ -330,8 +366,31 @@ include(GNUInstallDirs)
 # 可执行文件
 install(TARGETS proofreader-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(PROOF_HAVE_ONNX AND PROOF_BUNDLE_ONNX_RUNTIME)
-  file(GLOB _ORT_RUNTIME_FILES "${_ORT_LIBDIR}/libonnxruntime.so*")
-  install(FILES ${_ORT_RUNTIME_FILES} DESTINATION "${CMAKE_INSTALL_LIBDIR}/proofreader")
+  get_filename_component(_ORT_REAL "${ONNXRUNTIME_LIBRARY}" REALPATH)
+  get_filename_component(_ORT_REAL_NAME "${_ORT_REAL}" NAME)
+  set(_ORT_STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/ort_stage")
+  file(REMOVE_RECURSE "${_ORT_STAGE_DIR}")
+  file(MAKE_DIRECTORY "${_ORT_STAGE_DIR}")
+  file(COPY "${_ORT_REAL}" DESTINATION "${_ORT_STAGE_DIR}")
+  if(CMAKE_STRIP AND CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+    execute_process(COMMAND "${CMAKE_STRIP}" --strip-unneeded "${_ORT_STAGE_DIR}/${_ORT_REAL_NAME}" ERROR_QUIET)
+  endif()
+  set(_ORT_SONAME "libonnxruntime.so.1")
+  find_program(_READELF_BIN readelf)
+  if(_READELF_BIN)
+    execute_process(COMMAND "${_READELF_BIN}" -d "${_ORT_REAL}"
+                    OUTPUT_VARIABLE _ORT_DYN ERROR_QUIET)
+    if(_ORT_DYN MATCHES [=[SONAME.*\[(libonnxruntime\.so\.[0-9.]+)\]]=])
+      set(_ORT_SONAME "${CMAKE_MATCH_1}")
+    endif()
+  endif()
+  if(_ORT_SONAME AND NOT _ORT_SONAME STREQUAL _ORT_REAL_NAME)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink
+      "${_ORT_REAL_NAME}" "${_ORT_STAGE_DIR}/${_ORT_SONAME}")
+  endif()
+  install(DIRECTORY "${_ORT_STAGE_DIR}/"
+          DESTINATION "${CMAKE_INSTALL_LIBDIR}/proofreader"
+          USE_SOURCE_PERMISSIONS)
   install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/resources/licenses/onnxruntime/"
           DESTINATION "${CMAKE_INSTALL_DATADIR}/proofreader/licenses/onnxruntime")
   set_target_properties(proofreader-cli PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}/proofreader")
@@ -352,6 +411,14 @@ if(PROOF_MODEL_PACK_DIR)
 endif()
 if(PROOF_BUILD_GUI)
   install(TARGETS proofreader-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/desktop/proofreader.desktop
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/proofreader-128.png
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/apps
+          RENAME proofreader.png)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/proofreader-64.png
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/64x64/apps
+          RENAME proofreader.png)
 endif()
 
 # 规则包 / 专名词典（用户可用 --rules / --terminology 覆盖）
@@ -360,36 +427,47 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/rules/builtin_rules.json
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/dictionaries/terminology.json
         DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader/dictionaries)
 
-# 便携包启动脚本 + 运行库扫描工具（implement.md P6.3：tar.gz 含启动脚本与扫描工具）
+# 便携包启动脚本 + 运行库扫描工具（implement.md P6.3：tar.gz/tar.xz 含启动脚本与扫描工具）
 install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/proofreader-launch.sh
         DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/scan_deps.sh
         DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME proofreader-scan-deps.sh)
 
-# 许可与打包文档（发布包须带第三方许可清单 + 离线使用手册）
+# 许可与核心离线说明（PROOF_SLIM_INSTALL=ON 时剔除历史评测 JSON 与 PNG 截图以最小化包体积）
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSES.md
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/PACKAGING.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/USER_GUIDE.md
               ${CMAKE_CURRENT_SOURCE_DIR}/docs/KNOWN_LIMITATIONS.md
-              ${CMAKE_CURRENT_SOURCE_DIR}/docs/MODEL_INTEGRATION.md
-              ${CMAKE_CURRENT_SOURCE_DIR}/docs/UPGRADE_0.8.0.md
-              ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-evaluation-0.8.0.json
-              ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-performance-0.8.0.json
-              ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-packs-0.8.0.json
-              ${CMAKE_CURRENT_SOURCE_DIR}/docs/quality-0.8.0.json
         DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/images/model-config-0.8.0.png
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader/images)
+if(NOT PROOF_SLIM_INSTALL)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/PACKAGING.md
+                ${CMAKE_CURRENT_SOURCE_DIR}/docs/MODEL_INTEGRATION.md
+                ${CMAKE_CURRENT_SOURCE_DIR}/docs/UPGRADE_0.8.0.md
+                ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-evaluation-0.8.0.json
+                ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-performance-0.8.0.json
+                ${CMAKE_CURRENT_SOURCE_DIR}/docs/model-packs-0.8.0.json
+                ${CMAKE_CURRENT_SOURCE_DIR}/docs/quality-0.8.0.json
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader)
+  install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/docs/images/model-config-0.8.0.png
+          DESTINATION ${CMAKE_INSTALL_DATADIR}/proofreader/images)
+endif()
 
-# --- CPack -------------------------------------------------------------------
-set(CPACK_PACKAGE_NAME "proofreader")
-set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-set(CPACK_PACKAGE_VENDOR "proofreader")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "离线公文 DOCX/TXT 校审工具（规则与可选轻量模型）")
+# --- CPack 极简体积与自动版本配置 ---------------------------------------------
+if(PROOF_PACKAGE_VARIANT STREQUAL "lite")
+  set(_PKG_NAME "proofreader-lite")
+  set(_PKG_SUMMARY "离线公文 DOCX/TXT 智能校审工具（极简规则版，21类内置规则）")
+else()
+  set(_PKG_NAME "proofreader")
+  set(_PKG_SUMMARY "离线公文 DOCX/TXT 智能校审工具（21类规则 + ONNX 轻量模型引擎）")
+endif()
+
+set(CPACK_PACKAGE_NAME "${_PKG_NAME}")
+set(CPACK_PACKAGE_VERSION "${_EFFECTIVE_PKG_VER}")
+set(CPACK_PACKAGE_VENDOR "TSRHS")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${_PKG_SUMMARY}")
 set(CPACK_PACKAGE_DESCRIPTION
-    "轻量级离线公文校审：DOCX/TXT 读取、内置规则包、字符级定位、JSON/HTML 报告、副本写回。")
-set(CPACK_PACKAGE_CONTACT "proofreader maintainers <proofreader@localhost>")
+    "面向 ARM64 与 x86_64 平台的轻量级本地离线公文校审工具：支持 DOCX/TXT 解析、21 类公文规则、Word 原生修订留痕与批注导出、SARIF/HTML/JSON 报告。")
+set(CPACK_PACKAGE_CONTACT "TSRHS <proofreader@localhost>")
+set(CPACK_STRIP_FILES ON)
 
 # 主机架构（deb 用 amd64/arm64；便携包用 x86_64/aarch64）
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -400,21 +478,68 @@ else()
   set(_PORTABLE_ARCH "x86_64")
 endif()
 
-# 便携包（.tar.gz）：proofreader_<ver>_<arch>_portable.tar.gz
-set(CPACK_PACKAGE_FILE_NAME "proofreader_${PROJECT_VERSION}_${_PORTABLE_ARCH}_portable")
-set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
-
-# .deb：proofreader_<ver>_<debarch>.deb，声明明确系统依赖（复用系统 Qt）
-set(CPACK_DEBIAN_PACKAGE_NAME "proofreader")
-set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${_DEB_ARCH}")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS
-    "libc6,libqt5core5,libqt5xml5,libzip5,libhunspell-1.7-0")
-if(PROOF_BUILD_GUI)
-  list(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS "libqt5widgets5" "libqt5concurrent5")
+if(PROOF_UBUNTU_TAG)
+  set(_PORTABLE_BASE "${_PKG_NAME}_${_EFFECTIVE_PKG_VER}_${PROOF_UBUNTU_TAG}_${_PORTABLE_ARCH}_portable")
+  set(_DEB_FILE_BASE "${_PKG_NAME}_${_EFFECTIVE_PKG_VER}-${PROOF_UBUNTU_TAG}_${_DEB_ARCH}")
+  set(CPACK_DEBIAN_PACKAGE_VERSION "${_EFFECTIVE_PKG_VER}-1~${PROOF_UBUNTU_TAG}")
+else()
+  set(_PORTABLE_BASE "${_PKG_NAME}_${_EFFECTIVE_PKG_VER}_${_PORTABLE_ARCH}_portable")
+  set(_DEB_FILE_BASE "${_PKG_NAME}_${_EFFECTIVE_PKG_VER}_${_DEB_ARCH}")
+  set(CPACK_DEBIAN_PACKAGE_VERSION "${_EFFECTIVE_PKG_VER}")
 endif()
 
-set(CPACK_GENERATOR "TGZ;DEB")
-# DEB 基名: proofreader_<ver>_<debarch>  →  proofreader_0.1.0_amd64.deb
-set(CPACK_DEBIAN_FILE_NAME "proofreader_${PROJECT_VERSION}_${_DEB_ARCH}")
-set(CPACK_TGZ_FILE_NAME TGZ)
+set(CPACK_PACKAGE_FILE_NAME "${_PORTABLE_BASE}")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+
+# DEB 安装到 /usr 以集成系统菜单图标；便携包保持相对根目录结构（bin/ share/ lib/）
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/CPackProjectConfig.cmake" [=[
+if(CPACK_GENERATOR STREQUAL "DEB")
+  set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+else()
+  set(CPACK_PACKAGING_INSTALL_PREFIX "/")
+endif()
+]=])
+set(CPACK_PROJECT_CONFIG_FILE "${CMAKE_CURRENT_BINARY_DIR}/CPackProjectConfig.cmake")
+
+set(CPACK_DEBIAN_PACKAGE_NAME "${_PKG_NAME}")
+set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${_DEB_ARCH}")
+set(CPACK_DEBIAN_COMPRESSION_TYPE "xz")
+set(CPACK_DEBIAN_PACKAGE_SECTION "editors")
+set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "hunspell-en-us")
+
+if(PROOF_PACKAGE_VARIANT STREQUAL "lite")
+  set(CPACK_DEBIAN_PACKAGE_CONFLICTS "proofreader")
+  set(CPACK_DEBIAN_PACKAGE_REPLACES "proofreader")
+  set(CPACK_DEBIAN_PACKAGE_PROVIDES "proofreader")
+else()
+  set(CPACK_DEBIAN_PACKAGE_CONFLICTS "proofreader-lite")
+  set(CPACK_DEBIAN_PACKAGE_REPLACES "proofreader-lite")
+endif()
+
+# 系统 /usr Qt 构建时自动开启 dpkg-shlibdeps 精确探测各代 Ubuntu / 麒麟 V10 运行库包名；
+# Conda 本地开发构建时自动回退兼容 Ubuntu 20.04/22.04/24.04 与麒麟 V10 的多选依赖表达式。
+if(Qt5Core_DIR MATCHES "^/usr/")
+  set(_DEFAULT_DEB_SHLIBDEPS ON)
+else()
+  set(_DEFAULT_DEB_SHLIBDEPS OFF)
+endif()
+option(PROOF_DEB_SHLIBDEPS "Auto-detect Debian runtime dependencies via dpkg-shlibdeps" ${_DEFAULT_DEB_SHLIBDEPS})
+
+if(PROOF_DEB_SHLIBDEPS)
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  if(DEFINED _ORT_LIBDIR AND EXISTS "${_ORT_LIBDIR}")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${_ORT_LIBDIR}")
+  endif()
+else()
+  set(_DEB_FALLBACK_DEPS
+      "libc6 (>= 2.31), libqt5core5a | libqt5core5t64 | libqt5core5, libqt5xml5 | libqt5xml5t64, libzip5 | libzip4 | libzip4t64, libhunspell-1.7-0")
+  if(PROOF_BUILD_GUI)
+    string(APPEND _DEB_FALLBACK_DEPS ", libqt5widgets5 | libqt5widgets5t64, libqt5concurrent5 | libqt5concurrent5t64")
+  endif()
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "${_DEB_FALLBACK_DEPS}")
+endif()
+
+set(CPACK_GENERATOR "TXZ;DEB")
+set(CPACK_DEBIAN_FILE_NAME "${_DEB_FILE_BASE}.deb")
 include(CPack)
