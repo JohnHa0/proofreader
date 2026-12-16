@@ -2,4 +2,5 @@
 #define PROOFREADER_VERSION "@PROJECT_VERSION@"
 #define PROOFREADER_BUILD_DATE "@BUILD_DATE@"
 #define PROOFREADER_APP_NAME "公文智能校审系统"
-#define PROOFREADER_COPYRIGHT "Copyright © 2026 Proofreader Project. All Rights Reserved."
+#define PROOFREADER_DEVELOPER "TSRHS"
+#define PROOFREADER_COPYRIGHT "Copyright © 2026 TSRHS. All Rights Reserved."

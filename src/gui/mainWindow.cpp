@@ -7,6 +7,7 @@
 #include "gui/mainWindow.h"
 #include "gui/batchAcceptDialog.h"
 #include "gui/batchReviewDialog.h"
+#include "gui/helpManualDialog.h"
 #include "gui/modelConfigDialog.h"
 #include "gui/ruleSettingsDialog.h"
 #include "gui/termDictDialog.h"
@@ -396,7 +397,7 @@ void MainWindow::buildUi() {
     paperToneBtn_->setCheckable(true);
     paperToneBtn_->setChecked(false);
     paperToneBtn_->setToolTip(QString::fromUtf8(
-        "一键切换 A4 纸张底色：纯白公文纸（#FFFFFF） / 温润宣纸护眼底色（#FCFBF7）"));
+        "一键切换 A4 纸张底色：纯白公文纸（#FFFFFF） / 温润宣纸护眼底色（#F6F0E1）"));
     ptTop->addWidget(paperToneBtn_);
 
     previewAppliedBadge_ = new QLabel;
@@ -881,13 +882,15 @@ void MainWindow::buildUi() {
     statusMode_ = new QLabel(QString::fromUtf8("待命"));
     statusModel_ = new QLabel;
     statusElapsed_ = new QLabel;
-    statusVersion_ = new QLabel(QString::fromUtf8("v%1 · 离线安全")
-        .arg(QString::fromUtf8(PROOFREADER_VERSION)));
+    statusVersion_ = new QLabel(QString::fromUtf8("v%1 · 离线安全 · © %2")
+        .arg(QString::fromUtf8(PROOFREADER_VERSION),
+             QString::fromUtf8(PROOFREADER_DEVELOPER)));
     statusVersion_->setStyleSheet(QStringLiteral("color: #64748B; font-size: 11px; padding: 0 4px;"));
-    statusVersion_->setToolTip(QString::fromUtf8("%1 v%2（构建日期 %3）\n%4\n100% 本地离线运行 · 绝不改动源文档")
+    statusVersion_->setToolTip(QString::fromUtf8("%1 v%2（构建日期 %3）\n开发与版权：%4\n%5\n100% 本地离线运行 · 绝不改动源文档")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION),
              QString::fromUtf8(PROOFREADER_BUILD_DATE),
+             QString::fromUtf8(PROOFREADER_DEVELOPER),
              QString::fromUtf8(PROOFREADER_COPYRIGHT)));
 
     statusBar()->addPermanentWidget(progressBar_);
@@ -950,7 +953,7 @@ void MainWindow::buildMenus() {
     connect(actViewInlineDiff_, &QAction::toggled, inlineDiffChk_, &QCheckBox::setChecked);
     connect(inlineDiffChk_, &QCheckBox::toggled, actViewInlineDiff_, &QAction::setChecked);
 
-    actViewWarmPaper_ = viewMenu->addAction(QString::fromUtf8("温润宣纸护眼底色（#FCFBF7）"));
+    actViewWarmPaper_ = viewMenu->addAction(QString::fromUtf8("温润宣纸护眼底色（#F6F0E1）"));
     actViewWarmPaper_->setCheckable(true);
     actViewWarmPaper_->setChecked(false);
     connect(actViewWarmPaper_, &QAction::toggled, paperToneBtn_, &QPushButton::setChecked);
@@ -964,8 +967,9 @@ void MainWindow::buildMenus() {
     connect(showBlockTagsChk_, &QCheckBox::toggled, actViewTags_, &QAction::setChecked);
 
     QMenu* helpMenu = menuBar()->addMenu(QString::fromUtf8("帮助(&H)"));
-    QAction* actHelp = helpMenu->addAction(QString::fromUtf8("快捷键与业务说明(&K)"), this, &MainWindow::onShortcutHelp);
-    actHelp->setShortcut(QKeySequence::HelpContents);
+    QAction* actManual = helpMenu->addAction(QString::fromUtf8("使用手册与说明文档(&M)…"), this, &MainWindow::onOpenManual);
+    actManual->setShortcut(QKeySequence::HelpContents);
+    helpMenu->addAction(QString::fromUtf8("快捷键与双轨校审指南(&K)"), this, &MainWindow::onShortcutHelp);
     helpMenu->addSeparator();
     helpMenu->addAction(QString::fromUtf8("关于公文智能校审系统(&A)…"), this, &MainWindow::onAbout);
 }
@@ -997,10 +1001,11 @@ void MainWindow::renderWelcomeGuide() {
         "<li style='margin-bottom: 4px;'><b>双阶段模型级联复核</b>：Direct-CSC 逐字检错 + Context-MLM 上下文双向掩码似然复核，兼顾两字连词纠错、同音别字召回与干净公文低误报。</li>"
         "<li><b>离线安全红线</b>：零云端请求、零遥测外发、源文档严格只读不落盘改写。</li>"
         "</ul>"
-        "<p style='margin-top: 22px; color: #94A3B8; font-size: 11.5px;'>%3</p>"
+        "<p style='margin-top: 22px; color: #94A3B8; font-size: 11.5px;'>开发与版权：%3 · %4</p>"
         "</div>")
         .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
              QString::fromUtf8(PROOFREADER_VERSION),
+             QString::fromUtf8(PROOFREADER_DEVELOPER),
              QString::fromUtf8(PROOFREADER_COPYRIGHT)));
     previewEdit_->rebuildPages();
 }
@@ -3413,6 +3418,11 @@ void MainWindow::onAddToDict() {
     }
 }
 
+void MainWindow::onOpenManual() {
+    HelpManualDialog dlg(this);
+    dlg.exec();
+}
+
 void MainWindow::onShortcutHelp() {
     QMessageBox::information(
         this,
@@ -3445,18 +3455,21 @@ void MainWindow::onAbout() {
         QString::fromUtf8(
             "<h3 style='margin-bottom:4px;'>%1</h3>"
             "<p style='margin-top:0;color:#475569;'>版本：<b>v%2</b>（构建日期：%3 · 架构：%4）</p>"
-            "<p>面向党政机关与政企办公场景的轻量级、商业化<b>纯离线公文智能校审工作台</b>。</p>"
+            "<p>面向办公场景的轻量级、商业化<b>纯离线公文智能校审工作台</b>。</p>"
             "<ul>"
             "<li><b>21 类硬核内置规则引擎 + 双阶段 ONNX INT8 轻量模型</b>：覆盖人民币大小写与表格合计自动算账、OpenCC 级繁异字词规范、专名音形近模糊纠偏、发文字号六角括号规范、错字漏字、句式语病及全文一致性核查，叠加 Direct-CSC + Context-MLM 双阶段神经网络协同复核。</li>"
             "<li><b>原生 Word 审阅生态流转</b>：支持导出干净定稿副本、Word 原生修订留痕（Track Changes）及页边核阅批注副本，并支持粘贴即审（Ctrl+Shift+V）、一键加入保护词、专名 CSV 批量导入导出及 CLI SARIF/Diff 流水线集成。</li>"
             "<li><b>安全红线承诺</b>：100% 本地离线运行，零网络外发；原文档严格只读，仅输出全新修订副本。</li>"
             "</ul>"
-            "<p style='color:#64748B;font-size:12px;'>开源组件致谢：Qt 5、libzip、Hunspell、ONNX Runtime（详见 LICENSES.md）。<br/>"
-            "<b>%5</b></p>")
+            "<p style='color:#64748B;font-size:12px;'>开源组件致谢：Qt 5、libzip、Hunspell、ONNX Runtime（详见 LICENSES.md）。</p>"
+            "<hr style='border:none;border-top:1px solid #E2E8F0;margin:8px 0;'/>"
+            "<p style='color:#334155;font-size:12.5px;margin:4px 0;'><b>开发与维护：</b>%5<br/>"
+            "<b>版权声明：</b>%6</p>")
             .arg(QString::fromUtf8(PROOFREADER_APP_NAME),
                  QString::fromUtf8(PROOFREADER_VERSION),
                  QString::fromUtf8(PROOFREADER_BUILD_DATE),
                  QSysInfo::currentCpuArchitecture(),
+                 QString::fromUtf8(PROOFREADER_DEVELOPER),
                  QString::fromUtf8(PROOFREADER_COPYRIGHT)));
 }
 

@@ -16,6 +16,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QTableWidget>
+#include <QDoubleSpinBox>
+#include <QSpinBox>
+#include <QTabWidget>
 #include <QTextCodec>
 #include <QThread>
 #include <QTest>
@@ -26,6 +29,7 @@
 #include "gui/termDictDialog.h"
 #include "gui/ruleSettingsDialog.h"
 #include "gui/batchReviewDialog.h"
+#include "gui/helpManualDialog.h"
 #include "gui/modelConfigDialog.h"
 #include "inference/onnxBackend.h"
 #include "document/documentReader.h"
@@ -1205,6 +1209,34 @@ private slots:
         const QString exportedCsv = QString::fromUtf8(outCheck.readAll());
         QVERIFY(exportedCsv.contains(QString::fromUtf8("数字化转型办公室")));
         QVERIFY(exportedCsv.contains(QString::fromUtf8("forbidden")));
+
+        // 3) 内置使用手册弹窗与主界面 TSRHS 版权标识验证
+        HelpManualDialog manual(&w);
+        auto* manualTabs = manual.findChild<QTabWidget*>();
+        QVERIFY(manualTabs);
+        QCOMPARE(manualTabs->count(), 4);
+        bool sawTsrhsStatus = false;
+        for (auto* lbl : w.findChildren<QLabel*>()) {
+            if (lbl->text().contains(QStringLiteral("TSRHS"))) {
+                sawTsrhsStatus = true;
+                break;
+            }
+        }
+        QVERIFY(sawTsrhsStatus);
+
+        // 4) 模型配置中心：推理参数控件宽度充足（不截断）
+        ModelConfigDialog mdlgCheck(tmp.path() + "/model-ui-check.json");
+        for (auto* sb : mdlgCheck.findChildren<QSpinBox*>()) QVERIFY(sb->minimumWidth() >= 80);
+        for (auto* dsb : mdlgCheck.findChildren<QDoubleSpinBox*>()) QVERIFY(dsb->minimumWidth() >= 90);
+        if (!shotDir.isEmpty()) {
+            mdlgCheck.show();
+            QTest::qWait(40);
+            mdlgCheck.grab().save(shotDir + "/model-config.png");
+
+            manual.show();
+            QTest::qWait(40);
+            manual.grab().save(shotDir + "/help-manual.png");
+        }
     }
 };
 QTEST_MAIN(TestGui)

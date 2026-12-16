@@ -373,7 +373,7 @@ void WordPreviewEdit::paintEvent(QPaintEvent* event) {
         p.setRenderHint(QPainter::Antialiasing, true);
 
         // 1. 绘制类 Word 浅灰办公桌面背景（宣纸护眼模式下略带暖灰协调质感）
-        p.fillRect(event->rect(), warmPaperTone_ ? QColor(229, 231, 235) : QColor(226, 231, 239));
+        p.fillRect(event->rect(), warmPaperTone_ ? QColor(225, 220, 210) : QColor(226, 231, 239));
 
         const double scrollX = horizontalScrollBar() ? horizontalScrollBar()->value() : 0.0;
         const double scrollY = verticalScrollBar() ? verticalScrollBar()->value() : 0.0;
@@ -402,9 +402,9 @@ void WordPreviewEdit::paintEvent(QPaintEvent* event) {
             p.setBrush(QColor(15, 23, 42, 10));
             p.drawRoundedRect(sr.translated(0.0, 1.5).adjusted(-2.0, -1.0, 3.0, 3.0), 3.0, 3.0);
 
-            // A4 纸面（纯白公文纸 #FFFFFF 或 温润护眼宣纸 #FCFBF7）与细灰纸边
-            p.setBrush(warmPaperTone_ ? QColor(252, 251, 247) : QColor(255, 255, 255));
-            p.setPen(QPen(warmPaperTone_ ? QColor(214, 211, 202) : QColor(203, 213, 225), 1.0));
+            // A4 纸面（纯白公文纸 #FFFFFF 或 温润护眼宣纸 #F6F0E1）与细灰纸边
+            p.setBrush(warmPaperTone_ ? QColor(246, 240, 225) : QColor(255, 255, 255));
+            p.setPen(QPen(warmPaperTone_ ? QColor(212, 202, 180) : QColor(203, 213, 225), 1.0));
             p.drawRect(sr);
 
             if (welcomeMode_) continue;

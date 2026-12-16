@@ -20,6 +20,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTabWidget>
@@ -31,7 +32,7 @@ namespace proofreader {
 ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     : QDialog(parent), configPath_(configPath) {
     setWindowTitle(QString::fromUtf8("离线校审模型与扩展引擎管理中心"));
-    resize(880, 650);
+    resize(900, 740);
     setStyleSheet(UiTheme::dialogStyleSheet());
 
     auto* layout = new QVBoxLayout(this);
@@ -48,6 +49,9 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     tabs_ = new QTabWidget;
 
     // ==================== Tab 1：主推已集成 ONNX INT8 轻量中文纠错引擎 ====================
+    auto* tabMainScroll = new QScrollArea;
+    tabMainScroll->setWidgetResizable(true);
+    tabMainScroll->setFrameShape(QFrame::NoFrame);
     auto* tabMain = new QWidget;
     auto* mainLay = new QVBoxLayout(tabMain);
     mainLay->setContentsMargins(6, 6, 6, 6);
@@ -56,7 +60,7 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     auto* cfgBox = new QGroupBox(QString::fromUtf8("主引擎配置（ONNX INT8 轻量中文纠错模型）"));
     auto* cg = new QGridLayout(cfgBox);
     cg->setContentsMargins(12, 14, 12, 12);
-    cg->setVerticalSpacing(9);
+    cg->setVerticalSpacing(8);
     cg->setHorizontalSpacing(8);
 
 #ifdef PROOF_HAVE_ONNX
@@ -70,7 +74,7 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     runtimeStatusLabel_->setStyleSheet(ortStyle);
     runtimeStatusLabel_->setWordWrap(true);
 
-    enableChk_ = new QCheckBox(QString::fromUtf8("启用深度模型校审增强（Shift+F5；若未配置或校验失败自动平滑回退 19 类规则模式）"));
+    enableChk_ = new QCheckBox(QString::fromUtf8("启用深度模型校审增强（Shift+F5；若未配置或校验失败自动平滑回退 21 类规则模式）"));
     enableChk_->setChecked(true);
 
     activeBackendCombo_ = new QComboBox;
@@ -102,6 +106,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     threadsSpin_ = new QSpinBox;
     threadsSpin_->setRange(1, 16);
     threadsSpin_->setValue(2);
+    threadsSpin_->setMinimumWidth(84);
+    threadsSpin_->setMinimumHeight(30);
     threadsSpin_->setToolTip(QString::fromUtf8("ONNX Runtime CPU intra_op_num_threads，办公机推荐 2~4"));
 
     confidenceSpin_ = new QDoubleSpinBox;
@@ -109,6 +115,8 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     confidenceSpin_->setSingleStep(0.02);
     confidenceSpin_->setDecimals(2);
     confidenceSpin_->setValue(0.85);
+    confidenceSpin_->setMinimumWidth(98);
+    confidenceSpin_->setMinimumHeight(30);
     confidenceSpin_->setToolTip(QString::fromUtf8("候选字的全词表 Softmax 概率门限；数值不等同于纠错准确率，需要按模型与业务语料校准。"));
 
     confusionChk_ = new QCheckBox(QString::fromUtf8("仅建议内置及模型包混淆集中的候选（另有专名保护）"));
@@ -146,32 +154,34 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     cg->addWidget(clearBtn_, 4, 3);
 
     auto* paramRow = new QWidget;
+    paramRow->setMinimumHeight(34);
     auto* pl = new QHBoxLayout(paramRow);
-    pl->setContentsMargins(0, 0, 0, 0);
+    pl->setContentsMargins(0, 2, 0, 2);
     pl->setSpacing(10);
     pl->addWidget(new QLabel(QString::fromUtf8("CPU 线程:")));
     pl->addWidget(threadsSpin_);
     pl->addWidget(new QLabel(QString::fromUtf8("最低置信度:")));
     pl->addWidget(confidenceSpin_);
-    pl->addWidget(new QLabel(QString::fromUtf8("推理策略:")));
-    pl->addWidget(strategyCombo_, 1);
+    pl->addStretch(1);
     pl->addWidget(verifyBtn_);
     cg->addWidget(new QLabel(QString::fromUtf8("推理参数")), 5, 0);
     cg->addWidget(paramRow, 5, 1, 1, 3);
-    cg->addWidget(new QLabel(QString::fromUtf8("严谨度档位")), 6, 0);
-    cg->addWidget(accuracyProfileCombo_, 6, 1, 1, 3);
-    cg->addWidget(confusionChk_, 7, 1, 1, 3);
+    cg->addWidget(new QLabel(QString::fromUtf8("推理策略")), 6, 0);
+    cg->addWidget(strategyCombo_, 6, 1, 1, 3);
+    cg->addWidget(new QLabel(QString::fromUtf8("严谨度档位")), 7, 0);
+    cg->addWidget(accuracyProfileCombo_, 7, 1, 1, 3);
+    cg->addWidget(confusionChk_, 8, 1, 1, 3);
     suspectOnlyChk_ = new QCheckBox("仅复核规则疑点及相邻段落（更快，可能漏检）");
-    cg->addWidget(suspectOnlyChk_, 8, 1, 1, 3);
+    cg->addWidget(suspectOnlyChk_, 9, 1, 1, 3);
     contextReviewChk_ = new QCheckBox("启用双阶段上下文语言模型双向复核（同时增强字词防误报与用词句式评分）");
     contextReviewChk_->setChecked(true);
-    cg->addWidget(contextReviewChk_, 9, 1, 1, 3);
+    cg->addWidget(contextReviewChk_, 10, 1, 1, 3);
     contextDirEdit_ = new QLineEdit;
     contextDirEdit_->setPlaceholderText("自动使用配套上下文模型（albert-tiny-context-int8）；也可指定其他语言模型包");
     auto* contextBrowse = new QPushButton("浏览目录…");
-    cg->addWidget(new QLabel("上下文模型"), 10, 0);
-    cg->addWidget(contextDirEdit_, 10, 1, 1, 2);
-    cg->addWidget(contextBrowse, 10, 3);
+    cg->addWidget(new QLabel("上下文模型"), 11, 0);
+    cg->addWidget(contextDirEdit_, 11, 1, 1, 2);
+    cg->addWidget(contextBrowse, 11, 3);
     connect(contextBrowse, &QPushButton::clicked, this, [this]() {
         const auto path = QFileDialog::getExistingDirectory(this, "选择上下文语言模型", contextDirEdit_->text());
         if (!path.isEmpty()) { contextDirEdit_->setText(path); runValidation(); }
@@ -186,11 +196,13 @@ ModelConfigDialog::ModelConfigDialog(const QString& configPath, QWidget* parent)
     validationBadge_->setWordWrap(true);
     manifestDetailEdit_ = new QTextEdit;
     manifestDetailEdit_->setReadOnly(true);
+    manifestDetailEdit_->setMinimumHeight(140);
     vl->addWidget(validationBadge_);
     vl->addWidget(manifestDetailEdit_, 1);
     mainLay->addWidget(valBox, 1);
 
-    tabs_->addTab(tabMain, QString::fromUtf8("主纠错引擎（已集成 ONNX INT8）"));
+    tabMainScroll->setWidget(tabMain);
+    tabs_->addTab(tabMainScroll, QString::fromUtf8("主纠错引擎（已集成 ONNX INT8）"));
 
     // ==================== Tab 2：预留扩展引擎插件槽位管理 ====================
     auto* tabExt = new QWidget;

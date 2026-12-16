@@ -116,6 +116,7 @@ private slots:
     void onIgnore();
     void onResetIssue();
     void onAddToDict();
+    void onOpenManual();
     void onShortcutHelp();
     void onAbout();
     void onProgress(int percent, const QString& stage);
