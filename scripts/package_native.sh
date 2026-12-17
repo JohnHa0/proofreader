@@ -76,11 +76,12 @@ cmake -S "$ROOT" -B "$BUILD_DIR" \
 cmake --build "$BUILD_DIR" --parallel
 
 mkdir -p "$DIST"
-( cd "$ROOT" && cpack --config "$BUILD_DIR/CPackConfig.cmake" -G "$GENERATORS" -B "$DIST" ) \
+DIST_ABS="$(cd "$DIST" && pwd)"
+( cd "$ROOT" && cpack --config "$BUILD_DIR/CPackConfig.cmake" -G "$GENERATORS" -B "$DIST_ABS" ) \
   || die "cpack 打包失败。"
 
 # 清理 CPack 临时目录并生成 SHA256SUMS
-rm -rf "$DIST/_CPack_Packages"
+rm -rf "$DIST_ABS/_CPack_Packages"
 (
   cd "$DIST"
   shopt -s nullglob

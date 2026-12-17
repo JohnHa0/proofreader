@@ -229,7 +229,9 @@ BatchReviewDialog::~BatchReviewDialog() {
 
 void BatchReviewDialog::addFiles(const QStringList& paths) {
     if (running_) return;
-    QSet<QString> existing(filePaths_.begin(), filePaths_.end());
+    QSet<QString> existing;
+    existing.reserve(filePaths_.size());
+    for (const QString& fp : filePaths_) existing.insert(fp);
     for (const QString& p : paths) {
         const QString abs = QFileInfo(p).absoluteFilePath();
         if (!QFileInfo(abs).isFile()) continue;
