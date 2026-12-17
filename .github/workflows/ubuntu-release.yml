@@ -22,6 +22,10 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: bash
+
 env:
   DEBIAN_FRONTEND: noninteractive
   ORT_VERSION: '1.19.2'
@@ -216,9 +220,7 @@ jobs:
 
           echo "### ${{ matrix.distro_tag }} (${{ matrix.arch }}) 产物大小" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          shopt -s nullglob
-          pkg_files=( dist/*.deb dist/*.tar.* )
-          ls -lh "${pkg_files[@]}" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload matrix packages
@@ -245,16 +247,20 @@ jobs:
           PKG_VER: ${{ needs.version.outputs.version }}
         run: |
           cd release-assets
-          shopt -s nullglob
-          all_pkgs=( *.deb *.tar.xz )
-          sha256sum "${all_pkgs[@]}" | sort -k2 > SHA256SUMS.txt
+          : > SHA256SUMS.txt
+          for f in *.deb *.tar.xz; do
+            [ -e "$f" ] || continue
+            sha256sum "$f" >> SHA256SUMS.txt
+          done
+          sort -k2 -o SHA256SUMS.txt SHA256SUMS.txt
 
           {
             echo "## 公文智能校审系统 v${PKG_VER} 安装包清单"
             echo ""
             echo "| 文件名 | 大小 | 说明 |"
             echo "|---|---:|---|"
-            for f in "${all_pkgs[@]}"; do
+            for f in *.deb *.tar.xz; do
+              [ -e "$f" ] || continue
               sz="$(du -h "$f" | cut -f1)"
               case "$f" in
                 proofreader-lite_*ubuntu20.04*) desc="极简规则版 (.deb) · 适配 Ubuntu 20.04 / 银河麒麟 V10" ;;
