@@ -216,16 +216,16 @@ jobs:
 
           echo "### ${{ matrix.distro_tag }} (${{ matrix.arch }}) 产物大小" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          ls -lh dist/*.deb dist/*.tar.* 2>/dev/null >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
+          pkg_files=( dist/*.deb dist/*.tar.* )
+          ls -lh "${pkg_files[@]}" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload matrix packages
         uses: actions/upload-artifact@v4
         with:
           name: pkg-${{ matrix.distro_tag }}-${{ matrix.arch }}
-          path: |
-            dist/*.deb
-            dist/*.tar.xz
+          path: dist/*
           if-no-files-found: error
 
   publish:
@@ -245,14 +245,16 @@ jobs:
           PKG_VER: ${{ needs.version.outputs.version }}
         run: |
           cd release-assets
-          sha256sum *.deb *.tar.xz | sort -k2 > SHA256SUMS.txt
+          shopt -s nullglob
+          all_pkgs=( *.deb *.tar.xz )
+          sha256sum "${all_pkgs[@]}" | sort -k2 > SHA256SUMS.txt
 
           {
             echo "## 公文智能校审系统 v${PKG_VER} 安装包清单"
             echo ""
             echo "| 文件名 | 大小 | 说明 |"
             echo "|---|---:|---|"
-            for f in *.deb *.tar.xz; do
+            for f in "${all_pkgs[@]}"; do
               sz="$(du -h "$f" | cut -f1)"
               case "$f" in
                 proofreader-lite_*ubuntu20.04*) desc="极简规则版 (.deb) · 适配 Ubuntu 20.04 / 银河麒麟 V10" ;;
